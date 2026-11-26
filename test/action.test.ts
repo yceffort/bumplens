@@ -142,6 +142,15 @@ describe('runAction', () => {
     )
   })
 
+  it('writes each run to its own report path', async () => {
+    const e = env()
+    await runAction(deps(e))
+    await runAction(deps(e))
+    const paths = readFileSync(e.GITHUB_OUTPUT!, 'utf8').trim().split('\n')
+    expect(paths).toHaveLength(2)
+    expect(paths[0]).not.toBe(paths[1])
+  })
+
   it('updates its own comment, ignoring a human comment with the marker, across pages', async () => {
     comments = [
       {id: 1, body: `${MARKER}\ncopied by a person`, user: {type: 'User'}},

@@ -1,4 +1,5 @@
-import {appendFileSync, readFileSync, writeFileSync} from 'node:fs'
+import {appendFileSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 
 import {analyzeRepo} from './analyze.ts'
@@ -139,7 +140,9 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     maxPackages: Number(input(env, 'max-packages') || '20'),
   })
 
-  const reportPath = join(env.RUNNER_TEMP ?? cwd, 'bumplens-report.json')
+  // A directory per run, so two bumplens steps in one job keep separate reports.
+  const reportDir = mkdtempSync(join(env.RUNNER_TEMP ?? tmpdir(), 'bumplens-'))
+  const reportPath = join(reportDir, 'bumplens-report.json')
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`)
   if (env.GITHUB_OUTPUT)
     appendFileSync(env.GITHUB_OUTPUT, `report-path=${reportPath}\n`)
