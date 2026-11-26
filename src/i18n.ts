@@ -26,7 +26,8 @@ export const LANGUAGE_NAME: Record<Language, string> = {
 export interface Messages {
   title: string
   noChanges: string
-  headers: [string, string, string, string]
+  headers: [string, string, string, string, string]
+  evidenceOk: string
   direct: string
   transitive: string
   kind: Record<BumpKind, string>
@@ -34,6 +35,7 @@ export interface Messages {
   status: Record<EvidenceStatus, string>
   sources: {
     tarball: string
+    files: string
     api: string
     usage: string
     osv: string
@@ -78,7 +80,8 @@ export interface Messages {
 const ko: Messages = {
   title: 'bumplens 의존성 변경 분석',
   noChanges: '의존성 버전 변경이 없습니다.',
-  headers: ['패키지', '버전', '구분', '판정'],
+  headers: ['패키지', '버전', '구분', '판정', '근거'],
+  evidenceOk: '정상',
   direct: '직접',
   transitive: '전이',
   kind: {
@@ -96,6 +99,7 @@ const ko: Messages = {
   status: {ok: '정상', partial: '일부', failed: '실패', disabled: '꺼짐'},
   sources: {
     tarball: '배포물',
+    files: '파일 diff',
     api: 'API',
     usage: '사용처',
     osv: '취약점',
@@ -155,6 +159,7 @@ const ko: Messages = {
   blocked: (source) =>
     ({
       tarball: '배포물 분석 실패로 안전 판정을 줄 수 없습니다.',
+      files: '파일 diff 실패로 안전 판정을 줄 수 없습니다.',
       api: 'API 분석 실패로 안전 판정을 줄 수 없습니다.',
       usage: '사용처 분석 실패로 안전 판정을 줄 수 없습니다.',
       osv: '취약점 조회 실패로 안전 판정을 줄 수 없습니다.',
@@ -164,7 +169,8 @@ const ko: Messages = {
 const en: Messages = {
   title: 'bumplens dependency change analysis',
   noChanges: 'No dependency version changes.',
-  headers: ['Package', 'Version', 'Type', 'Verdict'],
+  headers: ['Package', 'Version', 'Type', 'Verdict', 'Evidence'],
+  evidenceOk: 'ok',
   direct: 'direct',
   transitive: 'transitive',
   kind: {
@@ -182,6 +188,7 @@ const en: Messages = {
   status: {ok: 'ok', partial: 'partial', failed: 'failed', disabled: 'off'},
   sources: {
     tarball: 'tarball',
+    files: 'file diff',
     api: 'API',
     usage: 'usage',
     osv: 'vulnerabilities',
@@ -245,6 +252,7 @@ const en: Messages = {
     ({
       tarball:
         'The tarball could not be analyzed, so the verdict cannot be safe.',
+      files: 'The file diff failed, so the verdict cannot be safe.',
       api: 'The API diff failed, so the verdict cannot be safe.',
       usage: 'The usage scan failed, so the verdict cannot be safe.',
       osv: 'The vulnerability lookup failed, so the verdict cannot be safe.',

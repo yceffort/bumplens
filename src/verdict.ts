@@ -14,7 +14,7 @@ export type FloorReason =
   | {code: 'vuln-introduced' | 'vuln-remaining'; ids: string[]}
   | {code: 'deprecated'; message: string}
 
-export type BlockedSource = 'tarball' | 'api' | 'usage' | 'osv'
+export type BlockedSource = 'tarball' | 'files' | 'api' | 'usage' | 'osv'
 
 export interface Floor {
   floor: Exclude<Verdict, 'safe' | 'unknown'> | null
@@ -62,6 +62,7 @@ export function floorFor(e: PackageEvidence): Floor {
 
   const safeBlocked: BlockedSource[] = []
   if (e.tarball.status === 'failed') safeBlocked.push('tarball')
+  if (e.files.status === 'failed') safeBlocked.push('files')
   if (e.api.status === 'failed') safeBlocked.push('api')
   if (e.usage.status === 'failed') safeBlocked.push('usage')
   if (e.osv.status === 'failed') safeBlocked.push('osv')
