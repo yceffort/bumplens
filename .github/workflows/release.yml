@@ -21,28 +21,35 @@ jobs:
         with:
           fetch-depth: 0
       - id: version
-        name: package.json 버전에 해당하는 태그가 있는지
+        name: package.json 버전
         run: |
           v="v$(node -p 'require("./package.json").version')"
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if [ "$v" = "v0.0.0" ]; then
-            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "0.0.0 은 아직 릴리즈하지 않은 버전이다."
-          elif git ls-remote --exit-code --tags origin "refs/tags/$v" > /dev/null 2>&1; then
-            echo "new=false" >> "$GITHUB_OUTPUT"
-            echo "태그 $v 가 이미 있다. 릴리즈하지 않는다."
           else
-            echo "new=true" >> "$GITHUB_OUTPUT"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.version.outputs.new == 'true'
-        name: 태그, 릴리즈, Action 태그 이동
+      # 각 단계를 따로 확인해, 중간에 실패한 릴리즈도 재실행하면 남은 단계만 이어서 끝낸다.
+      - if: steps.version.outputs.skip == 'false'
+        name: 태그, 릴리즈, Action 태그
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git tag "$VERSION"
-          git push origin "$VERSION"
-          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --generate-notes --title "$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" > /dev/null 2>&1; then
+            echo "태그 $VERSION 가 이미 있다."
+            git fetch --tags --force origin
+          else
+            git tag "$VERSION"
+            git push origin "$VERSION"
+          fi
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "릴리즈 $VERSION 가 이미 있다."
+          else
+            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --generate-notes --title "$VERSION" --verify-tag
+          fi
           major="${VERSION%%.*}"
           minor="${VERSION%.*}"
           git tag -f "$major" "$VERSION"
