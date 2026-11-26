@@ -110,6 +110,8 @@ describe('extractPackage', () => {
     mkdirSync(join(src, 'package'))
     writeFileSync(join(src, 'package/index.d.ts'), 'export {}\n')
     await runOk('ln', ['-s', '/etc/hosts', join(src, 'package/evil.d.ts')])
+    await runOk('ln', ['-s', '/etc', join(src, 'package/evil-dir')])
+    await runOk('ln', ['-s', '.', join(src, 'package/loop')])
     await runOk('tar', ['-czf', join(src, 'x-1.0.0.tgz'), '-C', src, 'package'])
     const dest = mkdtempSync(join(tmpdir(), 'bumplens-dest-'))
     const {deps} = fakeNpm((args) => {

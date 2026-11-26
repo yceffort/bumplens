@@ -37,6 +37,8 @@ export interface ApiDiff {
 
 interface ExportInfo {
   text: string
+  /** Exported with `export type`, so it cannot be used as a value. */
+  typeOnly: boolean
   deprecated: boolean
   members: Map<string, string> | null
   refs: Map<string, string>
@@ -126,7 +128,13 @@ function collectRefs(
       if (ts.isTypeReferenceNode(node)) target = node.typeName
       else if (ts.isExpressionWithTypeArguments(node)) target = node.expression
       else if (ts.isTypeQueryNode(node)) target = node.exprName
-      else if (ts.isImportTypeNode(node)) target = node.qualifier
+      else if (ts.isImportTypeNode(node)) {
+        target =
+          node.qualifier ??
+          (ts.isLiteralTypeNode(node.argument)
+            ? node.argument.literal
+            : undefined)
+      } else if (ts.isComputedPropertyName(node)) target = node.expression
       if (target && refs.size < MAX_REFS) {
         let symbol = checker.getSymbolAtLocation(target)
         if (symbol && symbol.flags & ts.SymbolFlags.Alias)
@@ -139,7 +147,12 @@ function collectRefs(
           if (inside.length > 0) {
             // Same-named types in different files must not overwrite each other.
             const file = relative(root, inside[0]!.getSourceFile().fileName)
-            refs.set(`${file}:${symbol.name}`, inside.map(print).join('\n'))
+            // Qualified within its file (A.Options vs B.Options), without the absolute module path.
+            const qualified = checker
+              .getFullyQualifiedName(symbol)
+              .replace(/^"[^"]*"\./, '')
+            const key = `${file}:${qualified}`
+            refs.set(key, inside.map(print).join('\n'))
             next.push(...inside)
           }
         }
@@ -227,6 +240,15 @@ function surface(
       }
       result.exports.set(name, {
         text: decls.map(print).join('\n'),
+        typeOnly: Boolean(
+          symbol.flags & ts.SymbolFlags.Alias &&
+          symbol.declarations?.some(
+            (d) =>
+              (ts.isExportSpecifier(d) &&
+                (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
+              (ts.isExportDeclaration(d) && d.isTypeOnly),
+          ),
+        ),
         deprecated: decls.some(
           (d) => ts.getJSDocDeprecatedTag(d) !== undefined,
         ),
@@ -268,7 +290,8 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
     // not a removal or an addition.
     if (!after) {
       changes.push(
-        b.unresolved.includes(name)
+        b.unresolved.includes(name) ||
+          b.unresolved.some((u) => u.startsWith('* from '))
           ? {name, kind: 'changed', before: before!.text, after: UNRESOLVED}
           : {name, kind: 'removed', before: before!.text},
       )
@@ -276,13 +299,21 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
     }
     if (!before) {
       changes.push(
-        a.unresolved.includes(name)
+        a.unresolved.includes(name) ||
+          a.unresolved.some((u) => u.startsWith('* from '))
           ? {name, kind: 'changed', before: UNRESOLVED, after: after.text}
           : {name, kind: 'added', after: after.text},
       )
       continue
     }
-    if (before.text !== after.text) {
+    if (before.typeOnly !== after.typeOnly) {
+      changes.push({
+        name,
+        kind: 'changed',
+        before: `${before.typeOnly ? 'export type ' : ''}${before.text}`,
+        after: `${after.typeOnly ? 'export type ' : ''}${after.text}`,
+      })
+    } else if (before.text !== after.text) {
       const members =
         before.members && after.members
           ? diffMembers(before.members, after.members)

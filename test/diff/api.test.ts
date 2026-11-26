@@ -115,4 +115,19 @@ describe('diffApi', async () => {
       ['default', 'changed'],
     ])
   })
+
+  it('catches namespaced twins, type-only exports, wildcard moves, import() modules and computed keys', async () => {
+    const [d] = await diffApi({
+      name: 'edge2',
+      dirA: fixture('edge2-v1'),
+      dirB: fixture('edge2-v2'),
+      specifiers: [],
+    })
+    const find = (name: string) => d!.changes.find((c) => c.name === name)
+    expect(find('both')).toMatchObject({kind: 'changed', via: ['A.Options']})
+    expect(find('f')?.kind).toBe('changed')
+    expect(find('Moved')?.kind).toBe('changed')
+    expect(find('mod')?.kind).toBe('changed')
+    expect(find('Keyed')?.kind).toBe('changed')
+  })
 })

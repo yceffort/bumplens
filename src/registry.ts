@@ -122,12 +122,15 @@ export async function extractPackage(
     '--no-same-owner',
   ])
   // A tarball may carry symlinks that point outside the package; no later step should follow them.
-  for (const entry of readdirSync(target, {
-    withFileTypes: true,
-    recursive: true,
-  })) {
-    if (entry.isSymbolicLink()) unlinkSync(join(entry.parentPath, entry.name))
+  // Walk one level at a time so a directory link is removed before anything looks inside it.
+  const removeLinks = (dir: string) => {
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
+      const path = join(dir, entry.name)
+      if (entry.isSymbolicLink()) unlinkSync(path)
+      else if (entry.isDirectory()) removeLinks(path)
+    }
   }
+  removeLinks(target)
   const entries = readdirSync(target, {withFileTypes: true})
   const only = entries.length === 1 ? entries[0] : undefined
   return only?.isDirectory() ? join(target, only.name) : target
