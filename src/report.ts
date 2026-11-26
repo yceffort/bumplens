@@ -86,7 +86,11 @@ function facts(p: PackageReport, m: Messages): string[] {
     out.push(`- **${m.manifest}**`)
     out.push(
       ...capped(e.manifest, (c) => {
-        const field = c.key ? `${c.field}.${c.key}` : c.field
+        const field = !c.key
+          ? c.field
+          : c.key.startsWith('.')
+            ? `${c.field}["${c.key}"]`
+            : `${c.field}.${c.key}`
         const before =
           c.before === undefined ? '-' : code(JSON.stringify(c.before))
         const after =

@@ -127,6 +127,23 @@ describe('renderMarkdown', () => {
     expect(md).toContain('/tmp/r.json')
   })
 
+  it('labels subpath exports changes readably', () => {
+    const p = pkg('p', 'review')
+    p.evidence.manifest = [
+      {field: 'exports', key: './sub', kind: 'added', after: './sub.js'},
+      {
+        field: 'engines',
+        key: 'node',
+        kind: 'changed',
+        before: '>=18',
+        after: '>=20',
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain('`exports["./sub"]`: - → `"./sub.js"`')
+    expect(md).toContain('`engines.node`: `">=18"` → `">=20"`')
+  })
+
   it('says when there are no changes', () => {
     expect(renderMarkdown(report([]))).toContain('의존성 버전 변경이 없습니다.')
   })
