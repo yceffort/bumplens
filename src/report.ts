@@ -460,9 +460,29 @@ function relationSection(
   const lines = ['', `### ${m.relationTitle}`, '']
 
   if (diagrams) {
+    // Exports by rank, but when they all sit in one file, trade the lowest one for the best export
+    // of another file so the drawing still relates two files.
+    const ranked = [...exports.keys()].sort(order)
+    const picked = ranked.slice(0, MAX_DIAGRAM_EXPORTS)
+    const linkedFiles = () =>
+      [...byFile.values()].filter((keys) => picked.some((k) => keys.has(k)))
+        .length
+    if (linkedFiles() < 2) {
+      const other = ranked.find(
+        (key) =>
+          !picked.includes(key) &&
+          [...byFile.values()].some(
+            (keys) => keys.has(key) && !picked.some((k) => keys.has(k)),
+          ),
+      )
+      if (other) {
+        if (picked.length >= MAX_DIAGRAM_EXPORTS) picked.pop()
+        picked.push(other)
+      }
+    }
     const shownExports = [...exports]
+      .filter(([key]) => picked.includes(key))
       .sort(([a], [b]) => order(a, b))
-      .slice(0, MAX_DIAGRAM_EXPORTS)
     const shownKeys = new Set(shownExports.map(([key]) => key))
     // Keep only links to drawn exports before choosing files, so no chosen file ends up unlinked.
     const linked = [...byFile]

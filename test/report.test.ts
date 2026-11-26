@@ -1424,3 +1424,42 @@ describe('later version citations', () => {
     )
   })
 })
+
+describe('import relation export choice', () => {
+  it('keeps a second file in the drawing when top-ranked exports all sit in one file', () => {
+    const removed = Array.from({length: 8}, (_, i) => `gone${i}`)
+    const p = pkg('p', 'risky', {
+      reasons: [
+        ...removed.map((name) => ({code: 'export-removed' as const, name})),
+        {code: 'export-changed', name: 'z'},
+      ],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 2,
+      sites: [site('src/a.ts', 1, removed), site('src/b.ts', 1, ['z'])],
+      usedBySpecifier: {p: [...removed, 'z']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          ...removed.map((name) => ({
+            name,
+            kind: 'removed' as const,
+            before: 'x',
+          })),
+          {name: 'z', kind: 'changed', before: 'a', after: 'b'},
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["src/b.ts"]')
+    expect(graph).toContain('["z (변경)"]:::changed')
+    expect(md).toContain('export 9개 중 8개')
+  })
+})
