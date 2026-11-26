@@ -1,0 +1,1 @@
+{"name": "fixture-api", "version": "1.0.0", "exports": {".": {"types": {"import": "./index.d.mts", "require": "./index.d.cts"}, "default": "./index.js"}}}
