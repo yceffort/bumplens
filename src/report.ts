@@ -1,4 +1,5 @@
 import type {PackageReport, Report} from './analyze.ts'
+import {type ExportChange, importDiagram, pathDiagram} from './diagrams.ts'
 import type {ApiChange} from './diff/api.ts'
 import {realSpecifier} from './evidence.ts'
 import {MESSAGES, type Messages, type Severity, type VulnGroup} from './i18n.ts'
@@ -24,6 +25,9 @@ const MAX_MEMBERS = 3
 const MAX_DECLARATION = 100
 const MAX_NAME = 100
 const WORD_BACKTRACK = 20
+const MAX_DIAGRAM_FILES = 8
+const MAX_DIAGRAM_EXPORTS = 8
+const MAX_DIAGRAM_EDGES = 30
 
 const SEVERITY: Record<Verdict, number> = {
   risky: 0,
@@ -44,6 +48,8 @@ export interface RenderOptions {
   reportPath?: string
   /** Blob URL prefix for files in the analyzed commit, ending in `/`; usage sites link into it. */
   codeUrl?: string
+  /** Mermaid diagrams in package details; the same facts stay in text when off. Default true. */
+  diagrams?: boolean
 }
 
 /** Neutralizes HTML, @mentions and markdown emphasis in text from packages, upstream or the LLM. */
@@ -330,6 +336,111 @@ function signal(reason: FloorReason): string {
   return RISKY_CODES.has(reason.code) ? '🔴' : '🟡'
 }
 
+function importerName(importer: string, m: Messages): string {
+  return importer === '.' ? m.rootImporter : code(importer)
+}
+
+function pathText(path: string[], m: Messages): string {
+  return path
+    .map((step, i) =>
+      i === 0 ? importerName(step, m) : code(clip(step, MAX_NAME)),
+    )
+    .join(' → ')
+}
+
+/** Why a transitive package is in the tree: every chain as text, and as a graph when diagrams are on. */
+function pathsSection(
+  p: PackageReport,
+  m: Messages,
+  diagrams: boolean,
+): string[] {
+  const paths = p.bump.paths ?? []
+  if (paths.length === 0) return []
+  const lines = ['', `### ${m.pathsTitle}`, '']
+  if (diagrams) {
+    lines.push(
+      pathDiagram(paths, (step, index, last) =>
+        index === 0
+          ? importerName(step, m).replace(/`/g, '')
+          : last
+            ? `${p.bump.name} ${versions(p.bump)}`
+            : step,
+      ),
+      '',
+    )
+  }
+  lines.push(...paths.map((path) => `- ${pathText(path, m)}`))
+  return lines
+}
+
+/**
+ * Which of our files import which changed exports, drawn only when the changes reach two files or
+ * more: for one file the checks list says the same thing faster.
+ */
+function relationSection(p: PackageReport, m: Messages): string[] {
+  const e = p.evidence
+  const rank: Record<ExportChange, number> = {removed: 0, changed: 1, via: 2}
+  const changes = usedChanges(p)
+  const kinds = new Map<string, ExportChange>()
+  for (const {change} of changes) {
+    const kind: ExportChange =
+      change.kind === 'removed' ? 'removed' : change.via ? 'via' : 'changed'
+    const seen = kinds.get(change.name)
+    if (!seen || rank[kind] < rank[seen]) kinds.set(change.name, kind)
+  }
+  const byFile = new Map<string, Set<string>>()
+  for (const site of e.usage.sites) {
+    const spec = realSpecifier(site.specifier, e.bump.importNames, e.bump.name)
+    for (const {specifier, change} of changes) {
+      if (specifier !== spec) continue
+      if (
+        !site.imported.includes(change.name) &&
+        !site.members.includes(change.name)
+      )
+        continue
+      let names = byFile.get(site.file)
+      if (!names) byFile.set(site.file, (names = new Set()))
+      names.add(change.name)
+    }
+  }
+  if (byFile.size < 2) return []
+  const exports = [...kinds]
+    .sort(([a, ka], [b, kb]) => rank[ka] - rank[kb] || a.localeCompare(b))
+    .slice(0, MAX_DIAGRAM_EXPORTS)
+    .map(([name, kind]) => ({name: clip(name, MAX_NAME), kind, real: name}))
+  const shownNames = new Set(exports.map((x) => x.real))
+  const files: {file: string; names: string[]}[] = []
+  let edges = 0
+  for (const [file, names] of [...byFile]
+    .sort(([a, x], [b, y]) => y.size - x.size || a.localeCompare(b))
+    .slice(0, MAX_DIAGRAM_FILES)) {
+    const kept = [...names]
+      .filter((n) => shownNames.has(n))
+      .slice(0, Math.max(0, MAX_DIAGRAM_EDGES - edges))
+    if (kept.length === 0) continue
+    edges += kept.length
+    files.push({file, names: kept.map((n) => clip(n, MAX_NAME))})
+  }
+  const lines = [
+    '',
+    `### ${m.relationTitle}`,
+    '',
+    importDiagram({
+      files,
+      exports: exports.map(({name, kind}) => ({name, kind})),
+      ours: m.ourCode,
+      pkg: `${p.bump.name} ${versions(p.bump)}`,
+      kind: m.relationKind,
+    }),
+  ]
+  if (files.length < byFile.size || exports.length < kinds.size)
+    lines.push(
+      '',
+      m.diagramCap(files.length, byFile.size, exports.length, kinds.size),
+    )
+  return lines
+}
+
 /** One row per axis the user asked about: what changed, known issues, and our code. */
 function axes(p: PackageReport, m: Messages): string[] {
   const e = p.evidence
@@ -417,8 +528,10 @@ function axes(p: PackageReport, m: Messages): string[] {
   let codeScope: string[]
   if (!e.bump.direct) {
     codeSignals = [m.transitiveCode]
-    codeScope =
-      e.bump.dependents.length > 0
+    const shortest = e.bump.paths?.[0]
+    codeScope = shortest
+      ? [m.shortestPath(pathText(shortest, m))]
+      : e.bump.dependents.length > 0
         ? [
             m.dependentsScope(
               e.bump.dependents.slice(0, MAX_WHERE).map(code).join(', ') +
@@ -829,7 +942,12 @@ function interpretation(p: PackageReport, m: Messages): string[] {
 function details(
   p: PackageReport,
   m: Messages,
-  opts: {compact: boolean; codeUrl?: string; reportPath: string},
+  opts: {
+    compact: boolean
+    codeUrl?: string
+    reportPath: string
+    diagrams: boolean
+  },
 ): string {
   const lead = leadOf(p)
   const lines = [
@@ -845,6 +963,8 @@ function details(
     lines.push('', m.compactNote(opts.reportPath), '', '</details>')
     return lines.join('\n')
   }
+  lines.push(...pathsSection(p, m, opts.diagrams))
+  if (opts.diagrams) lines.push(...relationSection(p, m))
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
     lines.push('', `### ${m.floor}`, '')
     lines.push(
@@ -1021,6 +1141,7 @@ export function renderMarkdown(
   // remains.
   const shared = {
     reportPath,
+    diagrams: opts.diagrams ?? true,
     ...(opts.codeUrl ? {codeUrl: opts.codeUrl} : {}),
   }
   const placed: {p: PackageReport; block: string}[] = []

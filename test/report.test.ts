@@ -1,3 +1,4 @@
+import {parse} from 'pele'
 import {describe, expect, it} from 'vitest'
 
 import type {PackageReport, Report} from '../src/analyze.ts'
@@ -881,5 +882,127 @@ describe('review round 2 fixes', () => {
     expect(renderMarkdown(report([p]))).toContain(
       '`Client` 선언이 바뀌었습니다 (import): `class Client` → `export type class Client`, `stop` 추가 (`stop?(): void;`).',
     )
+  })
+})
+
+function mermaidBlocks(md: string): string[] {
+  return [...md.matchAll(/```mermaid\n([\s\S]*?)\n```/g)].map(
+    (x) => x[1] as string,
+  )
+}
+
+describe('diagrams', () => {
+  function transitive() {
+    const p = pkg('deep', 'review', {
+      reasons: [{code: 'vuln-remaining', ids: ['A']}],
+    })
+    p.bump = {
+      ...p.bump,
+      direct: false,
+      paths: [
+        ['.', 'mid@2.0.0', 'deep@1.1.0'],
+        ['apps/web', 'other@1.0.0', 'mid@2.0.0', 'deep@1.1.0'],
+      ],
+    }
+    p.evidence.bump = p.bump
+    return p
+  }
+
+  function spread(files: string[]) {
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'gone'},
+        {code: 'export-changed', name: 'run'},
+      ],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: files.length,
+      sites: files.map((f) => site(f, 1, ['gone', 'run'])),
+      usedBySpecifier: {p: ['gone', 'run']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {name: 'gone', kind: 'removed', before: 'function gone(): void'},
+          {
+            name: 'run',
+            kind: 'changed',
+            before: 'run(): void',
+            after: 'run(): Promise<void>',
+          },
+        ],
+      },
+    ]
+    return p
+  }
+
+  it('explains why a transitive package is here, in text and as a graph', () => {
+    const md = renderMarkdown(report([transitive()]))
+    expect(md).toContain(
+      '가장 짧은 의존 경로: 루트(.) → `mid@2.0.0` → `deep@1.1.0`',
+    )
+    expect(md).toContain('### 의존 경로 (lockfile 기준)')
+    expect(md).toContain(
+      '- `apps/web` → `other@1.0.0` → `mid@2.0.0` → `deep@1.1.0`',
+    )
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["deep 1.0.0 → 1.1.0"]:::target')
+    expect(graph).toContain('["루트(.)"]:::importer')
+    const plain = renderMarkdown(report([transitive()]), {diagrams: false})
+    expect(mermaidBlocks(plain)).toHaveLength(0)
+    expect(plain).toContain(
+      '- `apps/web` → `other@1.0.0` → `mid@2.0.0` → `deep@1.1.0`',
+    )
+  })
+
+  it('draws the import relation only when changed exports reach two files', () => {
+    expect(
+      mermaidBlocks(renderMarkdown(report([spread(['src/a.ts'])]))),
+    ).toHaveLength(0)
+    const md = renderMarkdown(report([spread(['src/a.ts', 'src/b.ts'])]))
+    expect(md).toContain('### 바뀐 선언과 import 관계')
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["gone (제거)"]:::removed')
+    expect(graph).toContain('["run (변경)"]:::changed')
+    expect(graph?.match(/-->/g)).toHaveLength(4)
+  })
+
+  it('caps the import diagram and says what it left out', () => {
+    const files = Array.from({length: 12}, (_, i) => `src/f${i}.ts`)
+    const md = renderMarkdown(report([spread(files)]))
+    expect(md).toContain(
+      '그림에는 파일 12개 중 8개, export 2개 중 2개만 그렸습니다.',
+    )
+  })
+
+  it('keeps diagrams out of the compact form', () => {
+    const p = spread(['src/a.ts', 'src/b.ts'])
+    p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(400))
+    const md = renderMarkdown(report([p]), {budget: 3000})
+    expect(md).toContain('댓글 길이 예산 때문에')
+    expect(mermaidBlocks(md)).toHaveLength(0)
+  })
+
+  it('emits only diagrams pele can parse, even for hostile names and paths', () => {
+    const hostile = spread([
+      'src/"x"\nclick n1 call alert().ts',
+      'src/%%{init: {"theme":"dark"}}%%.ts',
+    ])
+    hostile.bump = {...hostile.bump, name: 'p"]-->evil["', to: '1.1.0'}
+    const deep = transitive()
+    deep.bump.paths = [['.', 'a"]:::x\n@1.0.0', 'deep@1.1.0']]
+    const md = renderMarkdown(report([hostile, deep]))
+    const blocks = mermaidBlocks(md)
+    expect(blocks).toHaveLength(2)
+    for (const block of blocks) {
+      expect(() => parse(block)).not.toThrow()
+      expect(block).not.toMatch(/^\s*click /m)
+      expect(block).not.toContain('%%{')
+    }
   })
 })
