@@ -1,0 +1,142 @@
+import {mkdirSync, readdirSync, unlinkSync} from 'node:fs'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join, resolve} from 'node:path'
+
+import {run, runOk} from './exec.ts'
+
+export interface NpmDeps {
+  run: typeof run
+  env?: NodeJS.ProcessEnv
+}
+
+export const defaultNpmDeps: NpmDeps = {run}
+
+export async function makeWorkdir(
+  prefix: string,
+): Promise<{dir: string; cleanup: () => Promise<void>}> {
+  const dir = await mkdtemp(join(tmpdir(), `bumplens-${prefix}-`))
+  return {dir, cleanup: () => rm(dir, {recursive: true, force: true})}
+}
+
+/** Runs npm from an empty directory so a project `.npmrc` changed by the PR is never read. */
+async function npm(args: string[], deps: NpmDeps): Promise<unknown> {
+  const work = await makeWorkdir('npm')
+  // npm's own cache is shared across runs; give every call a private one that is removed after.
+  const cache = await makeWorkdir('npm-cache')
+  try {
+    const result = await deps.run('npm', [...args, '--cache', cache.dir], {
+      cwd: work.dir,
+      ...(deps.env ? {env: deps.env} : {}),
+      timeoutMs: 120_000,
+    })
+    if (result.code !== 0) {
+      throw new Error(
+        `npm ${args.join(' ')} failed (${result.code}): ${result.stderr.trim()}`,
+      )
+    }
+    return JSON.parse(result.stdout)
+  } finally {
+    await work.cleanup()
+    await cache.cleanup()
+  }
+}
+
+export interface PackageMeta {
+  versions: string[]
+  time: Record<string, string>
+}
+
+export interface VersionMeta {
+  version: string
+  deprecated?: string
+  repository?: string
+  unpackedSize?: number
+}
+
+export async function fetchPackageMeta(
+  name: string,
+  deps: NpmDeps,
+): Promise<PackageMeta> {
+  const data = (await npm(
+    ['view', name, 'time', 'versions', '--json'],
+    deps,
+  )) as {
+    time?: Record<string, string>
+    versions?: string[] | string
+  }
+  const versions = data.versions ?? []
+  return {
+    versions: Array.isArray(versions) ? versions : [versions],
+    time: data.time ?? {},
+  }
+}
+
+export async function fetchVersionMeta(
+  name: string,
+  version: string,
+  deps: NpmDeps,
+): Promise<VersionMeta> {
+  const raw = await npm(['view', `${name}@${version}`, '--json'], deps)
+  const data = (Array.isArray(raw) ? raw.at(-1) : raw) as {
+    version: string
+    deprecated?: string
+    repository?: string | {url?: string}
+    dist?: {unpackedSize?: number}
+  }
+  const repository =
+    typeof data.repository === 'string' ? data.repository : data.repository?.url
+  return {
+    version: data.version,
+    ...(data.deprecated ? {deprecated: data.deprecated} : {}),
+    ...(repository ? {repository} : {}),
+    ...(data.dist?.unpackedSize ? {unpackedSize: data.dist.unpackedSize} : {}),
+  }
+}
+
+export const MAX_UNPACKED_BYTES = 300 * 1024 * 1024
+
+/** Downloads `name@version` with `npm pack` and extracts it under `dest`; returns the package root. */
+export async function extractPackage(
+  name: string,
+  version: string,
+  dest: string,
+  deps: NpmDeps,
+  maxUnpackedBytes = MAX_UNPACKED_BYTES,
+): Promise<string> {
+  // npm runs in its own temporary cwd, so a relative destination would point inside it.
+  dest = resolve(dest)
+  const packed = (await npm(
+    ['pack', `${name}@${version}`, '--json', '--pack-destination', dest],
+    deps,
+  )) as {filename: string; unpackedSize?: number}[]
+  const info = packed[0]
+  if (!info) throw new Error(`npm pack ${name}@${version} returned nothing`)
+  if ((info.unpackedSize ?? 0) > maxUnpackedBytes) {
+    throw new Error(
+      `${name}@${version} unpacked size ${info.unpackedSize} exceeds ${maxUnpackedBytes} bytes`,
+    )
+  }
+  const target = join(dest, version)
+  mkdirSync(target, {recursive: true})
+  await runOk('tar', [
+    '-xzf',
+    join(dest, info.filename),
+    '-C',
+    target,
+    '--no-same-owner',
+  ])
+  // A tarball may carry symlinks that point outside the package; no later step should follow them.
+  // Walk one level at a time so a directory link is removed before anything looks inside it.
+  const removeLinks = (dir: string) => {
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
+      const path = join(dir, entry.name)
+      if (entry.isSymbolicLink()) unlinkSync(path)
+      else if (entry.isDirectory()) removeLinks(path)
+    }
+  }
+  removeLinks(target)
+  const entries = readdirSync(target, {withFileTypes: true})
+  const only = entries.length === 1 ? entries[0] : undefined
+  return only?.isDirectory() ? join(target, only.name) : target
+}

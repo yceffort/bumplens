@@ -1,0 +1,169 @@
+import {fileURLToPath} from 'node:url'
+
+import {describe, expect, it} from 'vitest'
+
+import {diffApi} from '../../src/diff/api.ts'
+
+const fixture = (name: string) =>
+  fileURLToPath(new URL(`../fixtures/api/${name}`, import.meta.url))
+
+describe('diffApi', async () => {
+  const diffs = await diffApi({
+    name: 'fixture-api',
+    dirA: fixture('v1'),
+    dirB: fixture('v2'),
+    specifiers: [],
+  })
+  const esm = diffs.find((d) => d.condition === 'import')!
+  const cjs = diffs.find((d) => d.condition === 'require')!
+  const change = (diff: typeof esm, name: string, kind?: string) =>
+    diff.changes.find((c) => c.name === name && (!kind || c.kind === kind))
+
+  it('compares import and require type entries separately', () => {
+    expect(diffs.map((d) => [d.specifier, d.condition, d.status])).toEqual([
+      ['fixture-api', 'import', 'bundled'],
+      ['fixture-api', 'require', 'bundled'],
+    ])
+    expect(change(esm, 'removedFn')?.kind).toBe('removed')
+    expect(change(cjs, 'removedFn')).toBeUndefined()
+  })
+
+  it('reports a call contract change through a referenced internal type', () => {
+    expect(change(esm, 'run')).toMatchObject({
+      kind: 'changed',
+      via: ['Options'],
+    })
+  })
+
+  it('reports class member changes', () => {
+    expect(change(esm, 'Client')?.members).toEqual([
+      {
+        name: 'timeout',
+        kind: 'changed',
+        before: 'timeout?: number;',
+        after: 'timeout?: string;',
+      },
+    ])
+  })
+
+  it('reports newly deprecated exports and keeps string literal whitespace', () => {
+    expect(change(esm, 'oldFn', 'deprecated')).toBeDefined()
+    expect(change(esm, 'Mode')).toMatchObject({
+      kind: 'changed',
+      before: "export type Mode = 'a  b';",
+      after: "export type Mode = 'a b';",
+    })
+  })
+
+  it('lists re-exports it cannot resolve separately', () => {
+    expect(esm.unresolved).toEqual(['Ext'])
+    expect(change(esm, 'Ext')).toBeUndefined()
+  })
+
+  it('distinguishes packages without types from removed type entries', async () => {
+    const none = await diffApi({
+      name: 'untyped',
+      dirA: fixture('untyped'),
+      dirB: fixture('typed-gone'),
+      specifiers: [],
+    })
+    expect(none.map((d) => d.status)).toEqual(['none'])
+    const removed = await diffApi({
+      name: 'fixture-api',
+      dirA: fixture('v1'),
+      dirB: fixture('untyped'),
+      specifiers: ['fixture-api'],
+    })
+    expect(removed.map((d) => d.status)).toEqual([
+      'entry-removed',
+      'entry-removed',
+    ])
+  })
+
+  it('tells same-named types in different files apart and follows import() types', async () => {
+    const [edge] = await diffApi({
+      name: 'edge',
+      dirA: fixture('edge-v1'),
+      dirB: fixture('edge-v2'),
+      specifiers: [],
+    })
+    const find = (name: string) => edge!.changes.find((c) => c.name === name)
+    expect(find('useA')).toBeUndefined()
+    expect(find('useB')).toMatchObject({kind: 'changed', via: ['Options']})
+    expect(find('inline')).toMatchObject({kind: 'changed', via: ['Config']})
+  })
+
+  it('does not call an export removed when it moved to an unresolved re-export', async () => {
+    const [edge] = await diffApi({
+      name: 'edge',
+      dirA: fixture('edge-v1'),
+      dirB: fixture('edge-v2'),
+      specifiers: [],
+    })
+    expect(edge!.changes.find((c) => c.name === 'Moved')?.kind).toBe('changed')
+    expect(edge!.unresolved).toEqual(['* from external-wild', 'Moved'])
+  })
+
+  it('compares the function behind export =', async () => {
+    const [cjs] = await diffApi({
+      name: 'cjs',
+      dirA: fixture('cjs-v1'),
+      dirB: fixture('cjs-v2'),
+      specifiers: [],
+    })
+    expect(cjs!.changes.map((c) => [c.name, c.kind])).toEqual([
+      ['default', 'changed'],
+    ])
+  })
+
+  it('catches namespaced twins, type-only exports, wildcard moves, import() modules and computed keys', async () => {
+    const [d] = await diffApi({
+      name: 'edge2',
+      dirA: fixture('edge2-v1'),
+      dirB: fixture('edge2-v2'),
+      specifiers: [],
+    })
+    const find = (name: string) => d!.changes.find((c) => c.name === name)
+    expect(find('both')).toMatchObject({kind: 'changed', via: ['A.Options']})
+    expect(find('f')?.kind).toBe('changed')
+    expect(find('Moved')?.kind).toBe('changed')
+    expect(find('mod')?.kind).toBe('changed')
+    expect(find('Keyed')?.kind).toBe('changed')
+  })
+
+  it('keeps only public wildcards, sees export type *, and does not shield default', async () => {
+    const [d] = await diffApi({
+      name: 'edge3',
+      dirA: fixture('edge3-v1'),
+      dirB: fixture('edge3-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual(['* from missing-wild'])
+    expect(d!.changes.find((c) => c.name === 'C')).toMatchObject({
+      kind: 'changed',
+      members: [{name: 'm', kind: 'removed'}],
+    })
+    expect(d!.changes.find((c) => c.name === 'default')?.kind).toBe('removed')
+  })
+
+  it('treats a resolved ambient module as resolved', async () => {
+    const [d] = await diffApi({
+      name: 'edge4',
+      dirA: fixture('edge4-v1'),
+      dirB: fixture('edge4-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual([])
+    expect(d!.changes.find((c) => c.name === 'gone')?.kind).toBe('removed')
+  })
+
+  it('does not depend on the order of export type * and a value barrel', async () => {
+    const [d] = await diffApi({
+      name: 'edge5',
+      dirA: fixture('edge5-v1'),
+      dirB: fixture('edge5-v2'),
+      specifiers: [],
+    })
+    expect(d!.changes).toEqual([])
+  })
+})
