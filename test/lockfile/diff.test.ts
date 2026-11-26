@@ -79,9 +79,9 @@ describe('diffSnapshots', () => {
   })
 
   it('pairs transitive versions heuristically to the closest lower version', () => {
-    const base = snap({versions: {bar: ['1.0.0', '2.0.0']}})
+    const base = snap({versions: {bar: ['1.0.0', '2.0.0'], x: ['1.0.0']}})
     const head = snap({
-      versions: {bar: ['1.1.0', '2.1.0']},
+      versions: {bar: ['1.1.0', '2.1.0'], x: ['1.0.0']},
       dependents: {'bar@2.1.0': ['x@1.0.0']},
     })
     const bumps = diffSnapshots(base, head).bumps
@@ -156,6 +156,37 @@ describe('diffSnapshots', () => {
     const x = diffSnapshots(base, head).bumps.filter((b) => b.name === 'x')
     expect(x.map((b) => [b.kind, b.from, b.to])).toEqual([
       ['upgrade', '1.0.0', '2.0.0'],
+    ])
+  })
+
+  it('compares the exact parent version first when several coexist', () => {
+    const base = snap({
+      versions: {x: ['1.0.0', '1.1.0'], p: ['1.0.0', '2.0.0'], q: ['1.0.0']},
+      dependents: {'x@1.0.0': ['p@1.0.0', 'q@1.0.0'], 'x@1.1.0': ['p@2.0.0']},
+    })
+    const head = snap({
+      versions: {x: ['1.0.0', '1.1.0'], p: ['1.0.0', '2.0.0'], q: ['1.0.0']},
+      dependents: {'x@1.0.0': ['q@1.0.0'], 'x@1.1.0': ['p@1.0.0', 'p@2.0.0']},
+    })
+    const x = diffSnapshots(base, head).bumps.filter((b) => b.name === 'x')
+    expect(x.map((b) => [b.kind, b.from, b.to])).toEqual([
+      ['upgrade', '1.0.0', '1.1.0'],
+    ])
+  })
+
+  it('does not pair a version that left with its parent and one a new parent brought', () => {
+    const base = snap({
+      versions: {x: ['1.0.0'], a: ['1.0.0']},
+      dependents: {'x@1.0.0': ['a@1.0.0']},
+    })
+    const head = snap({
+      versions: {x: ['2.0.0'], b: ['1.0.0']},
+      dependents: {'x@2.0.0': ['b@1.0.0']},
+    })
+    const x = diffSnapshots(base, head).bumps.filter((b) => b.name === 'x')
+    expect(x.map((b) => [b.kind, b.from ?? null, b.to ?? null])).toEqual([
+      ['removed', '1.0.0', null],
+      ['added', null, '2.0.0'],
     ])
   })
 

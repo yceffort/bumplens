@@ -37,6 +37,13 @@ describe('parseNpmLock', () => {
     expect(foo?.get('a')).toEqual({name: 'a', version: '1.2.0'})
   })
 
+  it('walks up every directory of a nested workspace', () => {
+    expect(snap.importers.get('packages/a/plugins/b')?.get('x')).toEqual({
+      name: 'x',
+      version: '1.0.0',
+    })
+  })
+
   it('resolves dependents through nested node_modules first', () => {
     expect([...(snap.dependents.get('b@1.5.0') ?? [])]).toEqual(['a@1.2.0'])
     expect([...(snap.dependents.get('c@1.0.1') ?? [])]).toEqual(['a@1.2.0'])
@@ -44,9 +51,12 @@ describe('parseNpmLock', () => {
   })
 
   it('records non-registry sources as unsupported', () => {
-    expect([...snap.unsupported]).toEqual([
+    expect([...snap.unsupported].sort()).toEqual([
       'gitdep@git+ssh://git@github.com/acme/gitdep.git#abc123',
+      'urldep@https://example.com/urldep.tgz',
     ])
+    expect(snap.versions.has('urldep')).toBe(false)
+    expect(snap.importers.get('.')?.has('urldep')).toBe(false)
     expect(snap.versions.has('gitdep')).toBe(false)
   })
 

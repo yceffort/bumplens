@@ -36,6 +36,9 @@ importers:
       gitdep:
         specifier: github:acme/gitdep
         version: https://codeload.github.com/acme/gitdep/tar.gz/abc123
+      private-pkg:
+        specifier: ^1.0.0
+        version: 1.0.0
     devDependencies:
       react:
         specifier: ^19.2.3
@@ -55,6 +58,9 @@ packages:
   gitdep@https://codeload.github.com/acme/gitdep/tar.gz/abc123:
     resolution: {tarball: https://codeload.github.com/acme/gitdep/tar.gz/abc123}
     version: 1.0.0
+
+  private-pkg@1.0.0:
+    resolution: {integrity: sha512-p, tarball: https://npm.example.com/download/private-pkg/1.0.0}
 
   react-dom@19.2.3:
     resolution: {integrity: sha512-b}
@@ -83,6 +89,8 @@ snapshots:
     dependencies:
       react: 19.2.3
       scheduler: 0.27.0
+
+  private-pkg@1.0.0: {}
 
   react@19.2.3: {}
 

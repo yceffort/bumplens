@@ -45,6 +45,14 @@ describe('parsePnpmLock', () => {
     })
   })
 
+  it('keeps registry packages whose resolution has a non-standard tarball URL', () => {
+    expect([...(snap.versions.get('private-pkg') ?? [])]).toEqual(['1.0.0'])
+    expect(snap.importers.get('.')?.get('private-pkg')).toEqual({
+      name: 'private-pkg',
+      version: '1.0.0',
+    })
+  })
+
   it('records non-registry sources as unsupported', () => {
     expect([...snap.unsupported]).toEqual([
       'gitdep@https://codeload.github.com/acme/gitdep/tar.gz/abc123',

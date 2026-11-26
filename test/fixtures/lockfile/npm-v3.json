@@ -7,7 +7,7 @@
     "": {
       "name": "app",
       "workspaces": ["packages/*"],
-      "dependencies": {"a": "^1.0.0", "string-width-cjs": "npm:string-width@^4.2.0"},
+      "dependencies": {"a": "^1.0.0", "string-width-cjs": "npm:string-width@^4.2.0", "urldep": "https://example.com/urldep.tgz"},
       "devDependencies": {"b": "^2.0.0"}
     },
     "packages/foo": {
@@ -15,6 +15,11 @@
       "dependencies": {"b": "^3.0.0", "a": "^1.0.0"}
     },
     "node_modules/foo": {"resolved": "packages/foo", "link": true},
+    "packages/a": {"name": "wa"},
+    "packages/a/plugins/b": {"name": "wb", "dependencies": {"x": "^1.0.0"}},
+    "packages/a/node_modules/x": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/x/-/x-1.0.0.tgz"},
+    "node_modules/x": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/x/-/x-2.0.0.tgz"},
+    "node_modules/urldep": {"version": "1.0.0", "resolved": "https://example.com/urldep.tgz"},
     "node_modules/a": {
       "version": "1.2.0",
       "resolved": "https://registry.npmjs.org/a/-/a-1.2.0.tgz",

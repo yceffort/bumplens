@@ -18,9 +18,15 @@ import {
 interface PnpmDoc {
   lockfileVersion?: string | number
   importers?: Record<string, Record<string, unknown>>
-  packages?: Record<string, {resolution?: {tarball?: string}} | null>
+  packages?: Record<
+    string,
+    {resolution?: {tarball?: string; type?: string}} | null
+  >
   snapshots?: Record<string, Record<string, unknown> | null>
 }
+
+/** A `tarball` field alone is not enough: pnpm records it for registries with non-standard tarball URLs. */
+const NON_REGISTRY_TYPES = new Set(['git', 'directory'])
 
 function stripPeers(ref: string): string {
   const paren = ref.indexOf('(')
@@ -71,7 +77,10 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
   for (const [key, entry] of Object.entries(doc.packages ?? {})) {
     const parsed = splitNameVersion(key)
     if (!parsed) continue
-    if (!isRegistryVersion(parsed.version) || entry?.resolution?.tarball) {
+    if (
+      !isRegistryVersion(parsed.version) ||
+      NON_REGISTRY_TYPES.has(entry?.resolution?.type ?? '')
+    ) {
       snap.unsupported.add(key)
       continue
     }

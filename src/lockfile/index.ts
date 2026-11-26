@@ -125,7 +125,7 @@ const nameOf = (key: string) => key.slice(0, key.lastIndexOf('@'))
 const bumpKey = (name: string, from?: string, to?: string) =>
   `${name}\0${from ?? ''}\0${to ?? ''}`
 
-/** Parent package name to child package name to the child versions it resolves. */
+/** Parent `name@version` to child package name to the child versions it resolves. */
 function parentEdges(
   snap: LockfileSnapshot,
 ): Map<string, Map<string, Set<string>>> {
@@ -134,15 +134,44 @@ function parentEdges(
     const childName = nameOf(child)
     const version = child.slice(childName.length + 1)
     for (const parent of parents) {
-      const parentName = nameOf(parent)
-      let children = edges.get(parentName)
-      if (!children) edges.set(parentName, (children = new Map()))
+      let children = edges.get(parent)
+      if (!children) edges.set(parent, (children = new Map()))
       let versions = children.get(childName)
       if (!versions) children.set(childName, (versions = new Set()))
       versions.add(version)
     }
   }
   return edges
+}
+
+/** Merges the edges of parents missing from `other` by parent name (a parent whose own version changed). */
+function unmatchedByName(
+  edges: Map<string, Map<string, Set<string>>>,
+  other: Map<string, Map<string, Set<string>>>,
+): Map<string, Map<string, Set<string>>> {
+  const byName = new Map<string, Map<string, Set<string>>>()
+  for (const [parent, children] of edges) {
+    if (other.has(parent)) continue
+    let merged = byName.get(nameOf(parent))
+    if (!merged) byName.set(nameOf(parent), (merged = new Map()))
+    for (const [child, versions] of children) {
+      let set = merged.get(child)
+      if (!set) merged.set(child, (set = new Set()))
+      for (const v of versions) set.add(v)
+    }
+  }
+  return byName
+}
+
+/** True when `name@version` has no recorded parents, or one of its parents also exists in `other`. */
+function keepsAParent(
+  snap: LockfileSnapshot,
+  key: string,
+  other: LockfileSnapshot,
+): boolean {
+  const parents = snap.dependents.get(key)
+  if (!parents || parents.size === 0) return true
+  return [...parents].some((parent) => other.versions.has(nameOf(parent)))
 }
 
 /** Pairs each added version with the closest lower removed one, or the highest when none is lower. */
@@ -191,11 +220,10 @@ function transitiveBumps(
     bumps.set(key, makeBump(name, from, to, false))
   }
 
-  const before = parentEdges(base)
-  const after = parentEdges(head)
-  for (const [parent, oldChildren] of before) {
-    const newChildren = after.get(parent)
-    if (!newChildren) continue
+  const compareChildren = (
+    oldChildren: Map<string, Set<string>>,
+    newChildren: Map<string, Set<string>>,
+  ) => {
     for (const child of union(oldChildren.keys(), newChildren.keys())) {
       const oldVersions = oldChildren.get(child) ?? new Set<string>()
       const newVersions = newChildren.get(child) ?? new Set<string>()
@@ -210,6 +238,18 @@ function transitiveBumps(
       }
     }
   }
+  const before = parentEdges(base)
+  const after = parentEdges(head)
+  for (const [parent, oldChildren] of before) {
+    const newChildren = after.get(parent)
+    if (newChildren) compareChildren(oldChildren, newChildren)
+  }
+  const oldByName = unmatchedByName(before, after)
+  const newByName = unmatchedByName(after, before)
+  for (const [parentName, oldChildren] of oldByName) {
+    const newChildren = newByName.get(parentName)
+    if (newChildren) compareChildren(oldChildren, newChildren)
+  }
 
   for (const name of union(base.versions.keys(), head.versions.keys())) {
     const oldVersions = base.versions.get(name) ?? new Set<string>()
@@ -220,9 +260,22 @@ function transitiveBumps(
     const added = [...newVersions].filter(
       (v) => !oldVersions.has(v) && !explainedTo.has(`${name}@${v}`),
     )
-    for (const [from, to] of pairVersions(removed, added)) {
-      record(name, from, to)
+    const pairable = (
+      v: string,
+      snap: LockfileSnapshot,
+      other: LockfileSnapshot,
+    ) => keepsAParent(snap, `${name}@${v}`, other)
+    const pairs = pairVersions(
+      removed.filter((v) => pairable(v, base, head)),
+      added.filter((v) => pairable(v, head, base)),
+    )
+    for (const from of removed.filter((v) => !pairable(v, base, head))) {
+      pairs.push([from, undefined])
     }
+    for (const to of added.filter((v) => !pairable(v, head, base))) {
+      pairs.push([undefined, to])
+    }
+    for (const [from, to] of pairs) record(name, from, to)
   }
   return [...bumps.values()]
 }

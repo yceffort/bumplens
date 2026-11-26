@@ -28,15 +28,20 @@ function installName(key: string): string {
   return key.slice(key.lastIndexOf(NODE_MODULES) + NODE_MODULES.length)
 }
 
-function isRegistryEntry(entry: NpmEntry): boolean {
-  if (entry.link || !entry.version || !isRegistryVersion(entry.version)) {
+function isRegistryEntry(entry: NpmEntry, viaSpec: boolean): boolean {
+  if (
+    viaSpec ||
+    entry.link ||
+    !entry.version ||
+    !isRegistryVersion(entry.version)
+  ) {
     return false
   }
   const resolved = entry.resolved ?? ''
   return !resolved.startsWith('git+') && !resolved.startsWith('file:')
 }
 
-/** Finds the install path `dep` resolves to from `from`, walking up like Node does. */
+/** Finds the install path `dep` resolves to from `from`, walking up one directory at a time like Node. */
 function resolveInstall(
   packages: Record<string, NpmEntry>,
   from: string,
@@ -48,9 +53,15 @@ function resolveInstall(
     if (packages[candidate]) return candidate
     if (!dir) return null
     const nested = dir.lastIndexOf(`/${NODE_MODULES}`)
-    dir = nested === -1 ? '' : dir.slice(0, nested)
+    if (nested !== -1) dir = dir.slice(0, nested)
+    else if (dir.startsWith(NODE_MODULES)) dir = ''
+    else dir = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : ''
   }
 }
+
+/** Dependency specs that do not come from a registry: URLs, git, local paths, GitHub shorthand. */
+const NON_REGISTRY_SPEC =
+  /^(?:https?:|git\+|git:|github:|gitlab:|bitbucket:|file:|link:|[^@\s/:]+\/[^\s]+$)/
 
 function depNames(entry: NpmEntry, fields: readonly string[]): string[] {
   return fields.flatMap((field) =>
@@ -71,9 +82,21 @@ export function parseNpmLock(text: string): LockfileSnapshot {
   const packages = lock.packages ?? {}
   const snap = emptySnapshot()
 
+  const fromSpec = new Set<string>()
+  for (const [key, entry] of Object.entries(packages)) {
+    for (const field of DEP_FIELDS) {
+      for (const [dep, spec] of Object.entries(entry[field] ?? {})) {
+        if (!NON_REGISTRY_SPEC.test(spec)) continue
+        const install = resolveInstall(packages, key, dep)
+        if (install) fromSpec.add(install)
+      }
+    }
+  }
+
   const resolvedDep = (path: string | null): ResolvedDep | null => {
     const entry = path ? packages[path] : undefined
-    if (!path || !entry || !isRegistryEntry(entry)) return null
+    if (!path || !entry || !isRegistryEntry(entry, fromSpec.has(path)))
+      return null
     return {name: entry.name ?? installName(path), version: entry.version!}
   }
 
