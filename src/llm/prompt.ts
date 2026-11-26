@@ -288,10 +288,22 @@ export function buildPrompt(
     }
   }
   const user = JSON.stringify(payload)
-  // Offer only the ids the model can still see, so a trimmed item cannot be cited.
-  const visible = new Set(
-    user.match(/"id":"[AIRUV]\d+"/g)?.map((m) => m.slice(6, -1)) ?? [],
-  )
+  // Offer only the ids the model can still see, so a trimmed item cannot be cited. Read them from
+  // the evidence items themselves: package text in the payload could contain an id-like string.
+  const visible = new Set<string>()
+  if (payload === evidence) {
+    const items: {id: string}[] = [
+      ...evidence.apiChanges.flatMap((d) => d.changes),
+      ...evidence.usage.sites,
+      ...evidence.vulnerabilities.resolved,
+      ...evidence.vulnerabilities.remaining,
+      ...evidence.vulnerabilities.introduced,
+      ...evidence.releases.inRange,
+      ...evidence.releases.later,
+      ...evidence.issueCandidates,
+    ]
+    for (const item of items) visible.add(item.id)
+  }
   for (const id of refs.keys()) if (!visible.has(id)) refs.delete(id)
   return {system: system(language), user, refs}
 }

@@ -258,4 +258,57 @@ describe('buildPrompt', () => {
     expect(small.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
     expect(() => JSON.parse(small.user)).not.toThrow()
   })
+
+  it('ignores id-like strings in package-controlled values', () => {
+    const issues = Array.from({length: 10}, (_, i) => ({
+      number: i,
+      title: `t${i}`,
+      state: 'open',
+      labels: [],
+      comments: 0,
+      url: `https://github.com/o/r/issues/${i}`,
+      body: 'b'.repeat(400),
+    }))
+    const e = makeEvidence({
+      manifest: [
+        {
+          field: 'exports',
+          key: '.',
+          kind: 'changed',
+          before: {id: 'I8'},
+          after: {id: 'I9'},
+        },
+      ],
+      upstream: {
+        status: 'ok',
+        range: [],
+        later: [],
+        issuesStatus: 'ok',
+        issues,
+      },
+      usage: {
+        status: 'ok',
+        total: 100,
+        specifiers: ['p'],
+        usedNames: ['run'],
+        usedBySpecifier: {p: ['run']},
+        sites: Array.from({length: 100}, (_, i) => ({
+          file: `s${i}.ts`,
+          line: 1,
+          specifier: 'p',
+          kind: 'import' as const,
+          imported: ['run'],
+          members: [],
+          snippet: Array.from({length: 12}, () => 'y'.repeat(190)),
+        })),
+      },
+    })
+    const {user, refs} = buildPrompt(e, 'ko')
+    expect(
+      (JSON.parse(user) as {issueCandidates: unknown[]}).issueCandidates,
+    ).toHaveLength(5)
+    expect(user).toContain('"id":"I8"')
+    expect(refs.has('I8')).toBe(false)
+    expect(refs.has('I9')).toBe(false)
+  })
 })
