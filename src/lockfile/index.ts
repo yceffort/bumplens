@@ -56,7 +56,7 @@ function semverChange(from: string, to: string): SemverChange {
   return 'none'
 }
 
-function makeBump(
+export function makeBump(
   name: string,
   from: string | undefined,
   to: string | undefined,
@@ -360,7 +360,12 @@ export async function collectBumps(opts: {
   cwd: string
   base: string
   lockfile?: string
-}): Promise<{lockfile: string; bumps: Bump[]; skipped: string[]}> {
+}): Promise<{
+  lockfile: string
+  bumps: Bump[]
+  skipped: string[]
+  importers: string[]
+}> {
   const given = opts.lockfile ?? (await detectLockfile(opts.cwd))
   const lockfile = isAbsolute(given) ? relative(opts.cwd, given) : given
   // Resolve both refs once, so a commit made while we read cannot shift what HEAD~1 means.
@@ -378,5 +383,10 @@ export async function collectBumps(opts: {
   const baseText = await readAtRef(opts.cwd, baseSha, lockfile)
   const base =
     baseText === null ? emptySnapshot() : parseLockfile(lockfile, baseText)
-  return {lockfile, ...diffSnapshots(base, parseLockfile(lockfile, headText))}
+  const head = parseLockfile(lockfile, headText)
+  return {
+    lockfile,
+    ...diffSnapshots(base, head),
+    importers: [...head.importers.keys()].sort(),
+  }
 }

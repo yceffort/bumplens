@@ -66,6 +66,7 @@ describe('collectBumps', () => {
       base: 'HEAD~1',
     })
     expect(result.lockfile).toBe('package-lock.json')
+    expect(result.importers).toEqual(['.'])
     expect(result.bumps.map((b) => [b.name, b.from, b.to, b.direct])).toEqual([
       ['ms', '2.1.2', '2.1.3', true],
     ])
