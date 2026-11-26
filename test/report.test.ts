@@ -49,6 +49,9 @@ describe('escapeText', () => {
     expect(escapeText('axios@1.14.1 by @alice')).toBe(
       'axios@1.14.1 by @\u200balice',
     )
+    expect(escapeText('via __proto__ *x* `y` a|b')).toBe(
+      'via \\_\\_proto\\_\\_ \\*x\\* \\`y\\` a\\|b',
+    )
   })
 })
 

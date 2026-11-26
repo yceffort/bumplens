@@ -16,13 +16,14 @@ const SEVERITY: Record<Verdict, number> = {
   safe: 3,
 }
 
-/** Neutralizes HTML and @mentions in text that comes from packages, upstream or the LLM. */
+/** Neutralizes HTML, @mentions and markdown emphasis in text from packages, upstream or the LLM. */
 export function escapeText(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/(^|[^\w.])@(?=[\w-])/g, '$1@\u200b')
+    .replace(/[*_`~|]/g, (ch) => `\\${ch}`)
     .replace(/\r?\n/g, ' ')
 }
 
