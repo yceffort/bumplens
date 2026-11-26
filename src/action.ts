@@ -173,7 +173,10 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     )
     if (comments.length < 100) break
   }
-  const hasChanges = report.packages.length > 0 || report.listed.length > 0
+  const hasChanges =
+    report.packages.length > 0 ||
+    report.listed.length > 0 ||
+    report.skipped.length > 0
   if (existing) {
     await github('PATCH', `/repos/${repo}/issues/comments/${existing.id}`, {
       body: markdown,

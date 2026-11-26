@@ -167,4 +167,40 @@ describe('runAction', () => {
     await runAction(deps(env({fork: true})))
     expect(calls).toHaveLength(0)
   })
+
+  it('comments when only unsupported sources changed', async () => {
+    const lock = (ref: string) =>
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': {dependencies: {g: 'github:o/g'}},
+          'node_modules/g': {
+            version: '1.0.0',
+            resolved: `git+ssh://git@github.com/o/g.git#${ref}`,
+          },
+        },
+      })
+    const gitOnly = await gitRepo({'package-lock.json': lock('aaa')})
+    const gitBase = (
+      await runOk('git', ['rev-parse', 'HEAD'], {cwd: gitOnly})
+    ).trim()
+    writeFileSync(join(gitOnly, 'package-lock.json'), lock('bbb'))
+    await runOk('git', ['commit', '-qam', 'bump git dep'], {cwd: gitOnly})
+    const gitHead = (
+      await runOk('git', ['rev-parse', 'HEAD'], {cwd: gitOnly})
+    ).trim()
+    const previousHead = headSha
+    headSha = gitHead
+    try {
+      const e = env({eventHead: gitHead})
+      e.GITHUB_WORKSPACE = gitOnly
+      const event = JSON.parse(readFileSync(e.GITHUB_EVENT_PATH!, 'utf8'))
+      event.pull_request.base.sha = gitBase
+      writeFileSync(e.GITHUB_EVENT_PATH!, JSON.stringify(event))
+      await runAction(deps(e))
+      expect(calls.find((c) => c.method === 'POST')?.body?.body).toContain('g@git+ssh://git@github.com/o/g.git#bbb')
+    } finally {
+      headSha = previousHead
+    }
+  })
 })
