@@ -6,7 +6,7 @@ bumplens는 npm 의존성 버전을 바꾸는 PR을 검토하는 도구입니다
 
 보안 권고가 나왔을 때 패치 버전을 바로 merge해도 되는지 빨리 판단하려고 만들었습니다. 목표 버전은 고르지 않습니다. 그건 Renovate, Dependabot, 사람이 정합니다.
 
-axios 1.11.0에서 1.12.0으로 올린 [예시 리포트](docs/example-report.ko.md)를 참고하세요.
+예시 리포트는 [axios 1.11.0 → 1.12.0](docs/example-report.ko.md)(타입 변경, 새 취약점, 후속 버전 제안이 있는 직접 의존성)과 [express 4.21.1 → 4.21.2](docs/example-report-express.ko.md)(의존 경로 그림이 있는 전이 의존성 path-to-regexp 업데이트)를 참고하세요.
 
 ## 판정 방식
 

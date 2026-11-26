@@ -6,7 +6,7 @@ bumplens reviews pull requests that change npm dependency versions. For every bu
 
 It is built for the moment a security advisory lands and you need to decide quickly whether the patched version is safe to merge. bumplens does not pick target versions; Renovate, Dependabot or a person does that.
 
-See [an example report](docs/example-report.en.md) for axios 1.11.0 to 1.12.0.
+See the example reports for [axios 1.11.0 to 1.12.0](docs/example-report.en.md) (a direct dependency with a type change, a new vulnerability and a suggested later version) and for [express 4.21.1 to 4.21.2](docs/example-report-express.en.md) (a transitive path-to-regexp update with its dependency path drawn).
 
 ## How it decides
 
