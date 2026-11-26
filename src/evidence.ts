@@ -198,6 +198,7 @@ export async function collectEvidence(
         const meta = await fetchVersionMeta(name, later.clean, ctx.npm).catch(
           () => null,
         )
+        later.cleanChecked = meta !== null
         if (meta?.deprecated) later.cleanDeprecated = meta.deprecated
       }
     }

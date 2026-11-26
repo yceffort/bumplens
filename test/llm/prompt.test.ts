@@ -98,7 +98,10 @@ describe('buildPrompt', () => {
     expect(
       String(later.lowestWithoutMatchesDeprecated).length,
     ).toBeLessThanOrEqual(301)
+    expect(later.id).toBe('L1')
     expect(system).toContain('not a verified safe or compatible one')
+    const {refs} = buildPrompt(e, 'en')
+    expect(refs.get('L1')).toMatchObject({kind: 'later', short: 'OSV: 1.3.0'})
   })
 
   it('drops diff excerpts first to fit the budget', () => {

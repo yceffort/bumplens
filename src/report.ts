@@ -2,8 +2,14 @@ import type {PackageReport, Report} from './analyze.ts'
 import {type ExportChange, importDiagram, pathDiagram} from './diagrams.ts'
 import type {ApiChange} from './diff/api.ts'
 import {realSpecifier} from './evidence.ts'
-import {MESSAGES, type Messages, type Severity, type VulnGroup} from './i18n.ts'
-import type {Vuln} from './issues/osv.ts'
+import {
+  type LaterDeprecation,
+  MESSAGES,
+  type Messages,
+  type Severity,
+  type VulnGroup,
+} from './i18n.ts'
+import type {LaterOsv, Vuln} from './issues/osv.ts'
 import type {EvidenceRef} from './llm/prompt.ts'
 import type {Bump} from './types.ts'
 import type {UsageSite} from './usage.ts'
@@ -73,7 +79,7 @@ export function escapeText(value: string): string {
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text.trim()).replace(/\b[AIRUV]\d+\b/g, (id) => {
+  return escapeText(text.trim()).replace(/\b[AILRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
@@ -199,6 +205,15 @@ function sitesFor(
         s.imported.includes(name) ||
         s.members.includes(name)),
   )
+}
+
+function laterDeprecation(later: LaterOsv): LaterDeprecation {
+  if (later.cleanDeprecated)
+    return {
+      kind: 'deprecated',
+      message: escapeText(clip(later.cleanDeprecated, MAX_ENTRY)),
+    }
+  return later.cleanChecked === false ? {kind: 'unknown'} : {kind: 'none'}
 }
 
 function severityOf(v: Vuln): Severity {
@@ -834,9 +849,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       m.checkLaterClean(
         code(e.later.clean),
         e.later.checked.length,
-        e.later.cleanDeprecated
-          ? escapeText(clip(e.later.cleanDeprecated, MAX_ENTRY))
-          : null,
+        laterDeprecation(e.later),
       ),
     )
   else if (e.later && e.later.checked.length > 0)
@@ -1148,10 +1161,13 @@ function summaryBox(
       osv.fromOnly.length + osv.toOnly.length + osv.both.length > 0
         ? ` ${m.security(osv.fromOnly.length, osv.toOnly.length, osv.both.length)}`
         : ''
-    const later = p.evidence.later?.clean
+    const found = p.evidence.later
+    const later = found?.clean
       ? m.laterClean(
-          code(p.evidence.later.clean),
-          Boolean(p.evidence.later.cleanDeprecated),
+          code(found.clean),
+          found.checked.length,
+          found.total,
+          laterDeprecation(found),
         )
       : ''
     lines.push(

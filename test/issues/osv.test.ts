@@ -241,6 +241,44 @@ describe('queryLater', () => {
     expect(result.clean).toBeUndefined()
   })
 
+  it('fails on malformed results and on paging that does not end', async () => {
+    for (const results of [
+      [false, {}],
+      [{vulns: 'x'}, {}],
+      [{vulns: [{}]}, {}],
+      [{next_page_token: 5}, {}],
+    ]) {
+      const {fetch} = fakeFetch(() => ({json: {results}}))
+      expect((await queryLater('pkg', ['1.1.0', '1.2.0'], fetch)).status).toBe(
+        'failed',
+      )
+    }
+    const repeat = fakeFetch(() => ({
+      json: {results: [{vulns: [{id: 'A'}], next_page_token: 'same'}]},
+    }))
+    expect((await queryLater('pkg', ['1.1.0'], repeat.fetch)).status).toBe(
+      'failed',
+    )
+    expect(repeat.calls.length).toBeLessThanOrEqual(2)
+    let page = 0
+    const endless = fakeFetch(() => ({
+      json: {results: [{next_page_token: `p${++page}`}]},
+    }))
+    expect((await queryLater('pkg', ['1.1.0'], endless.fetch)).status).toBe(
+      'failed',
+    )
+    expect(endless.calls.length).toBeLessThanOrEqual(11)
+  })
+
+  it('reads an empty result object as no match', async () => {
+    const {fetch} = fakeFetch(() => ({
+      json: {results: [{}, {vulns: [{id: 'A'}]}]},
+    }))
+    expect((await queryLater('pkg', ['1.1.0', '1.2.0'], fetch)).clean).toBe(
+      '1.1.0',
+    )
+  })
+
   it('fails as a whole instead of reporting unchecked versions as clean', async () => {
     const {fetch} = fakeFetch(() => ({json: {results: [{vulns: []}]}}))
     expect(await queryLater('pkg', ['1.1.0', '1.2.0'], fetch)).toEqual({

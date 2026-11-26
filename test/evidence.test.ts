@@ -145,9 +145,24 @@ describe('collectEvidence', () => {
       total: 2,
       clean: '2.2.0',
       cleanDeprecated: 'compromised, use 2.3.0',
+      cleanChecked: true,
     })
     const quiet = await collectEvidence(bump, context({npm}))
     expect(quiet.later).toBeUndefined()
+    // When npm cannot say whether the candidate is deprecated, the report must not imply it is not.
+    const flaky = {
+      ...npm,
+      run: (async (cmd, args, opts) =>
+        args[0] === 'view' && args[1] === 'fixture-api@2.2.0'
+          ? {stdout: '', stderr: 'E503', code: 1}
+          : npm.run(cmd, args, opts)) as typeof npm.run,
+    }
+    const unknown = await collectEvidence(
+      bump,
+      context({npm: flaky, fetchImpl}),
+    )
+    expect(unknown.later).toMatchObject({clean: '2.2.0', cleanChecked: false})
+    expect(unknown.later?.cleanDeprecated).toBeUndefined()
   })
 
   it('does not scan usage for transitive bumps', async () => {

@@ -28,6 +28,12 @@ export const LANGUAGE_NAME: Record<Language, string> = {
   en: 'English',
 }
 
+/** What npm says about the suggested later version: fine, deprecated (with its message), or unknown. */
+export type LaterDeprecation =
+  | {kind: 'none'}
+  | {kind: 'deprecated'; message: string}
+  | {kind: 'unknown'}
+
 export type Severity = 'CRITICAL' | 'HIGH' | 'MODERATE' | 'LOW' | 'unknown'
 export type VulnGroup = 'introduced' | 'remaining' | 'resolved'
 
@@ -129,11 +135,16 @@ export interface Messages {
   checkDeprecated: (message: string) => string
   checkBlocked: (source: string) => string
   checkLlm: string
-  laterClean: (version: string, deprecated: boolean) => string
+  laterClean: (
+    version: string,
+    checked: number,
+    total: number,
+    deprecation: LaterDeprecation,
+  ) => string
   checkLaterClean: (
     version: string,
     checked: number,
-    deprecated: string | null,
+    deprecation: LaterDeprecation,
   ) => string
   checkLaterNone: (checked: number, total: number) => string
   checkLaterFailed: string
@@ -314,10 +325,14 @@ const ko: Messages = {
     `${source} 수집이 실패했습니다. 다시 실행하거나 직접 확인하세요.`,
   checkLlm:
     'LLM이 결정론적 하한보다 높게 판정했습니다. 아래 LLM 해석의 근거를 확인하세요.',
-  laterClean: (version, deprecated) =>
-    ` OSV 매칭이 없는 가장 낮은 후속 버전: ${version}${deprecated ? ' (deprecated)' : ''}.`,
-  checkLaterClean: (version, checked, deprecated) =>
-    `조회한 후속 안정 버전 ${checked}개 중 OSV 매칭이 없는 가장 낮은 버전은 ${version}입니다${deprecated ? ` (deprecated: ${deprecated})` : ''}. 호환성은 검증하지 않았으니 대상을 이 버전으로 바꿔 다시 분석하세요.`,
+  laterClean: (version, checked, total, deprecation) =>
+    ` OSV 매칭이 없는 가장 낮은 후속 버전: ${version} (후속 안정 버전 ${total}개 중 ${checked}개 조회, 호환성 미검증${deprecation.kind === 'deprecated' ? ', deprecated' : deprecation.kind === 'unknown' ? ', deprecated 여부 미확인' : ''}).`,
+  checkLaterClean: (version, checked, deprecation) =>
+    deprecation.kind === 'deprecated'
+      ? `조회한 후속 안정 버전 ${checked}개 중 OSV 매칭이 없는 가장 낮은 버전은 ${version}이지만 npm에서 deprecated입니다: ${deprecation.message}. 이 버전으로 바꾸기 전에 deprecated 사유부터 확인하세요.`
+      : deprecation.kind === 'unknown'
+        ? `조회한 후속 안정 버전 ${checked}개 중 OSV 매칭이 없는 가장 낮은 버전은 ${version}입니다. deprecated 여부를 확인하지 못했고 호환성도 검증하지 않았으니, 둘 다 확인한 뒤 대상을 바꿔 다시 분석하세요.`
+        : `조회한 후속 안정 버전 ${checked}개 중 OSV 매칭이 없는 가장 낮은 버전은 ${version}입니다. 호환성은 검증하지 않았으니 대상을 이 버전으로 바꿔 다시 분석하세요.`,
   checkLaterNone: (checked, total) =>
     `조회한 후속 안정 버전 ${checked}개 모두 OSV 매칭이 있습니다${total > checked ? ` (전체 ${total}개 중 처음 ${checked}개만 조회)` : ''}.`,
   checkLaterFailed:
@@ -559,10 +574,14 @@ const en: Messages = {
     `Collecting ${source} failed. Rerun or check it by hand.`,
   checkLlm:
     'The LLM rated this higher than the deterministic floor. Check the evidence in the LLM interpretation below.',
-  laterClean: (version, deprecated) =>
-    ` Lowest later version with no OSV match: ${version}${deprecated ? ' (deprecated)' : ''}.`,
-  checkLaterClean: (version, checked, deprecated) =>
-    `Of the ${checked} later stable versions looked up, the lowest with no OSV match is ${version}${deprecated ? ` (deprecated: ${deprecated})` : ''}. Compatibility was not checked; retarget to it and analyze again.`,
+  laterClean: (version, checked, total, deprecation) =>
+    ` Lowest later version with no OSV match: ${version} (${checked} of ${total} later stable versions looked up, compatibility not checked${deprecation.kind === 'deprecated' ? ', deprecated' : deprecation.kind === 'unknown' ? ', deprecation unknown' : ''}).`,
+  checkLaterClean: (version, checked, deprecation) =>
+    deprecation.kind === 'deprecated'
+      ? `Of the ${checked} later stable versions looked up, the lowest with no OSV match is ${version}, but npm marks it deprecated: ${deprecation.message}. Read why before retargeting to it.`
+      : deprecation.kind === 'unknown'
+        ? `Of the ${checked} later stable versions looked up, the lowest with no OSV match is ${version}. Whether it is deprecated could not be checked and compatibility was not checked; check both, then retarget and analyze again.`
+        : `Of the ${checked} later stable versions looked up, the lowest with no OSV match is ${version}. Compatibility was not checked; retarget to it and analyze again.`,
   checkLaterNone: (checked, total) =>
     `All ${checked} later stable versions looked up match OSV entries${total > checked ? ` (the first ${checked} of ${total})` : ''}.`,
   checkLaterFailed:

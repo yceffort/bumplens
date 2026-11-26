@@ -30,12 +30,16 @@ export interface LaterOsv {
   clean?: string
   /** The deprecation message of `clean`, when npm has one. */
   cleanDeprecated?: string
+  /** Whether npm could be asked about `clean` being deprecated. */
+  cleanChecked?: boolean
 }
 
 export const MAX_LATER = 30
 
 const OSV_API = 'https://api.osv.dev/v1'
 const MAX_DETAILS = 10
+/** Follow-up pages per lookup; a server that keeps paging is treated as a failure. */
+const MAX_PAGES = 10
 const TIMEOUT_MS = 30_000
 
 interface Query {
@@ -59,6 +63,34 @@ async function post(
   return response.json()
 }
 
+/** One querybatch result: `{}` means no match; anything else must have the documented shape. */
+function validResult(result: unknown): {
+  vulns: {id: string}[]
+  next_page_token?: string
+} {
+  if (!result || typeof result !== 'object' || Array.isArray(result))
+    throw new Error('OSV querybatch returned a malformed result')
+  const {vulns = [], next_page_token} = result as {
+    vulns?: unknown
+    next_page_token?: unknown
+  }
+  if (
+    !Array.isArray(vulns) ||
+    !vulns.every(
+      (v) =>
+        v &&
+        typeof v === 'object' &&
+        typeof (v as {id?: unknown}).id === 'string',
+    ) ||
+    (next_page_token !== undefined && typeof next_page_token !== 'string')
+  )
+    throw new Error('OSV querybatch returned a malformed result')
+  return {
+    vulns: vulns as {id: string}[],
+    ...(next_page_token ? {next_page_token} : {}),
+  }
+}
+
 async function idsFor(
   fetchImpl: typeof fetch,
   name: string,
@@ -71,24 +103,27 @@ async function idsFor(
       query: {package: {ecosystem: 'npm', name}, version},
     }),
   )
-  while (pending.length > 0) {
+  for (let page = 0; pending.length > 0; page++) {
+    if (page > MAX_PAGES) throw new Error('OSV querybatch kept paging')
     const data = (await post(fetchImpl, `${OSV_API}/querybatch`, {
       queries: pending.map((p) => p.query),
-    })) as {
-      results?: {vulns?: {id: string}[]; next_page_token?: string}[]
-    }
-    // A short or missing result list would read as "no vulnerabilities" for the versions left out.
+    })) as {results?: unknown}
+    // A short, missing or malformed result would read as "no vulnerabilities" for that version.
     if (!Array.isArray(data.results) || data.results.length !== pending.length)
       throw new Error('OSV querybatch returned a result list of the wrong size')
     const next: typeof pending = []
-    data.results.forEach((result, i) => {
+    data.results.forEach((result: unknown, i) => {
       const item = pending[i]!
-      for (const vuln of result.vulns ?? []) ids[item.index]!.add(vuln.id)
-      if (result.next_page_token)
+      const {vulns, next_page_token: token} = validResult(result)
+      for (const vuln of vulns) ids[item.index]!.add(vuln.id)
+      if (token) {
+        if (token === item.query.page_token)
+          throw new Error('OSV querybatch repeated a page token')
         next.push({
           index: item.index,
-          query: {...item.query, page_token: result.next_page_token},
+          query: {...item.query, page_token: token},
         })
+      }
     })
     pending = next
   }
