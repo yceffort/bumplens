@@ -3,7 +3,10 @@ import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 
+import semver from 'semver'
+
 import {run, runOk} from './exec.ts'
+import type {EvidenceStatus} from './types.ts'
 
 export interface NpmDeps {
   run: typeof run
@@ -139,4 +142,68 @@ export async function extractPackage(
   const entries = readdirSync(target, {withFileTypes: true})
   const only = entries.length === 1 ? entries[0] : undefined
   return only?.isDirectory() ? join(target, only.name) : target
+}
+
+export interface RegistryEvidence {
+  status: EvidenceStatus
+  deprecated?: string
+  repository?: string
+  repositoryChanged: boolean
+  toPublishedAt?: string
+  ageDays?: number
+  /** Stable versions after `to` in the same major, oldest first. */
+  later: {version: string; publishedAt?: string}[]
+  versions: string[]
+}
+
+export async function collectRegistry(
+  name: string,
+  from: string | undefined,
+  to: string,
+  deps: NpmDeps,
+  now: Date = new Date(),
+): Promise<RegistryEvidence> {
+  try {
+    const [meta, target, previous] = await Promise.all([
+      fetchPackageMeta(name, deps),
+      fetchVersionMeta(name, to, deps),
+      from ? fetchVersionMeta(name, from, deps).catch(() => null) : undefined,
+    ])
+    // null: the from version could not be read, so a repository change cannot be ruled out.
+    // The time map is keyed by normalized versions (1.1.0, not v1.1.0).
+    const toPublishedAt = meta.time[semver.valid(to) ?? to]
+    const later = meta.versions
+      .filter(
+        (v) =>
+          semver.valid(v) &&
+          semver.gt(v, to) &&
+          semver.major(v) === semver.major(to) &&
+          !semver.prerelease(v),
+      )
+      .sort(semver.compare)
+      .map((version) => ({
+        version,
+        ...(meta.time[version] ? {publishedAt: meta.time[version]} : {}),
+      }))
+    return {
+      status: previous === null ? 'partial' : 'ok',
+      ...(target.deprecated ? {deprecated: target.deprecated} : {}),
+      ...(target.repository ? {repository: target.repository} : {}),
+      repositoryChanged: Boolean(
+        previous && previous.repository !== target.repository,
+      ),
+      ...(toPublishedAt
+        ? {
+            toPublishedAt,
+            ageDays: Math.floor(
+              (now.getTime() - Date.parse(toPublishedAt)) / 86_400_000,
+            ),
+          }
+        : {}),
+      later,
+      versions: meta.versions,
+    }
+  } catch {
+    return {status: 'failed', repositoryChanged: false, later: [], versions: []}
+  }
 }

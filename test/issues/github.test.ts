@@ -1,0 +1,266 @@
+import {describe, expect, it} from 'vitest'
+
+import {
+  clearReleaseCache,
+  fetchUpstream,
+  parseGithubRepo,
+} from '../../src/issues/github.ts'
+
+function fakeFetch(routes: {
+  releases?: unknown[]
+  searchStatus?: number
+  search?: unknown
+}) {
+  const calls: string[] = []
+  const impl = (async (input: string | URL | Request) => {
+    const url = String(input)
+    calls.push(url)
+    if (url.includes('/releases')) {
+      const page = Number(new URL(url).searchParams.get('page') ?? '1')
+      return Response.json(page === 1 ? (routes.releases ?? []) : [])
+    }
+    if (url.includes('/search/issues')) {
+      return new Response(
+        JSON.stringify(routes.search ?? {items: [], incomplete_results: false}),
+        {
+          status: routes.searchStatus ?? 200,
+        },
+      )
+    }
+    return new Response('{}', {status: 404})
+  }) as typeof fetch
+  return {fetch: impl, calls}
+}
+
+const release = (tag: string, body = `notes ${tag}`) => ({
+  tag_name: tag,
+  html_url: `https://github.com/o/r/releases/tag/${tag}`,
+  published_at: '2026-01-01T00:00:00Z',
+  body,
+})
+
+const versions = ['1.0.0', '1.1.0', '1.2.0-beta.1', '1.2.0', '2.0.0']
+
+describe('parseGithubRepo', () => {
+  it.each([
+    ['git+https://github.com/axios/axios.git', 'axios/axios'],
+    ['https://github.com/axios/axios', 'axios/axios'],
+    ['github:axios/axios', 'axios/axios'],
+    ['axios/axios', 'axios/axios'],
+    ['git@github.com:axios/axios.git', 'axios/axios'],
+    ['git+ssh://git@github.com/babel/babel.git#main', 'babel/babel'],
+  ])('%s', (input, expected) => {
+    const parsed = parseGithubRepo(input)
+    expect(parsed && `${parsed.owner}/${parsed.repo}`).toBe(expected)
+  })
+
+  it('ignores other hosts', () => {
+    expect(parseGithubRepo('https://notgithub.com/o/r')).toBeNull()
+    expect(
+      parseGithubRepo('https://mirror.example.com/mirrors/github.com/o/r'),
+    ).toBeNull()
+    expect(parseGithubRepo('https://gitlab.com/a/b')).toBeNull()
+    expect(parseGithubRepo(undefined)).toBeNull()
+  })
+})
+
+describe('fetchUpstream', () => {
+  const releases = [
+    'v2.0.0',
+    'v1.2.0',
+    'v1.2.0-beta.1',
+    'v1.1.0',
+    'other@1.1.0',
+    'v1.0.0',
+  ].map((t) => release(t))
+
+  it('splits releases into the bump range and later fixes', async () => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({releases})
+    const result = await fetchUpstream({
+      repository: 'github:o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.status).toBe('ok')
+    expect(result.range.map((r) => r.version)).toEqual(['1.1.0'])
+    expect(result.later.map((r) => r.version)).toEqual(['1.2.0'])
+    expect(result.repo).toBe('o/r')
+  })
+
+  it('uses (to, from] for downgrades and marks missing releases as partial', async () => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({
+      releases: releases.filter((r) => r.tag_name !== 'v1.0.0'),
+    })
+    const down = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.2.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(down.range.map((r) => r.version)).toEqual(['1.2.0'])
+    const missing = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(missing.status).toBe('partial')
+  })
+
+  it('matches monorepo tags of this package only', async () => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({
+      releases: [
+        release('@scope/pkg@1.1.0'),
+        release('@scope/other@1.1.0', 'other'),
+        release('@scope/pkg@1.0.0'),
+      ],
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: '@scope/pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.range.map((r) => [r.version, r.body])).toEqual([
+      ['1.1.0', 'notes @scope/pkg@1.1.0'],
+    ])
+  })
+
+  it('keeps releases when issue search is rate limited', async () => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({releases, searchStatus: 403})
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.issuesStatus).toBe('failed')
+    expect(result.range).toHaveLength(1)
+  })
+
+  it('reads issue candidates and flags incomplete results', async () => {
+    clearReleaseCache()
+    const {fetch, calls} = fakeFetch({
+      releases,
+      search: {
+        incomplete_results: true,
+        items: [
+          {
+            number: 7,
+            title: 'broken in 1.1.0',
+            state: 'open',
+            labels: [{name: 'bug'}],
+            comments: 3,
+            html_url: 'https://github.com/o/r/issues/7',
+            body: 'x'.repeat(900),
+          },
+        ],
+      },
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.issuesStatus).toBe('partial')
+    expect(result.issues[0]).toMatchObject({
+      number: 7,
+      labels: ['bug'],
+      comments: 3,
+    })
+    expect(result.issues[0]?.body).toHaveLength(500)
+    const search = new URL(calls.find((c) => c.includes('/search/issues'))!)
+    expect(search.searchParams.get('q')).toBe('repo:o/r is:issue "1.1.0"')
+  })
+
+  it('fetches releases for a repository once', async () => {
+    clearReleaseCache()
+    const {fetch, calls} = fakeFetch({releases})
+    await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.1.0',
+      to: '1.2.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(
+      calls.filter((c) => c.includes('/releases') && c.includes('page=1')),
+    ).toHaveLength(1)
+  })
+
+  it('is disabled without a GitHub repository', async () => {
+    const result = await fetchUpstream({name: 'pkg', to: '1.0.0', versions})
+    expect(result.status).toBe('disabled')
+  })
+
+  it('reads up to three pages of releases', async () => {
+    clearReleaseCache()
+    const pages: number[] = []
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/releases')) {
+        const page = Number(url.searchParams.get('page'))
+        pages.push(page)
+        const tags = Array.from({length: 100}, (_, i) => `v0.${page}.${i}`)
+        if (page === 3) tags[0] = 'v1.1.0'
+        return Response.json(tags.map((t) => release(t)))
+      }
+      return Response.json({items: [], incomplete_results: false})
+    }) as typeof fetch
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions: [...versions],
+      fetchImpl,
+    })
+    expect(pages).toEqual([1, 2, 3])
+    expect(result.status).toBe('partial')
+    expect(result.range.map((r) => r.version)).toEqual(['1.1.0'])
+  })
+
+  it('ignores draft releases', async () => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({
+      releases: [{...release('v1.1.0'), draft: true}, release('v1.0.0')],
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.range).toEqual([])
+    expect(result.status).toBe('partial')
+  })
+})

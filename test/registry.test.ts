@@ -12,6 +12,7 @@ import {describe, expect, it} from 'vitest'
 
 import {run, type RunOptions, runOk} from '../src/exec.ts'
 import {
+  collectRegistry,
   extractPackage,
   fetchPackageMeta,
   fetchVersionMeta,
@@ -171,5 +172,103 @@ describe('extractPackage', () => {
     } finally {
       process.chdir(previous)
     }
+  })
+})
+
+describe('collectRegistry', () => {
+  const meta = {
+    time: {
+      '1.0.0': '2026-01-01T00:00:00.000Z',
+      '1.1.0': '2026-11-20T00:00:00.000Z',
+      '1.1.1': '2026-11-22T00:00:00.000Z',
+      '1.2.0-beta.0': '2026-11-23T00:00:00.000Z',
+      '2.0.0': '2026-11-24T00:00:00.000Z',
+    },
+    versions: ['1.0.0', '1.1.0', '1.1.1', '1.2.0-beta.0', '2.0.0'],
+  }
+
+  it('summarizes the target version and later fixes', async () => {
+    const {deps} = fakeNpm((args) => {
+      if (args[1] === 'pkg') return JSON.stringify(meta)
+      if (args[1] === 'pkg@1.1.0')
+        return JSON.stringify({
+          version: '1.1.0',
+          repository: 'github:o/new',
+          deprecated: 'use 1.1.1',
+        })
+      return JSON.stringify({version: '1.0.0', repository: 'github:o/old'})
+    })
+    const evidence = await collectRegistry(
+      'pkg',
+      '1.0.0',
+      '1.1.0',
+      deps,
+      new Date('2026-11-27T00:00:00Z'),
+    )
+    expect(evidence).toMatchObject({
+      status: 'ok',
+      deprecated: 'use 1.1.1',
+      repository: 'github:o/new',
+      repositoryChanged: true,
+      toPublishedAt: '2026-11-20T00:00:00.000Z',
+      ageDays: 7,
+      later: [{version: '1.1.1', publishedAt: '2026-11-22T00:00:00.000Z'}],
+    })
+  })
+
+  it('reports npm failures as failed', async () => {
+    const failing: NpmDeps = {
+      run: async () => ({stdout: '', stderr: 'E404', code: 1}),
+    }
+    expect(
+      (await collectRegistry('pkg', undefined, '1.0.0', failing)).status,
+    ).toBe('failed')
+  })
+
+  it('is partial when the from version cannot be read, and sees a repository being added', async () => {
+    const missingFrom = fakeNpm((args) => {
+      if (args[1] === 'pkg') return JSON.stringify(meta)
+      if (args[1] === 'pkg@1.1.0') return JSON.stringify({version: '1.1.0'})
+      throw new Error('E404')
+    })
+    const partial = await collectRegistry('pkg', '1.0.0', '1.1.0', {
+      run: async (cmd, args, opts) => {
+        try {
+          return await missingFrom.deps.run(cmd, args, opts)
+        } catch {
+          return {stdout: '', stderr: 'E404', code: 1}
+        }
+      },
+    })
+    expect(partial.status).toBe('partial')
+    const added = fakeNpm((args) => {
+      if (args[1] === 'pkg') return JSON.stringify(meta)
+      if (args[1] === 'pkg@1.1.0')
+        return JSON.stringify({version: '1.1.0', repository: 'github:o/r'})
+      return JSON.stringify({version: '1.0.0'})
+    })
+    expect(
+      (await collectRegistry('pkg', '1.0.0', '1.1.0', added.deps))
+        .repositoryChanged,
+    ).toBe(true)
+  })
+
+  it('finds the publish time of a v-prefixed target', async () => {
+    const {deps} = fakeNpm((args) =>
+      args[1] === 'pkg'
+        ? JSON.stringify({
+            time: {'1.1.0': '2026-11-20T00:00:00.000Z'},
+            versions: ['1.1.0'],
+          })
+        : JSON.stringify({version: '1.1.0'}),
+    )
+    const evidence = await collectRegistry(
+      'pkg',
+      undefined,
+      'v1.1.0',
+      deps,
+      new Date('2026-11-27T00:00:00Z'),
+    )
+    expect(evidence.ageDays).toBe(7)
   })
 })

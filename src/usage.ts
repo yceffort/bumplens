@@ -1,0 +1,455 @@
+import {lstatSync, readFileSync} from 'node:fs'
+import {join} from 'node:path'
+
+import ts from 'typescript'
+
+import {run} from './exec.ts'
+import type {EvidenceStatus} from './types.ts'
+
+export interface UsageSite {
+  file: string
+  line: number
+  specifier: string
+  kind: 'import' | 'export-from' | 'require' | 'dynamic'
+  /** Named imports, `default`, or `*` for a namespace. */
+  imported: string[]
+  /** Members accessed on a namespace, default or `require()` binding. */
+  members: string[]
+  snippet: string[]
+}
+
+export interface Usage {
+  status: EvidenceStatus
+  /** At most `MAX_SITES` sites, for display. */
+  sites: UsageSite[]
+  total: number
+  specifiers: string[]
+  /** Every name used from the package across all sites. */
+  usedNames: string[]
+  /** Names used per specifier (`pkg`, `pkg/sub`), across all sites. */
+  usedBySpecifier: Record<string, string[]>
+}
+
+export const MAX_SITES = 30
+/** Lines where a binding appears, plus the lines right after it for context. */
+const MAX_SNIPPET_LINES = 12
+const SNIPPET_CONTEXT = 2
+const SOURCE_EXTENSIONS = /\.(?:[cm]?[jt]s|[jt]sx)$/
+
+const BIND_OPTIONS: ts.CompilerOptions = {
+  allowJs: true,
+  noLib: true,
+  noResolve: true,
+  types: [],
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+}
+
+function under(file: string, dir: string): boolean {
+  return file === dir || file.startsWith(`${dir}/`)
+}
+
+function inScope(
+  file: string,
+  importers: string[],
+  allImporters: string[],
+): boolean {
+  return importers.some((importer) =>
+    importer === '.'
+      ? !allImporters.some((other) => other !== '.' && under(file, other))
+      : under(file, importer),
+  )
+}
+
+function scriptKind(file: string): ts.ScriptKind {
+  if (file.endsWith('.tsx')) return ts.ScriptKind.TSX
+  if (file.endsWith('.jsx')) return ts.ScriptKind.JSX
+  if (/\.[cm]?ts$/.test(file)) return ts.ScriptKind.TS
+  return ts.ScriptKind.JS
+}
+
+/** Parses and binds one file on its own, so identifiers resolve to their declarations with scopes. */
+function bind(
+  file: string,
+  text: string,
+): {source: ts.SourceFile; checker: ts.TypeChecker} {
+  const source = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind(file),
+  )
+  const host = ts.createCompilerHost(BIND_OPTIONS)
+  host.getSourceFile = (name) => (name === file ? source : undefined)
+  host.fileExists = (name) => name === file
+  host.readFile = (name) => (name === file ? text : undefined)
+  const program = ts.createProgram({
+    rootNames: [file],
+    options: BIND_OPTIONS,
+    host,
+  })
+  return {source, checker: program.getTypeChecker()}
+}
+
+interface PendingSite extends UsageSite {
+  /** Namespace, default and `require()` bindings: member accesses and calls on them count as usage. */
+  owners: ts.Identifier[]
+  /** Every local binding (named imports and destructured names too), used to pick snippet lines. */
+  bindings: ts.Identifier[]
+}
+
+function scanFile(
+  file: string,
+  text: string,
+  matches: (spec: string) => boolean,
+): UsageSite[] {
+  const {source, checker} = bind(file, text)
+  const sites: PendingSite[] = []
+  const lineOf = (node: ts.Node) =>
+    source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+  const add = (
+    node: ts.Node,
+    specifier: string,
+    kind: UsageSite['kind'],
+  ): PendingSite => {
+    const site: PendingSite = {
+      file,
+      line: lineOf(node),
+      specifier,
+      kind,
+      imported: [],
+      members: [],
+      snippet: [],
+      owners: [],
+      bindings: [],
+    }
+    sites.push(site)
+    return site
+  }
+  /** Records the property names a pattern takes; returns `...rest` identifiers, which act as owners. */
+  const destructure = (
+    pattern: ts.ObjectBindingPattern,
+    site: PendingSite,
+  ): ts.Identifier[] => {
+    const rests: ts.Identifier[] = []
+    for (const element of pattern.elements) {
+      if (element.dotDotDotToken) {
+        // `...rest` holds the remaining exports: accesses on it are usage, its own name is not.
+        if (ts.isIdentifier(element.name)) {
+          site.bindings.push(element.name)
+          site.owners.push(element.name)
+          rests.push(element.name)
+        }
+        continue
+      }
+      // `{config: {timeout}}` uses the export `config`; the nested name is not a package export.
+      const key = element.propertyName ?? element.name
+      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
+        site.members.push(key.text)
+      if (ts.isIdentifier(element.name)) site.bindings.push(element.name)
+    }
+    return rests
+  }
+
+  /** Climbs over wrappers that do not change the value: parentheses, type assertions, `!`. */
+  const unwrap = (node: ts.Node): ts.Node => {
+    let current = node
+    while (
+      ts.isParenthesizedExpression(current.parent) ||
+      ts.isAsExpression(current.parent) ||
+      ts.isTypeAssertionExpression(current.parent) ||
+      ts.isNonNullExpression(current.parent) ||
+      ts.isSatisfiesExpression(current.parent)
+    ) {
+      current = current.parent
+    }
+    return current
+  }
+
+  const bindRequireResult = (
+    call: ts.Expression,
+    site: PendingSite,
+    dynamic: boolean,
+  ) => {
+    let node = unwrap(call)
+    if (ts.isAwaitExpression(node.parent)) node = unwrap(node.parent)
+    // A dynamic import that is not awaited is a Promise; `then` and `catch` on it are not package usage.
+    else if (dynamic) return
+    const parent = node.parent
+    if (ts.isVariableDeclaration(parent) && parent.initializer === node) {
+      if (ts.isObjectBindingPattern(parent.name)) destructure(parent.name, site)
+      else if (ts.isIdentifier(parent.name)) {
+        site.owners.push(parent.name)
+        site.bindings.push(parent.name)
+      }
+    } else if (
+      ts.isPropertyAccessExpression(parent) &&
+      parent.expression === node
+    ) {
+      site.members.push(parent.name.text)
+    } else if (
+      ts.isElementAccessExpression(parent) &&
+      parent.expression === node &&
+      ts.isStringLiteralLike(parent.argumentExpression)
+    ) {
+      site.members.push(parent.argumentExpression.text)
+    } else if (ts.isCallExpression(parent) && parent.expression === node) {
+      site.imported.push('default')
+    }
+  }
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      matches(node.moduleSpecifier.text)
+    ) {
+      const site = add(node, node.moduleSpecifier.text, 'import')
+      const clause = node.importClause
+      if (clause?.name) {
+        site.imported.push('default')
+        site.owners.push(clause.name)
+        site.bindings.push(clause.name)
+      }
+      const named = clause?.namedBindings
+      if (named && ts.isNamespaceImport(named)) {
+        site.imported.push('*')
+        site.owners.push(named.name)
+        site.bindings.push(named.name)
+      } else if (named) {
+        for (const element of named.elements) {
+          site.imported.push((element.propertyName ?? element.name).text)
+          site.bindings.push(element.name)
+        }
+      }
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteral(node.moduleReference.expression) &&
+      matches(node.moduleReference.expression.text)
+    ) {
+      // `import p = require('pkg')` in TypeScript: p is the module object, like a require binding.
+      const site = add(node, node.moduleReference.expression.text, 'require')
+      site.owners.push(node.name)
+      site.bindings.push(node.name)
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      matches(node.moduleSpecifier.text)
+    ) {
+      const site = add(node, node.moduleSpecifier.text, 'export-from')
+      const clause = node.exportClause
+      if (clause && ts.isNamedExports(clause)) {
+        for (const element of clause.elements)
+          site.imported.push((element.propertyName ?? element.name).text)
+      } else {
+        site.imported.push('*')
+      }
+    } else if (ts.isCallExpression(node)) {
+      const [arg] = node.arguments
+      const isRequire =
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'require' &&
+        node.arguments.length === 1
+      // import() may carry an options argument (import attributes) after the specifier.
+      const isDynamic =
+        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        node.arguments.length >= 1
+      if (
+        arg &&
+        ts.isStringLiteralLike(arg) &&
+        (isRequire || isDynamic) &&
+        matches(arg.text)
+      ) {
+        bindRequireResult(
+          node,
+          add(node, arg.text, isRequire ? 'require' : 'dynamic'),
+          isDynamic,
+        )
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+
+  // Resolve every later reference through the checker, so a parameter or local variable that
+  // shadows the binding is not mistaken for the package, neither for usage nor for snippet lines.
+  const owner = new Map<ts.Symbol, PendingSite>()
+  const binding = new Map<ts.Symbol, PendingSite>()
+  const declared = new Set<ts.Node>()
+  const register = (
+    map: Map<ts.Symbol, PendingSite>,
+    id: ts.Identifier,
+    site: PendingSite,
+  ) => {
+    declared.add(id)
+    const symbol = checker.getSymbolAtLocation(id)
+    if (symbol) map.set(symbol, site)
+  }
+  for (const site of sites) {
+    for (const id of site.owners) register(owner, id, site)
+    for (const id of site.bindings) register(binding, id, site)
+  }
+  const siteOf = (node: ts.Expression) => {
+    if (!ts.isIdentifier(node)) return undefined
+    const symbol = checker.getSymbolAtLocation(node)
+    return symbol && owner.get(symbol)
+  }
+  // Phase 1: destructuring of an owner (`const {a, ...rest} = p`) creates more owners. Register
+  // them all before collecting, so a reference that appears earlier in the file still counts.
+  const destructured = new Set<ts.Node>()
+  for (let changed = owner.size > 0; changed;) {
+    changed = false
+    const visitDeclarations = (node: ts.Node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        ts.isObjectBindingPattern(node.name) &&
+        !destructured.has(node)
+      ) {
+        const site = siteOf(node.initializer)
+        if (site) {
+          destructured.add(node)
+          changed = true
+          for (const rest of destructure(node.name, site))
+            register(owner, rest, site)
+          for (const element of node.name.elements) {
+            if (ts.isIdentifier(element.name))
+              register(binding, element.name, site)
+          }
+        }
+      }
+      ts.forEachChild(node, visitDeclarations)
+    }
+    visitDeclarations(source)
+  }
+
+  // Phase 2: collect member accesses, calls and the lines where bindings are referenced.
+  const usedLines = new Map<PendingSite, Set<number>>()
+  if (binding.size > 0) {
+    const collect = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && !declared.has(node)) {
+        // In `{create}` the identifier resolves to the property; the value is the import binding.
+        const symbol =
+          ts.isShorthandPropertyAssignment(node.parent) &&
+          node.parent.name === node
+            ? checker.getShorthandAssignmentValueSymbol(node.parent)
+            : checker.getSymbolAtLocation(node)
+        const site = symbol && binding.get(symbol)
+        if (site) {
+          let set = usedLines.get(site)
+          if (!set) usedLines.set(site, (set = new Set()))
+          set.add(lineOf(node) - 1)
+        }
+      }
+      if (ts.isPropertyAccessExpression(node))
+        siteOf(node.expression)?.members.push(node.name.text)
+      else if (
+        ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression)
+      ) {
+        siteOf(node.expression)?.members.push(node.argumentExpression.text)
+      } else if (ts.isCallExpression(node))
+        siteOf(node.expression)?.imported.push('default')
+      ts.forEachChild(node, collect)
+    }
+    collect(source)
+  }
+
+  const lines = text.split('\n')
+  return sites.map((pending) => {
+    const {owners: _owners, bindings: _bindings, ...site} = pending
+    const picked = new Set<number>()
+    for (const index of usedLines.get(pending) ?? []) {
+      for (
+        let i = index;
+        i <= index + SNIPPET_CONTEXT && i < lines.length;
+        i++
+      ) {
+        if ((lines[i] ?? '').trim()) picked.add(i)
+      }
+    }
+    const snippet = [...picked]
+      .sort((a, b) => a - b)
+      .slice(0, MAX_SNIPPET_LINES)
+      .map((i) => `${i + 1}: ${(lines[i] ?? '').trim().slice(0, 200)}`)
+    return {
+      ...site,
+      imported: [...new Set(site.imported)],
+      members: [...new Set(site.members)].sort(),
+      snippet:
+        snippet.length > 0
+          ? snippet
+          : [
+              `${site.line}: ${(lines[site.line - 1] ?? '').trim().slice(0, 200)}`,
+            ],
+    }
+  })
+}
+
+export async function scanUsage(opts: {
+  cwd: string
+  importNames: string[]
+  importers: string[]
+  allImporters: string[]
+}): Promise<Usage> {
+  const result = (status: EvidenceStatus, all: UsageSite[] = []): Usage => {
+    const used = new Set<string>()
+    const bySpecifier = new Map<string, Set<string>>()
+    for (const site of all) {
+      let names = bySpecifier.get(site.specifier)
+      if (!names) bySpecifier.set(site.specifier, (names = new Set()))
+      for (const name of [
+        ...site.imported.filter((n) => n !== '*'),
+        ...site.members,
+      ]) {
+        used.add(name)
+        names.add(name)
+      }
+    }
+    return {
+      status,
+      sites: all.slice(0, MAX_SITES),
+      total: all.length,
+      specifiers: [...new Set(all.map((s) => s.specifier))].sort(),
+      usedNames: [...used].sort(),
+      usedBySpecifier: Object.fromEntries(
+        [...bySpecifier].map(([spec, names]) => [spec, [...names].sort()]),
+      ),
+    }
+  }
+  const listed = await run('git', ['ls-files', '-z'], {cwd: opts.cwd})
+  if (listed.code !== 0) {
+    return result(
+      /not a git repository/i.test(listed.stderr) ? 'disabled' : 'failed',
+    )
+  }
+  const matches = (spec: string) =>
+    opts.importNames.some(
+      (name) => spec === name || spec.startsWith(`${name}/`),
+    )
+  const all: UsageSite[] = []
+  for (const file of listed.stdout.split('\0')) {
+    if (
+      !SOURCE_EXTENSIONS.test(file) ||
+      !inScope(file, opts.importers, opts.allImporters)
+    )
+      continue
+    const path = join(opts.cwd, file)
+    let text: string
+    try {
+      // Tracked symlinks may point into another importer or outside the repository.
+      if (!lstatSync(path).isFile()) continue
+      text = readFileSync(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return result('failed', all)
+    }
+    if (!opts.importNames.some((name) => text.includes(name))) continue
+    all.push(...scanFile(file, text, matches))
+  }
+  all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
+  return result('ok', all)
+}

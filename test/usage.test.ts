@@ -1,0 +1,237 @@
+import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {dirname, join} from 'node:path'
+
+import {beforeAll, describe, expect, it} from 'vitest'
+
+import {runOk} from '../src/exec.ts'
+import {scanUsage} from '../src/usage.ts'
+
+let repo: string
+
+const files: Record<string, string> = {
+  'src/named.ts':
+    "import {create, type Config as C} from 'pkg'\nconst c: C = create()\n",
+  'src/default.ts': "import pkg from 'pkg'\npkg()\n",
+  'src/ns.ts': "import * as p from 'pkg'\np.foo()\np.bar.baz()\n",
+  'src/req.cjs':
+    "const {alpha, beta: b} = require('pkg')\nconst whole = require('pkg')\nwhole.gamma()\nrequire('pkg').delta\n",
+  'src/dyn.mjs': "const {lazy} = await import('pkg/sub')\n",
+  'src/reexport.ts': "export {thing} from 'pkg'\n",
+  'src/other.ts': "import x from 'pkg-extra'\nimport y from 'not-pkg'\n",
+  'src/called.cjs': "const f = require('pkg')\nf()\n",
+  'src/shadow.ts':
+    "import * as q from 'pkg'\nq.real()\nfunction g(q: any) {\n  q.fake()\n}\n",
+  'src/destructure.ts':
+    "import * as r from 'pkg'\nconst {fromNs} = r\nfromNs()\n",
+  'src/alias.ts': "import {create as make} from 'pkg'\nmake()\n",
+  'src/asserted.ts':
+    "const asserted = require('pkg') as any\nasserted.viaAssert()\n",
+  'src/rest.cjs':
+    "const {'quoted': qq, ...rest} = require('pkg')\nrest.fromRest()\n",
+  'src/pending.mjs': "const pending = import('pkg')\npending.then(() => {})\n",
+  'src/dollar.ts': "import $ from 'pkg'\n$('button').hide()\n",
+  'src/eq.cts': "import eq = require('pkg')\neq.viaEquals()\n",
+  'src/elem.cjs': "require('pkg')['viaElement']()\n",
+  'src/attrs.mjs':
+    "const data = await import('pkg/data.json', {with: {type: 'json'}})\n",
+  'src/later-rest.ts':
+    "import * as lr from 'pkg'\nconst {first, ...more} = lr\nmore.viaLaterRest()\n",
+  'src/nested.cjs': "const {config: {timeout}} = require('pkg')\n",
+  'src/shorthand.ts': "import {shared} from 'pkg'\nconst deps = {shared}\n",
+  'src/early-rest.ts':
+    "import * as er from 'pkg'\nfunction go() {\n  late.viaEarly()\n}\nconst {...late} = er\ngo()\n",
+  'src/shadow-snip.ts':
+    "import * as sp from 'pkg'\nfunction h(sp: any) {\n  sp.notPkg()\n}\nsp.realCall()\n",
+  'apps/web/page.tsx': "import {web} from 'pkg'\n",
+  'apps/api/handler.ts': "import {api} from 'pkg'\n",
+}
+
+beforeAll(async () => {
+  repo = mkdtempSync(join(tmpdir(), 'bumplens-usage-'))
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, path)), {recursive: true})
+    writeFileSync(join(repo, path), content)
+  }
+  await runOk('git', ['init', '-q'], {cwd: repo})
+  await runOk('git', ['add', '.'], {cwd: repo})
+})
+
+describe('scanUsage', () => {
+  const scan = (importers = ['.']) =>
+    scanUsage({
+      cwd: repo,
+      importNames: ['pkg'],
+      importers,
+      allImporters: ['.', 'apps/web', 'apps/api'],
+    })
+
+  it('finds every import form and the names used from the package', async () => {
+    const usage = await scan()
+    expect(usage.status).toBe('ok')
+    const byFile = Object.fromEntries(
+      usage.sites.map((s) => [`${s.file}:${s.line}`, s]),
+    )
+    expect(byFile['src/named.ts:1']).toMatchObject({
+      kind: 'import',
+      imported: ['create', 'Config'],
+    })
+    expect(byFile['src/default.ts:1']?.imported).toEqual(['default'])
+    expect(byFile['src/ns.ts:1']).toMatchObject({
+      imported: ['*'],
+      members: ['bar', 'foo'],
+    })
+    expect(byFile['src/req.cjs:1']).toMatchObject({
+      kind: 'require',
+      members: ['alpha', 'beta'],
+    })
+    expect(byFile['src/req.cjs:2']?.members).toEqual(['gamma'])
+    expect(byFile['src/req.cjs:4']?.members).toEqual(['delta'])
+    expect(byFile['src/dyn.mjs:1']).toMatchObject({
+      kind: 'dynamic',
+      specifier: 'pkg/sub',
+      members: ['lazy'],
+    })
+    expect(byFile['src/reexport.ts:1']).toMatchObject({
+      kind: 'export-from',
+      imported: ['thing'],
+    })
+    expect(usage.sites.some((s) => s.file === 'src/other.ts')).toBe(false)
+    expect(usage.specifiers).toEqual(['pkg', 'pkg/data.json', 'pkg/sub'])
+    expect(byFile['src/called.cjs:1']?.imported).toEqual(['default'])
+    expect(byFile['src/shadow.ts:1']?.members).toEqual(['real'])
+    expect(byFile['src/destructure.ts:1']?.members).toEqual(['fromNs'])
+    expect(byFile['src/alias.ts:1']?.snippet).toEqual(['2: make()'])
+    expect(byFile['src/asserted.ts:1']?.members).toEqual(['viaAssert'])
+    expect(byFile['src/rest.cjs:1']?.members).toEqual(['fromRest', 'quoted'])
+    expect(byFile['src/pending.mjs:1']?.members).toEqual([])
+    expect(byFile['src/dollar.ts:1']?.snippet).toEqual([
+      "2: $('button').hide()",
+    ])
+    expect(byFile['src/eq.cts:1']).toMatchObject({
+      kind: 'require',
+      members: ['viaEquals'],
+    })
+    expect(byFile['src/elem.cjs:1']?.members).toEqual(['viaElement'])
+    expect(byFile['src/attrs.mjs:1']).toMatchObject({
+      kind: 'dynamic',
+      specifier: 'pkg/data.json',
+    })
+    expect(byFile['src/later-rest.ts:1']?.members).toEqual([
+      'first',
+      'viaLaterRest',
+    ])
+    expect(byFile['src/shadow-snip.ts:1']?.snippet).toEqual([
+      '5: sp.realCall()',
+    ])
+    expect(byFile['src/nested.cjs:1']?.members).toEqual(['config'])
+    expect(byFile['src/shorthand.ts:1']?.snippet).toEqual([
+      '2: const deps = {shared}',
+    ])
+    expect(byFile['src/early-rest.ts:1']?.members).toEqual(['viaEarly'])
+    expect(usage.usedBySpecifier['pkg/sub']).toEqual(['lazy'])
+    expect(usage.usedNames).toEqual([
+      'Config',
+      'alpha',
+      'bar',
+      'beta',
+      'config',
+      'create',
+      'default',
+      'delta',
+      'first',
+      'foo',
+      'fromNs',
+      'fromRest',
+      'gamma',
+      'lazy',
+      'quoted',
+      'real',
+      'realCall',
+      'shared',
+      'thing',
+      'viaAssert',
+      'viaEarly',
+      'viaElement',
+      'viaEquals',
+      'viaLaterRest',
+    ])
+  })
+
+  it('shows lines where the binding is used', async () => {
+    const usage = await scan()
+    const ns = usage.sites.find((s) => s.file === 'src/ns.ts')!
+    expect(ns.snippet).toEqual(['2: p.foo()', '3: p.bar.baz()'])
+  })
+
+  it('limits the scan to the changed importers', async () => {
+    const root = await scan(['.'])
+    expect(root.sites.map((s) => s.file)).not.toContain('apps/web/page.tsx')
+    const web = await scan(['apps/web'])
+    expect(web.sites.map((s) => s.file)).toEqual(['apps/web/page.tsx'])
+  })
+
+  it('caps displayed sites but counts all of them', async () => {
+    const big = mkdtempSync(join(tmpdir(), 'bumplens-usage-big-'))
+    for (let i = 0; i < 30; i++)
+      writeFileSync(join(big, `f${i}.ts`), "import 'pkg'\n")
+    writeFileSync(join(big, 'z-last.ts'), "import {onlyHere} from 'pkg/deep'\n")
+    await runOk('git', ['init', '-q'], {cwd: big})
+    await runOk('git', ['add', '.'], {cwd: big})
+    const usage = await scanUsage({
+      cwd: big,
+      importNames: ['pkg'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites).toHaveLength(30)
+    expect(usage.total).toBe(31)
+    expect(usage.usedNames).toEqual(['onlyHere'])
+    expect(usage.specifiers).toEqual(['pkg', 'pkg/deep'])
+  })
+
+  it('is disabled outside a git repository', async () => {
+    const plain = mkdtempSync(join(tmpdir(), 'bumplens-plain-'))
+    const usage = await scanUsage({
+      cwd: plain,
+      importNames: ['pkg'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.status).toBe('disabled')
+  })
+
+  it('skips tracked symlinks', async () => {
+    const linked = mkdtempSync(join(tmpdir(), 'bumplens-usage-link-'))
+    writeFileSync(join(linked, 'real.ts'), "import {a} from 'pkg'\n")
+    await runOk('ln', ['-s', 'real.ts', join(linked, 'link.ts')], {cwd: linked})
+    await runOk('git', ['init', '-q'], {cwd: linked})
+    await runOk('git', ['add', '.'], {cwd: linked})
+    const usage = await scanUsage({
+      cwd: linked,
+      importNames: ['pkg'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites.map((s) => s.file)).toEqual(['real.ts'])
+  })
+
+  it('reports unreadable files as failed', async () => {
+    const locked = mkdtempSync(join(tmpdir(), 'bumplens-usage-locked-'))
+    writeFileSync(join(locked, 'a.ts'), "import {a} from 'pkg'\n")
+    await runOk('git', ['init', '-q'], {cwd: locked})
+    await runOk('git', ['add', '.'], {cwd: locked})
+    await runOk('chmod', ['000', join(locked, 'a.ts')])
+    try {
+      const usage = await scanUsage({
+        cwd: locked,
+        importNames: ['pkg'],
+        importers: ['.'],
+        allImporters: ['.'],
+      })
+      expect(usage.status).toBe('failed')
+    } finally {
+      await runOk('chmod', ['644', join(locked, 'a.ts')])
+    }
+  })
+})

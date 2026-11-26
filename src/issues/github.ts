@@ -1,0 +1,243 @@
+import semver from 'semver'
+
+import type {EvidenceStatus} from '../types.ts'
+
+export interface Release {
+  version: string
+  tag: string
+  url: string
+  publishedAt?: string
+  body: string
+}
+
+export interface IssueRef {
+  number: number
+  title: string
+  state: string
+  labels: string[]
+  comments: number
+  url: string
+  body: string
+}
+
+export interface UpstreamResult {
+  status: EvidenceStatus
+  /** Release notes inside the bump range: (from, to] for upgrades, (to, from] for downgrades. */
+  range: Release[]
+  /** Stable releases after `to` in the same major. */
+  later: Release[]
+  /** Issue search results mentioning `to`; candidates, not confirmed defects. */
+  issues: IssueRef[]
+  issuesStatus: EvidenceStatus
+  repo?: string
+}
+
+const GITHUB_API = 'https://api.github.com'
+const RELEASE_PAGES = 3
+const MAX_ISSUES = 10
+const ISSUE_BODY_CHARS = 500
+const RELEASE_BODY_CHARS = 2000
+
+export function parseGithubRepo(
+  repository: string | undefined,
+): {owner: string; repo: string} | null {
+  if (!repository) return null
+  const value = repository.trim()
+  const short =
+    /^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value) ??
+    /^github:([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value) ??
+    /^([\w.-]+)\/([\w.-]+)$/.exec(value)
+  if (short) return {owner: short[1]!, repo: short[2]!}
+  let url: URL
+  try {
+    url = new URL(value.replace(/^git\+/, ''))
+  } catch {
+    return null
+  }
+  if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com')
+    return null
+  const [owner, repo] = url.pathname.replace(/^\/+/, '').split('/')
+  if (!owner || !repo) return null
+  return {owner, repo: repo.replace(/\.git$/, '')}
+}
+
+interface RawRelease {
+  tag_name: string
+  html_url: string
+  published_at?: string | null
+  body?: string | null
+  draft?: boolean
+}
+
+interface ReleaseList {
+  releases: RawRelease[]
+  /** The page limit cut the list: later releases may be missing. */
+  truncated: boolean
+}
+
+const releaseCache = new Map<string, Promise<ReleaseList>>()
+
+export function clearReleaseCache(): void {
+  releaseCache.clear()
+}
+
+async function getJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  token?: string,
+): Promise<unknown> {
+  const response = await fetchImpl(url, {
+    headers: {
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28',
+      ...(token ? {authorization: `Bearer ${token}`} : {}),
+    },
+  })
+  if (!response.ok) throw new Error(`GitHub responded ${response.status}`)
+  return response.json()
+}
+
+function loadReleases(
+  fetchImpl: typeof fetch,
+  repo: string,
+  token?: string,
+): Promise<ReleaseList> {
+  let cached = releaseCache.get(repo)
+  if (!cached) {
+    cached = (async () => {
+      const all: RawRelease[] = []
+      let truncated = false
+      for (let page = 1; page <= RELEASE_PAGES; page++) {
+        const batch = (await getJson(
+          fetchImpl,
+          `${GITHUB_API}/repos/${repo}/releases?per_page=100&page=${page}`,
+          token,
+        )) as RawRelease[]
+        all.push(...batch)
+        if (batch.length < 100) break
+        if (page === RELEASE_PAGES) truncated = true
+      }
+      return {releases: all, truncated}
+    })()
+    releaseCache.set(repo, cached)
+    cached.catch(() => releaseCache.delete(repo))
+  }
+  return cached
+}
+
+/** Maps a tag (`v1.2.3`, `1.2.3`, `name@1.2.3`) to a published version of `name`, or null. */
+function tagVersion(
+  tag: string,
+  name: string,
+  versions: Set<string>,
+): string | null {
+  const candidate = tag.startsWith(`${name}@`)
+    ? tag.slice(name.length + 1)
+    : /^v?\d/.test(tag)
+      ? tag.replace(/^v/, '')
+      : null
+  return candidate && versions.has(candidate) ? candidate : null
+}
+
+export async function fetchUpstream(opts: {
+  repository?: string
+  name: string
+  from?: string
+  to?: string
+  versions: string[]
+  token?: string
+  fetchImpl?: typeof fetch
+}): Promise<UpstreamResult> {
+  const parsed = parseGithubRepo(opts.repository)
+  const empty: UpstreamResult = {
+    status: 'disabled',
+    range: [],
+    later: [],
+    issues: [],
+    issuesStatus: 'disabled',
+  }
+  if (!parsed || !opts.to) return empty
+  const fetchImpl = opts.fetchImpl ?? fetch
+  const repo = `${parsed.owner}/${parsed.repo}`
+  const result: UpstreamResult = {...empty, repo}
+
+  try {
+    const known = new Set(opts.versions)
+    const includePre = Boolean(
+      (opts.from && semver.prerelease(opts.from)) || semver.prerelease(opts.to),
+    )
+    const releases: Release[] = []
+    const list = await loadReleases(fetchImpl, repo, opts.token)
+    for (const raw of list.releases) {
+      // Drafts are visible to tokens with write access but were never published.
+      if (raw.draft) continue
+      const version = tagVersion(raw.tag_name, opts.name, known)
+      if (!version || (!includePre && semver.prerelease(version))) continue
+      releases.push({
+        version,
+        tag: raw.tag_name,
+        url: raw.html_url,
+        ...(raw.published_at ? {publishedAt: raw.published_at} : {}),
+        body: (raw.body ?? '').slice(0, RELEASE_BODY_CHARS),
+      })
+    }
+    releases.sort((a, b) => semver.compare(a.version, b.version))
+    const {from, to} = opts
+    const [low, high] = from && semver.gt(from, to) ? [to, from] : [from, to]
+    result.range = low
+      ? releases.filter(
+          (r) => semver.gt(r.version, low) && semver.lte(r.version, high),
+        )
+      : []
+    result.later = releases.filter(
+      (r) =>
+        semver.gt(r.version, to) &&
+        semver.major(r.version) === semver.major(to) &&
+        !semver.prerelease(r.version),
+    )
+    const found = (v: string | undefined) =>
+      !v || releases.some((r) => r.version === v)
+    result.status =
+      found(from) && found(to) && !list.truncated ? 'ok' : 'partial'
+  } catch {
+    result.status = 'failed'
+  }
+
+  try {
+    const query = new URLSearchParams({
+      q: `repo:${repo} is:issue "${opts.to}"`,
+      per_page: String(MAX_ISSUES),
+    })
+    const data = (await getJson(
+      fetchImpl,
+      `${GITHUB_API}/search/issues?${query}`,
+      opts.token,
+    )) as {
+      incomplete_results?: boolean
+      items?: {
+        number: number
+        title: string
+        state: string
+        labels?: ({name?: string} | string)[]
+        comments?: number
+        html_url: string
+        body?: string | null
+      }[]
+    }
+    result.issues = (data.items ?? []).slice(0, MAX_ISSUES).map((item) => ({
+      number: item.number,
+      title: item.title,
+      state: item.state,
+      labels: (item.labels ?? [])
+        .map((l) => (typeof l === 'string' ? l : (l.name ?? '')))
+        .filter(Boolean),
+      comments: item.comments ?? 0,
+      url: item.html_url,
+      body: (item.body ?? '').slice(0, ISSUE_BODY_CHARS),
+    }))
+    result.issuesStatus = data.incomplete_results ? 'partial' : 'ok'
+  } catch {
+    result.issuesStatus = 'failed'
+  }
+  return result
+}

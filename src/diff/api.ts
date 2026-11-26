@@ -216,11 +216,25 @@ function surface(
     // it, and a file reached only through `export type *` exports types, not values.
     const valueFiles = new Set<string>()
     const typeFiles = new Set<string>()
-    const walk = (file: ts.SourceFile, typeOnly: boolean) => {
-      const seen = typeOnly ? typeFiles : valueFiles
-      if (seen.has(file.fileName)) return
-      seen.add(file.fileName)
-      for (const statement of file.statements) {
+    const ambientSeen = {value: new Set<ts.Node>(), type: new Set<ts.Node>()}
+    const walk = (
+      file: ts.SourceFile | ts.ModuleDeclaration,
+      typeOnly: boolean,
+    ) => {
+      let statements: readonly ts.Statement[]
+      if (ts.isSourceFile(file)) {
+        const seen = typeOnly ? typeFiles : valueFiles
+        if (seen.has(file.fileName)) return
+        seen.add(file.fileName)
+        statements = file.statements
+      } else {
+        // An ambient `declare module` body can re-export further, including unresolved wildcards.
+        const seen = typeOnly ? ambientSeen.type : ambientSeen.value
+        if (seen.has(file) || !file.body || !ts.isModuleBlock(file.body)) return
+        seen.add(file)
+        statements = file.body.statements
+      }
+      for (const statement of statements) {
         if (
           !ts.isExportDeclaration(statement) ||
           !statement.moduleSpecifier ||
@@ -247,7 +261,15 @@ function surface(
           if (!result.unresolved.includes(label)) result.unresolved.push(label)
           continue
         }
-        // Resolved to an ambient `declare module`: its declarations live in a walked file already.
+        // Merged `declare module` blocks (and augmentations of a real file) keep every body in
+        // declarations; walk them all, plus the file itself when there is one.
+        const ambient = (target.declarations ?? []).filter(
+          (d): d is ts.ModuleDeclaration =>
+            ts.isModuleDeclaration(d) &&
+            within(d.getSourceFile().fileName, realRoot),
+        )
+        for (const declaration of ambient)
+          walk(declaration, typeOnly || statement.isTypeOnly)
         if (!next || !ts.isSourceFile(next)) continue
         if (within(next.fileName, realRoot)) {
           walk(next, typeOnly || statement.isTypeOnly)
