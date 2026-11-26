@@ -139,7 +139,31 @@ describe('diffApi', async () => {
       specifiers: [],
     })
     expect(d!.unresolved).toEqual(['* from missing-wild'])
-    expect(d!.changes.find((c) => c.name === 'C')?.kind).toBe('changed')
+    expect(d!.changes.find((c) => c.name === 'C')).toMatchObject({
+      kind: 'changed',
+      members: [{name: 'm', kind: 'removed'}],
+    })
     expect(d!.changes.find((c) => c.name === 'default')?.kind).toBe('removed')
+  })
+
+  it('treats a resolved ambient module as resolved', async () => {
+    const [d] = await diffApi({
+      name: 'edge4',
+      dirA: fixture('edge4-v1'),
+      dirB: fixture('edge4-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual([])
+    expect(d!.changes.find((c) => c.name === 'gone')?.kind).toBe('removed')
+  })
+
+  it('does not depend on the order of export type * and a value barrel', async () => {
+    const [d] = await diffApi({
+      name: 'edge5',
+      dirA: fixture('edge5-v1'),
+      dirB: fixture('edge5-v2'),
+      specifiers: [],
+    })
+    expect(d!.changes).toEqual([])
   })
 })

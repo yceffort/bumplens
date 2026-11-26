@@ -45,6 +45,8 @@ describe('diffFiles', () => {
     expect(byPath['lib/gone.js']?.change).toBe('removed')
     expect(byPath['index.d.ts']?.change).toBe('modified')
     expect(byPath['logo.png']?.binary).toBe(true)
+    expect(byPath['package.json']?.changedLines).toBe(2)
+    expect(byPath['logo.png']?.changedLines).toBeNull()
     expect(diff.files.map((f) => f.path)).not.toContain('README.md')
   })
 

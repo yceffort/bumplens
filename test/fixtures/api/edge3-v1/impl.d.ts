@@ -1,1 +1,3 @@
-export declare class C {}
+export declare class C {
+  m(): void
+}

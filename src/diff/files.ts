@@ -10,8 +10,8 @@ export interface FileChange {
   binary: boolean
   sizeBefore: number
   sizeAfter: number
-  /** Lines present on only one side, a cheap stand-in for the size of the change. */
-  changedLines: number
+  /** Lines present on only one side, a cheap stand-in for the size of the change; null for binary or oversized files. */
+  changedLines: number | null
 }
 
 export interface FileDiff {
@@ -129,12 +129,17 @@ export async function diffFiles(
       path,
       change: !a ? 'added' : !b ? 'removed' : 'modified',
       binary: [bufA, bufB].some((buf) => buf !== undefined && isBinary(buf)),
-      changedLines: 0,
+      changedLines: null,
       sizeBefore,
       sizeAfter,
     }
-    // Only files that can become excerpts need a line count; a huge excluded file must not be split.
-    if (!excluded(change)) change.changedLines = changedLines(bufA, bufB)
+    // Count lines for every small text file; a huge or binary file must not be split into lines.
+    if (
+      !change.binary &&
+      Math.max(sizeBefore, sizeAfter) <= MAX_EXCERPT_FILE_BYTES
+    ) {
+      change.changedLines = changedLines(bufA, bufB)
+    }
     files.push(change)
   }
 
@@ -143,7 +148,7 @@ export async function diffFiles(
     .sort(
       (x, y) =>
         priority(x, opts.hints) - priority(y, opts.hints) ||
-        x.changedLines - y.changedLines ||
+        (x.changedLines ?? 0) - (y.changedLines ?? 0) ||
         (x.path < y.path ? -1 : x.path > y.path ? 1 : 0),
     )
   const excerpts: FileDiff['excerpts'] = []

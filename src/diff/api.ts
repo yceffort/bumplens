@@ -223,7 +223,6 @@ function surface(
       for (const statement of file.statements) {
         if (
           !ts.isExportDeclaration(statement) ||
-          statement.exportClause ||
           !statement.moduleSpecifier ||
           !ts.isStringLiteral(statement.moduleSpecifier)
         ) {
@@ -231,13 +230,28 @@ function surface(
         }
         const target = checker.getSymbolAtLocation(statement.moduleSpecifier)
         const next = target?.valueDeclaration
-        if (!next || !ts.isSourceFile(next)) {
+        if (statement.exportClause) {
+          // A named value re-export makes its file a value source, whatever the statement order.
+          if (
+            !typeOnly &&
+            !statement.isTypeOnly &&
+            next &&
+            ts.isSourceFile(next)
+          ) {
+            valueFiles.add(next.fileName)
+          }
+          continue
+        }
+        if (!target) {
           const label = `* from ${statement.moduleSpecifier.text}`
           if (!result.unresolved.includes(label)) result.unresolved.push(label)
           continue
         }
-        if (within(next.fileName, realRoot))
+        // Resolved to an ambient `declare module`: its declarations live in a walked file already.
+        if (!next || !ts.isSourceFile(next)) continue
+        if (within(next.fileName, realRoot)) {
           walk(next, typeOnly || statement.isTypeOnly)
+        }
       }
     }
     walk(source, false)
@@ -330,11 +344,16 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
       continue
     }
     if (before.typeOnly !== after.typeOnly) {
+      const members =
+        before.members && after.members
+          ? diffMembers(before.members, after.members)
+          : []
       changes.push({
         name,
         kind: 'changed',
         before: `${before.typeOnly ? 'export type ' : ''}${before.text}`,
         after: `${after.typeOnly ? 'export type ' : ''}${after.text}`,
+        ...(members.length > 0 ? {members} : {}),
       })
     } else if (before.text !== after.text) {
       const members =
