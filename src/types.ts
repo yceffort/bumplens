@@ -19,6 +19,12 @@ export interface Bump {
   importers: string[]
   /** `name@version` of packages in the head lockfile that depend on `name@to`. */
   dependents: string[]
+  /**
+   * For transitive changes: shortest chains from an importer (`.`, `apps/web`) through its direct
+   * dependency down to this package, as `name@version` steps. Read from the head lockfile, or from
+   * the base one when the package was removed.
+   */
+  paths?: string[][]
 }
 
 export interface ResolvedDep {

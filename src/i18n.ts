@@ -86,6 +86,17 @@ export interface Messages {
     hits: number,
   ) => string
   dependentsScope: (list: string) => string
+  shortestPath: (path: string) => string
+  rootImporter: string
+  pathsTitle: string
+  relationTitle: string
+  ourCode: string
+  relationKind: Record<'removed' | 'changed' | 'via', string>
+  diagramCap: (
+    files: {shown: number; total: number},
+    exports: {shown: number; total: number},
+    links: {shown: number; total: number},
+  ) => string
   checks: string
   noChecks: string
   memberKind: Record<'added' | 'removed' | 'changed', string>
@@ -259,6 +270,14 @@ const ko: Messages = {
       ? `참조 지점 ${total}개 (보관한 ${sample}개 기준으로 파일 ${files}개, 바뀐 선언을 쓰는 지점 ${hits}개)`
       : `참조 지점 ${total}개 (파일 ${files}개), 바뀐 선언을 쓰는 지점 ${hits}개`,
   dependentsScope: (list) => `이 버전에 의존하는 패키지: ${list}`,
+  shortestPath: (path) => `가장 짧은 의존 경로: ${path}`,
+  rootImporter: '루트(.)',
+  pathsTitle: '의존 경로 (lockfile 기준)',
+  relationTitle: '바뀐 선언과 import 관계',
+  ourCode: '우리 코드',
+  relationKind: {removed: '제거', changed: '변경', via: '참조 타입 변경'},
+  diagramCap: (files, exports, links) =>
+    `그림에는 파일 ${files.total}개 중 ${files.shown}개, export ${exports.total}개 중 ${exports.shown}개, 연결 ${links.total}개 중 ${links.shown}개만 그렸습니다. 아래 목록이 파일마다 더 많이 보여 줍니다.`,
   checks: '확인할 것',
   noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
@@ -477,6 +496,18 @@ const en: Messages = {
       ? `${total} references (in the ${sample} kept: ${files} files, ${hits} use a changed declaration)`
       : `${total} references (${files} files), ${hits} use a changed declaration`,
   dependentsScope: (list) => `depended on by ${list}`,
+  shortestPath: (path) => `shortest dependency path: ${path}`,
+  rootImporter: 'root (.)',
+  pathsTitle: 'Dependency paths (from the lockfile)',
+  relationTitle: 'Changed declarations and where they are imported',
+  ourCode: 'our code',
+  relationKind: {
+    removed: 'removed',
+    changed: 'changed',
+    via: 'types it uses changed',
+  },
+  diagramCap: (files, exports, links) =>
+    `The diagram shows ${files.shown} of ${files.total} files, ${exports.shown} of ${exports.total} exports and ${links.shown} of ${links.total} links; the list below shows more per file.`,
   checks: 'What to check',
   noChecks: 'The deterministic rules found nothing to check.',
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},

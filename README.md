@@ -24,10 +24,10 @@ The LLM cites evidence by id only. bumplens builds every link and code location 
 
 1. **Summary box** (a GitHub alert): the overall outcome, verdict counts, and for each package that is not safe, the strongest reason with where it came from (a deterministic rule, the LLM, or failed collection) and the security change (resolved, introduced, remaining vulnerabilities).
 2. **Table**: one row per package with its verdict, its main reason and any evidence that could not be collected.
-3. **Per package** (folded): a table over the three areas (what changed, known issues, our code) that separates verdict signals from what was collected, then **what to check**: the before and after of each used export that changed, links to where we use it (in the Action, permalinks to the analyzed commit), new and remaining vulnerabilities with a severity breakdown, deprecation and failed sources. The collected facts and the LLM interpretation follow.
+3. **Per package** (folded): a table over the three areas (what changed, known issues, our code) that separates verdict signals from what was collected, then **what to check**: the before and after of each used export that changed, links to where we use it (in the Action, permalinks to the analyzed commit), new and remaining vulnerabilities with a severity breakdown, deprecation and failed sources. Two Mermaid diagrams appear when they say something a list cannot: for a transitive package, the lockfile chains from your importers to it (always also written as text), and for a direct one, which of your files import which changed exports when that reaches two files or more. The collected facts and the LLM interpretation follow.
 4. **How to read this report** (folded, at the end): what each verdict means, how the floor and the LLM combine, and what "collected", "references" and "issue candidates" do and do not mean.
 
-When the comment would exceed its budget, the summary box and the table stay; package details shrink to the area table and what to check before any is dropped.
+Diagrams use only flowchart syntax, which github.com (Mermaid 12.3.0) renders; turn them off with `diagrams: false` if your GitHub Enterprise Server shows them as code. When the comment would exceed its budget, the summary box and the table stay; package details shrink to the area table and what to check before any is dropped.
 
 ## LLM backends
 
@@ -65,6 +65,7 @@ node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 | `--llm-base-url`, `--llm-model` | | OpenAI-compatible endpoint |
 | `--llm-command <cmd>` | | Command backend |
 | `--no-osv`, `--no-github` | | Skip OSV or upstream GitHub lookups |
+| `--no-diagrams` | | Leave Mermaid diagrams out of the markdown report |
 
 Environment variables: `BUMPLENS_LLM_API_KEY`, `BUMPLENS_LLM_BASE_URL`, `BUMPLENS_LLM_MODEL`, `BUMPLENS_LLM_COMMAND`, `BUMPLENS_UPSTREAM_GITHUB_TOKEN` (for api.github.com; unauthenticated issue search is limited to 10 requests per minute). Secrets are never read from command line arguments.
 
@@ -101,7 +102,7 @@ jobs:
           language: en
 ```
 
-Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `language`, `max-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `npm-registry`. Output: `report-path` (the full JSON report, useful with `actions/upload-artifact`).
+Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `language`, `max-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Output: `report-path` (the full JSON report, useful with `actions/upload-artifact`).
 
 - **GitHub Enterprise Server**: GitHub Connect only brings public github.com actions to GHES, and this repository is private. Mirror it into your GHES instance with its tags (an authenticated `git push --mirror`; `actions-sync` only fetches public repositories) and use `<your-org>/bumplens@v0`. In the mirror's Settings, under Actions, allow access from repositories in your organization (Access: accessible from repositories owned by the organization), or other repositories cannot use it. `dist/` is committed, so the mirror needs nothing else. The comment goes to `GITHUB_API_URL` with `github-token`; upstream lookups go to api.github.com with `upstream-github-token`, because a GHES token does not work on github.com. The runner needs version 2.327.1 or later for the `node24` runtime, and network access to your npm registry, api.osv.dev and api.github.com.
 - **Dependabot**: workflows triggered by Dependabot only see Dependabot secrets. Add the LLM key under Dependabot secrets and keep `pull-requests: write` in `permissions`.
@@ -114,6 +115,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 
 - yarn, bun, npm lockfile v1 and pnpm lockfile v8 or older are not supported. Git, file and URL dependencies are listed as skipped.
 - pnpm `patchedDependencies` are not taken into account.
+- Dependency paths of transitive packages are computed per `name@version` in the lockfile. When one version is installed in several places with different dependencies (nested npm installs, pnpm peer variants), a path that does not exist can appear.
 - Packages from pnpm named registries (`foo@work:1.0.0`) are listed as skipped, because the npm CLI cannot be pointed at that registry safely.
 - Packages without bundled types get no API diff; the LLM falls back to the file diff.
 - Issue search results are candidates. A mention of the version does not prove the defect.

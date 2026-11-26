@@ -43,6 +43,7 @@ Options:
   --llm-command <cmd>     Command that reads the prompt on stdin, for example "claude -p --tools ''"
   --no-osv                Skip the OSV vulnerability lookup
   --no-github             Skip upstream GitHub releases and issues
+  --no-diagrams           Leave Mermaid diagrams out of the markdown report
 
 Environment:
   BUMPLENS_LLM_API_KEY             API key for --llm-base-url
@@ -63,6 +64,7 @@ const COMMON = {
   'llm-command': {type: 'string'},
   'no-osv': {type: 'boolean', default: false},
   'no-github': {type: 'boolean', default: false},
+  'no-diagrams': {type: 'boolean', default: false},
 } as const
 
 type CommonValues = {
@@ -76,6 +78,7 @@ type CommonValues = {
   'llm-command'?: string
   'no-osv'?: boolean
   'no-github'?: boolean
+  'no-diagrams'?: boolean
 }
 
 function common(values: CommonValues, env: NodeJS.ProcessEnv) {
@@ -112,6 +115,7 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
     }),
     osv: !values['no-osv'],
     github: !values['no-github'],
+    diagrams: !values['no-diagrams'],
     ...(env.BUMPLENS_UPSTREAM_GITHUB_TOKEN
       ? {upstreamToken: env.BUMPLENS_UPSTREAM_GITHUB_TOKEN}
       : {}),
@@ -120,14 +124,14 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
 
 function emit(
   report: Report,
-  format: string,
+  opts: {format: string; diagrams: boolean},
   out: string | undefined,
   io: Io,
 ): void {
   const text =
-    format === 'json'
+    opts.format === 'json'
       ? `${JSON.stringify(report, null, 2)}\n`
-      : renderMarkdown(report)
+      : renderMarkdown(report, {diagrams: opts.diagrams})
   if (out) writeFileSync(out, text)
   else io.stdout(text)
 }
@@ -170,7 +174,7 @@ async function analyze(args: string[], io: Io, deps: CliDeps): Promise<number> {
     npm: deps.npm ?? defaultNpmDeps,
     ...(deps.fetchImpl ? {fetchImpl: deps.fetchImpl} : {}),
   })
-  emit(report, opts.format, values.out, io)
+  emit(report, opts, values.out, io)
   return 0
 }
 
@@ -221,7 +225,7 @@ async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
       maxPackages: opts.maxPackages,
     },
   )
-  emit(report, opts.format, values.out, io)
+  emit(report, opts, values.out, io)
   return 0
 }
 

@@ -104,6 +104,24 @@ describe('main', () => {
     expect(out.stdout).toContain('## bumplens dependency change analysis')
   })
 
+  it('draws the import diagram unless --no-diagrams is given', async () => {
+    const two = await gitRepo({
+      'package-lock.json': lock('1.0.0'),
+      'src/a.ts': "import {run} from 'fixture-api'\nrun()\n",
+      'src/b.ts': "import {run} from 'fixture-api'\nrun()\n",
+    })
+    writeFileSync(join(two, 'package-lock.json'), lock('2.0.0'))
+    await runOk('git', ['commit', '-qam', 'bump'], {cwd: two})
+    const args = ['analyze', '--base', 'HEAD~1', '--cwd', two, '--no-github']
+    const drawn = capture()
+    await main(args, drawn.io, deps)
+    expect(drawn.out.stdout).toContain('```mermaid')
+    const plain = capture()
+    await main([...args, '--no-diagrams'], plain.io, deps)
+    expect(plain.out.stdout).not.toContain('```mermaid')
+    expect(plain.out.stdout).toContain('`run`')
+  })
+
   it('analyzes a single package with pkg', async () => {
     const {out, io} = capture()
     const code = await main(

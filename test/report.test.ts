@@ -1,3 +1,4 @@
+import {parse} from 'pele'
 import {describe, expect, it} from 'vitest'
 
 import type {PackageReport, Report} from '../src/analyze.ts'
@@ -319,6 +320,11 @@ describe('summary box', () => {
     expect(md).toContain(
       '> - `p` 1.0.0 → 1.1.0, 🔴 위험: 새로 생기는 취약점: GHSA-new 외 1건 (결정론적 규칙). 보안 변화: 해소 1, 신규 1, 남음 0.',
     )
+    expect(md).toContain(
+      '🔴 위험 1, ✅ 안전 1. 전체 취약점 변화: 해소 1, 신규 1, 남음 0.',
+    )
+    const single = renderMarkdown(report([p]))
+    expect(single).not.toContain('전체 취약점 변화')
     expect(md).not.toContain('> - `q`')
     expect(md).toContain('| 🔴 위험 | 새 취약점 1건 외 1건 |')
   })
@@ -880,6 +886,363 @@ describe('review round 2 fixes', () => {
     ]
     expect(renderMarkdown(report([p]))).toContain(
       '`Client` 선언이 바뀌었습니다 (import): `class Client` → `export type class Client`, `stop` 추가 (`stop?(): void;`).',
+    )
+  })
+})
+
+function mermaidBlocks(md: string): string[] {
+  return [...md.matchAll(/```mermaid\n([\s\S]*?)\n```/g)].map(
+    (x) => x[1] as string,
+  )
+}
+
+describe('diagrams', () => {
+  function transitive() {
+    const p = pkg('deep', 'review', {
+      reasons: [{code: 'vuln-remaining', ids: ['A']}],
+    })
+    p.bump = {
+      ...p.bump,
+      direct: false,
+      paths: [
+        ['.', 'mid@2.0.0', 'deep@1.1.0'],
+        ['apps/web', 'other@1.0.0', 'mid@2.0.0', 'deep@1.1.0'],
+      ],
+    }
+    p.evidence.bump = p.bump
+    return p
+  }
+
+  function spread(files: string[]) {
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'gone'},
+        {code: 'export-changed', name: 'run'},
+      ],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: files.length,
+      sites: files.map((f) => site(f, 1, ['gone', 'run'])),
+      usedBySpecifier: {p: ['gone', 'run']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {name: 'gone', kind: 'removed', before: 'function gone(): void'},
+          {
+            name: 'run',
+            kind: 'changed',
+            before: 'run(): void',
+            after: 'run(): Promise<void>',
+          },
+        ],
+      },
+    ]
+    return p
+  }
+
+  it('explains why a transitive package is here, in text and as a graph', () => {
+    const md = renderMarkdown(report([transitive()]))
+    expect(md).toContain(
+      '가장 짧은 의존 경로: 루트(.) → `mid@2.0.0` → `deep@1.1.0`',
+    )
+    expect(md).toContain('### 의존 경로 (lockfile 기준)')
+    expect(md).toContain(
+      '- `apps/web` → `other@1.0.0` → `mid@2.0.0` → `deep@1.1.0`',
+    )
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["deep 1.0.0 → 1.1.0"]:::target')
+    expect(graph).toContain('["루트(.)"]:::importer')
+    const plain = renderMarkdown(report([transitive()]), {diagrams: false})
+    expect(mermaidBlocks(plain)).toHaveLength(0)
+    expect(plain).toContain(
+      '- `apps/web` → `other@1.0.0` → `mid@2.0.0` → `deep@1.1.0`',
+    )
+  })
+
+  it('draws the import relation only when changed exports reach two files', () => {
+    expect(
+      mermaidBlocks(renderMarkdown(report([spread(['src/a.ts'])]))),
+    ).toHaveLength(0)
+    const md = renderMarkdown(report([spread(['src/a.ts', 'src/b.ts'])]))
+    expect(md).toContain('### 바뀐 선언과 import 관계')
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["gone (제거)"]:::removed')
+    expect(graph).toContain('["run (변경)"]:::changed')
+    expect(graph?.match(/-->/g)).toHaveLength(4)
+  })
+
+  it('caps the import diagram and says what it left out', () => {
+    const files = Array.from({length: 12}, (_, i) => `src/f${i}.ts`)
+    const md = renderMarkdown(report([spread(files)]))
+    expect(md).toContain(
+      '그림에는 파일 12개 중 8개, export 2개 중 2개, 연결 24개 중 16개만 그렸습니다.',
+    )
+    expect(md).toContain('- `src/f11.ts`: `gone` 제거, `run` 변경')
+  })
+
+  it('keeps diagrams out of the compact form', () => {
+    const p = spread(['src/a.ts', 'src/b.ts'])
+    p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(400))
+    const md = renderMarkdown(report([p]), {budget: 3000})
+    expect(md).toContain('댓글 길이 예산 때문에')
+    expect(mermaidBlocks(md)).toHaveLength(0)
+  })
+
+  it('emits only diagrams pele can parse, even for hostile names and paths', () => {
+    const hostile = spread([
+      'src/"x"\nclick n1 call alert().ts',
+      'src/%%{init: {"theme":"dark"}}%%.ts',
+    ])
+    hostile.bump = {...hostile.bump, name: 'p"]-->evil["', to: '1.1.0'}
+    const deep = transitive()
+    deep.bump.paths = [['.', 'a"]:::x\n@1.0.0', 'deep@1.1.0']]
+    const md = renderMarkdown(report([hostile, deep]))
+    const blocks = mermaidBlocks(md)
+    expect(blocks).toHaveLength(2)
+    for (const block of blocks) {
+      expect(() => parse(block)).not.toThrow()
+      expect(block).not.toMatch(/^\s*click /m)
+      expect(block).not.toContain('%%{')
+    }
+  })
+})
+
+describe('import relation review fixes', () => {
+  function usage(
+    p: PackageReport,
+    sites: ReturnType<typeof site>[],
+    used: Record<string, string[]>,
+  ) {
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: sites.length,
+      sites,
+      usedBySpecifier: used,
+    }
+  }
+
+  const changed = (name: string) => ({
+    name,
+    kind: 'changed' as const,
+    before: 'a',
+    after: 'b',
+  })
+
+  it('keeps same-named exports of different subpaths apart', () => {
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'default'},
+        {code: 'export-changed', name: 'default'},
+      ],
+    })
+    usage(
+      p,
+      [
+        {...site('src/a.ts', 1, ['default']), specifier: 'p/a'},
+        {...site('src/b.ts', 1, ['default']), specifier: 'p/b'},
+      ],
+      {'p/a': ['default'], 'p/b': ['default']},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p/a',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [{name: 'default', kind: 'removed', before: 'x'}],
+      },
+      {
+        specifier: 'p/b',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [changed('default')],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["p/a default (제거)"]:::removed')
+    expect(graph).toContain('["p/b default (변경)"]:::changed')
+    expect(md).toContain('- `src/a.ts`: `p/a default` 제거')
+    expect(md).toContain('- `src/b.ts`: `p/b default` 변경')
+  })
+
+  it('keeps every file and link in text when diagrams are off', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'run'}],
+    })
+    usage(
+      p,
+      [
+        ...Array.from({length: 10}, (_, i) =>
+          site(`src/plain${i}.ts`, 1, ['other']),
+        ),
+        ...Array.from({length: 4}, (_, i) =>
+          site(`src/use${i}.ts`, 1, ['run']),
+        ),
+      ],
+      {p: ['other', 'run']},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [changed('run')],
+      },
+    ]
+    const md = renderMarkdown(report([p]), {diagrams: false})
+    expect(mermaidBlocks(md)).toHaveLength(0)
+    for (let i = 0; i < 4; i++)
+      expect(md).toContain(`- \`src/use${i}.ts\`: \`run\` 변경`)
+  })
+
+  it('says when links were left out', () => {
+    const many = Array.from({length: 8}, (_, i) => `e${i}`)
+    const p = pkg('p', 'review', {
+      reasons: many.map((name) => ({code: 'export-changed' as const, name})),
+    })
+    usage(
+      p,
+      Array.from({length: 4}, (_, i) => site(`src/f${i}.ts`, 1, many)),
+      {p: many},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: many.map(changed),
+      },
+    ]
+    expect(renderMarkdown(report([p]))).toContain(
+      '연결 32개 중 30개만 그렸습니다.',
+    )
+  })
+
+  it('chooses files only among those linked to drawn exports', () => {
+    const hidden = Array.from({length: 9}, (_, i) => `h${i}`)
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'gone'},
+        ...hidden.map((name) => ({code: 'export-changed' as const, name})),
+      ],
+    })
+    // Eight busy files use only the two exports that do not fit in the drawing.
+    usage(
+      p,
+      [
+        ...Array.from({length: 8}, (_, i) =>
+          site(`src/busy${i}.ts`, 1, ['h7', 'h8']),
+        ),
+        site('src/x.ts', 1, ['gone']),
+        site('src/y.ts', 1, ['gone']),
+      ],
+      {p: ['gone', ...hidden]},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {name: 'gone', kind: 'removed', before: 'x'},
+          ...hidden.map(changed),
+        ],
+      },
+    ]
+    const [graph] = mermaidBlocks(renderMarkdown(report([p])))
+    expect(graph).toContain('["src/x.ts"]')
+    expect(graph).toContain('["src/y.ts"]')
+    expect(graph).not.toContain('busy')
+  })
+})
+
+describe('import relation review round 2', () => {
+  function relation(
+    names: string[],
+    diffs: PackageReport['evidence']['api']['diffs'],
+  ) {
+    const p = pkg('p', 'risky', {
+      reasons: names.map((name) => ({code: 'export-changed' as const, name})),
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 2,
+      sites: [site('src/a.ts', 1, names), site('src/b.ts', 1, names)],
+      usedBySpecifier: {p: names},
+    }
+    p.evidence.api.diffs = diffs
+    return p
+  }
+
+  it('lists whatever it draws, in the same order', () => {
+    const names = [
+      ...Array.from({length: 10}, (_, i) => `Z${i}`),
+      'alpha',
+      'beta',
+    ]
+    const p = relation(names, [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: names.map((name) => ({
+          name,
+          kind: 'changed' as const,
+          before: 'a',
+          after: 'b',
+        })),
+      },
+    ])
+    const drawn = renderMarkdown(report([p]))
+    const [graph] = mermaidBlocks(drawn)
+    const plain = renderMarkdown(report([p]), {diagrams: false})
+    for (const label of [
+      ...(graph ?? '').matchAll(/\["(\w+) \(변경\)"\]/g),
+    ].map((x) => x[1]))
+      expect(plain).toContain(`\`${label}\` 변경`)
+    expect(plain).toContain('`alpha` 변경')
+    expect(plain).toContain('`beta` 변경')
+  })
+
+  it('keeps an export apart when import and require changed it differently', () => {
+    const p = relation(
+      ['run'],
+      [
+        {
+          specifier: 'p',
+          condition: 'import',
+          status: 'bundled',
+          unresolved: [],
+          changes: [{name: 'run', kind: 'removed', before: 'run(): void'}],
+        },
+        {
+          specifier: 'p',
+          condition: 'require',
+          status: 'bundled',
+          unresolved: [],
+          changes: [{name: 'run', kind: 'changed', before: 'a', after: 'b'}],
+        },
+      ],
+    )
+    const md = renderMarkdown(report([p]))
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["run [import] (제거)"]:::removed')
+    expect(graph).toContain('["run [require] (변경)"]:::changed')
+    expect(() => parse(graph as string)).not.toThrow()
+    expect(md).toContain(
+      '- `src/a.ts`: `run [import]` 제거, `run [require]` 변경',
     )
   })
 })
