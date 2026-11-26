@@ -1,3 +1,5 @@
+export type EvidenceStatus = 'ok' | 'partial' | 'failed' | 'disabled'
+
 export type SemverChange = 'major' | 'minor' | 'patch' | 'prerelease' | 'none'
 
 export type BumpKind = 'upgrade' | 'downgrade' | 'added' | 'removed'

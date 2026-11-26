@@ -1,0 +1,117 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+import {describe, expect, it} from 'vitest'
+
+import {run, type RunOptions, runOk} from '../src/exec.ts'
+import {
+  extractPackage,
+  fetchPackageMeta,
+  fetchVersionMeta,
+  type NpmDeps,
+} from '../src/registry.ts'
+
+function fakeNpm(
+  handler: (args: string[], opts: RunOptions) => Promise<string> | string,
+): {deps: NpmDeps; calls: {args: string[]; cwd?: string}[]} {
+  const calls: {args: string[]; cwd?: string}[] = []
+  const fake: typeof run = async (cmd, args, opts = {}) => {
+    if (cmd !== 'npm') return run(cmd, args, opts)
+    calls.push({args, ...(opts.cwd ? {cwd: opts.cwd} : {})})
+    return {stdout: await handler(args, opts), stderr: '', code: 0}
+  }
+  return {deps: {run: fake}, calls}
+}
+
+describe('fetchVersionMeta', () => {
+  it('runs npm in an empty directory and normalizes repository', async () => {
+    const {deps, calls} = fakeNpm((_args, opts) => {
+      expect(readdirSync(opts.cwd!)).toEqual([])
+      return JSON.stringify({
+        version: '1.12.0',
+        repository: {
+          type: 'git',
+          url: 'git+https://github.com/axios/axios.git',
+        },
+        dist: {unpackedSize: 2000},
+      })
+    })
+    const meta = await fetchVersionMeta('axios', '1.12.0', deps)
+    expect(calls[0]?.args).toEqual(['view', 'axios@1.12.0', '--json'])
+    expect(calls[0]?.cwd).not.toBe(process.cwd())
+    expect(meta).toEqual({
+      version: '1.12.0',
+      repository: 'git+https://github.com/axios/axios.git',
+      unpackedSize: 2000,
+    })
+  })
+
+  it('keeps the deprecation message', async () => {
+    const {deps} = fakeNpm(() =>
+      JSON.stringify({
+        version: '2.88.2',
+        deprecated: 'request has been deprecated',
+      }),
+    )
+    expect((await fetchVersionMeta('request', '2.88.2', deps)).deprecated).toBe(
+      'request has been deprecated',
+    )
+  })
+})
+
+describe('fetchPackageMeta', () => {
+  it('reads versions and publish times', async () => {
+    const {deps, calls} = fakeNpm(() =>
+      JSON.stringify({
+        time: {'1.0.0': '2024-01-01T00:00:00.000Z'},
+        versions: ['1.0.0'],
+      }),
+    )
+    expect(await fetchPackageMeta('x', deps)).toEqual({
+      versions: ['1.0.0'],
+      time: {'1.0.0': '2024-01-01T00:00:00.000Z'},
+    })
+    expect(calls[0]?.args).toEqual(['view', 'x', 'time', 'versions', '--json'])
+  })
+})
+
+describe('extractPackage', () => {
+  async function tarball(): Promise<string> {
+    const src = mkdtempSync(join(tmpdir(), 'bumplens-src-'))
+    mkdirSync(join(src, 'package'))
+    writeFileSync(join(src, 'package/index.js'), 'module.exports = 1\n')
+    await runOk('tar', ['-czf', join(src, 'x-1.0.0.tgz'), '-C', src, 'package'])
+    return join(src, 'x-1.0.0.tgz')
+  }
+
+  it('packs and extracts into the destination', async () => {
+    const tgz = await tarball()
+    const dest = mkdtempSync(join(tmpdir(), 'bumplens-dest-'))
+    const {deps} = fakeNpm((args) => {
+      const target = args[args.indexOf('--pack-destination') + 1]!
+      writeFileSync(join(target, 'x-1.0.0.tgz'), readFileSync(tgz))
+      return JSON.stringify([{filename: 'x-1.0.0.tgz', unpackedSize: 20}])
+    })
+    const dir = await extractPackage('x', '1.0.0', dest, deps)
+    expect(readFileSync(join(dir, 'index.js'), 'utf8')).toContain(
+      'module.exports',
+    )
+  })
+
+  it('refuses packages over the unpacked size limit', async () => {
+    const dest = mkdtempSync(join(tmpdir(), 'bumplens-dest-'))
+    const {deps} = fakeNpm(() =>
+      JSON.stringify([{filename: 'x-1.0.0.tgz', unpackedSize: 500}]),
+    )
+    await expect(extractPackage('x', '1.0.0', dest, deps, 100)).rejects.toThrow(
+      /unpacked size/,
+    )
+  })
+})
