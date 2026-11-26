@@ -55,6 +55,12 @@ function record(value: unknown): Record<string, unknown> {
     : {}
 }
 
+/** An `exports` object keyed by subpaths (`.`, `./sub`), compared per subpath instead of as one value. */
+function isSubpathMap(value: unknown): boolean {
+  const keys = Object.keys(record(value))
+  return keys.length > 0 && keys.every((key) => key.startsWith('.'))
+}
+
 export function diffManifest(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
@@ -74,6 +80,14 @@ export function diffManifest(
   for (const field of KEYED_FIELDS) keyed(field)
   keyed('scripts', INSTALL_SCRIPTS)
   for (const field of WHOLE_FIELDS) {
+    if (
+      field === 'exports' &&
+      isSubpathMap(a[field]) &&
+      isSubpathMap(b[field])
+    ) {
+      keyed(field)
+      continue
+    }
     const change = compare(field, undefined, a[field], b[field])
     if (change) changes.push(change)
   }

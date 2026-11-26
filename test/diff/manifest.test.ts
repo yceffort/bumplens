@@ -71,4 +71,16 @@ describe('diffManifest', () => {
       {field: 'sideEffects', kind: 'added', after: false},
     ])
   })
+
+  it('compares subpath exports per subpath', () => {
+    expect(
+      diffManifest(
+        {exports: {'.': './index.js', './old': './old.js'}},
+        {exports: {'.': './index.js', './new': './new.js'}},
+      ),
+    ).toEqual([
+      {field: 'exports', key: './new', kind: 'added', after: './new.js'},
+      {field: 'exports', key: './old', kind: 'removed', before: './old.js'},
+    ])
+  })
 })
