@@ -20,35 +20,50 @@ export function run(
   opts: RunOptions = {},
 ): Promise<RunResult> {
   return new Promise((resolve) => {
+    // A separate process group lets a timeout kill grandchildren too, which would otherwise keep
+    // the output pipes open.
     const child = spawn(cmd, args, {
       cwd: opts.cwd,
       env: opts.env ?? process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
-    let timedOut = false
+    let settled = false
+    const finish = (result: RunResult) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(result)
+    }
+    const output = () => ({
+      stdout: Buffer.concat(stdout).toString('utf8'),
+      stderr: Buffer.concat(stderr).toString('utf8'),
+    })
     const timer =
       opts.timeoutMs === undefined
         ? undefined
         : setTimeout(() => {
-            timedOut = true
-            child.kill('SIGKILL')
+            try {
+              if (child.pid !== undefined && process.platform !== 'win32') {
+                process.kill(-child.pid, 'SIGKILL')
+              } else {
+                child.kill('SIGKILL')
+              }
+            } catch {
+              child.kill('SIGKILL')
+            }
+            child.stdout.destroy()
+            child.stderr.destroy()
+            finish({...output(), code: -1})
           }, opts.timeoutMs)
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
-    child.on('error', (error) => {
-      clearTimeout(timer)
-      resolve({stdout: '', stderr: error.message, code: -1})
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      resolve({
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
-        code: timedOut ? -1 : (code ?? -1),
-      })
-    })
+    child.on('error', (error) =>
+      finish({stdout: '', stderr: error.message, code: -1}),
+    )
+    child.on('close', (code) => finish({...output(), code: code ?? -1}))
     child.stdin.on('error', () => {})
     child.stdin.end(opts.input ?? '')
   })

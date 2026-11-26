@@ -26,6 +26,15 @@ describe('run', () => {
     expect(result.code).toBe(-1)
   })
 
+  it('returns on timeout even when a grandchild holds the output open', async () => {
+    const started = Date.now()
+    const result = await run('sh', ['-c', 'sleep 30 & sleep 30'], {
+      timeoutMs: 100,
+    })
+    expect(result.code).toBe(-1)
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
   it('reports a missing command as -1', async () => {
     const result = await run('bumplens-no-such-command', [])
     expect(result.code).toBe(-1)

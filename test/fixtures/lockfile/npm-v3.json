@@ -23,8 +23,10 @@
     "node_modules/a": {
       "version": "1.2.0",
       "resolved": "https://registry.npmjs.org/a/-/a-1.2.0.tgz",
-      "dependencies": {"b": "^1.0.0", "c": "^1.0.0"}
+      "dependencies": {"b": "^1.0.0", "c": "^1.0.0"},
+      "peerDependencies": {"peer": "^2.0.0"}
     },
+    "node_modules/peer": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/peer/-/peer-2.0.0.tgz"},
     "node_modules/a/node_modules/b": {
       "version": "1.5.0",
       "resolved": "https://registry.npmjs.org/b/-/b-1.5.0.tgz"

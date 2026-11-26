@@ -48,6 +48,7 @@ describe('parseNpmLock', () => {
     expect([...(snap.dependents.get('b@1.5.0') ?? [])]).toEqual(['a@1.2.0'])
     expect([...(snap.dependents.get('c@1.0.1') ?? [])]).toEqual(['a@1.2.0'])
     expect(snap.dependents.has('b@2.1.0')).toBe(false)
+    expect([...(snap.dependents.get('peer@2.0.0') ?? [])]).toEqual(['a@1.2.0'])
   })
 
   it('records non-registry sources as unsupported', () => {

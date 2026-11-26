@@ -20,6 +20,7 @@ interface NpmEntry {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
 }
 
 const NODE_MODULES = 'node_modules/'
@@ -118,9 +119,11 @@ export function parseNpmLock(text: string): LockfileSnapshot {
       continue
     }
     addVersion(snap, self.name, self.version)
+    // npm 7+ installs peers, so an installed peer is a real edge too.
     for (const dep of depNames(entry, [
       'dependencies',
       'optionalDependencies',
+      'peerDependencies',
     ])) {
       const child = resolvedDep(resolveInstall(packages, key, dep))
       if (child) addDependent(snap, child, self)
