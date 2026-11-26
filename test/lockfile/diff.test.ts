@@ -92,6 +92,19 @@ describe('diffSnapshots', () => {
     expect(bumps[1]?.dependents).toEqual(['x@1.0.0'])
   })
 
+  it('pairs a new transitive version with a version other parents still use', () => {
+    const base = snap({versions: {x: ['1.0.0']}})
+    const head = snap({versions: {x: ['1.0.0', '2.0.0']}})
+    expect(
+      diffSnapshots(base, head).bumps.map((b) => [
+        b.kind,
+        b.from,
+        b.to,
+        b.pairing,
+      ]),
+    ).toEqual([['upgrade', '1.0.0', '2.0.0', 'heuristic']])
+  })
+
   it('classifies downgrades, additions and removals', () => {
     const base = snap({versions: {down: ['2.0.0'], gone: ['1.0.0']}})
     const head = snap({versions: {down: ['1.9.0'], fresh: ['0.1.0']}})

@@ -137,10 +137,16 @@ function transitiveBumps(
     const added = [...after]
       .filter((v) => !before.has(v) && !explainedTo.has(`${name}@${v}`))
       .sort(semver.compare)
+    const retained = [...before]
+      .filter((v) => after.has(v))
+      .sort(semver.rcompare)
     for (const to of added) {
-      const index = removed.findIndex((v) => semver.lt(v, to))
-      const pick = index === -1 ? 0 : index
-      const from = removed.splice(pick, 1)[0]
+      const pool = removed.length > 0 ? removed : retained
+      const index = pool.findIndex((v) => semver.lt(v, to))
+      const from =
+        pool === removed
+          ? removed.splice(Math.max(index, 0), 1)[0]
+          : pool[Math.max(index, 0)]
       bumps.push(makeBump(name, from, to, false))
     }
     for (const from of removed)
