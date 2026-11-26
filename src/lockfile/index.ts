@@ -17,6 +17,8 @@ import {emptySnapshot} from './shared.ts'
 const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json']
 const MAX_PATHS = 3
 const MAX_DEPTH = 12
+/** Chains kept per level, so a dense graph cannot make the search explode. */
+const MAX_FRONTIER = 200
 
 export async function detectLockfile(cwd: string): Promise<string> {
   const found = LOCKFILES.find((file) => existsSync(join(cwd, file)))
@@ -339,43 +341,51 @@ function compareBumps(a: Bump, b: Bump): number {
 
 /**
  * Shortest chains from an importer through a direct dependency to `key` (`name@version`), walking
- * the lockfile's parent edges breadth first. Each package is visited once, so cycles end and the
- * chains found first are the shortest; at most `MAX_PATHS` are kept.
+ * the lockfile's parent edges breadth first. A package is entered only at the depth where it was
+ * first reached, so cycles end, while equally short alternatives (a diamond) are all kept; at most
+ * `MAX_PATHS` distinct chains are returned. Packages are identified by `name@version`, as in the
+ * rest of the snapshot, so two installs of one version are treated as one.
  */
 export function dependencyPaths(
   snap: LockfileSnapshot,
   key: string,
 ): string[][] {
-  const roots = new Map<string, string[]>()
+  const roots = new Map<string, Set<string>>()
   for (const [importer, deps] of snap.importers) {
     for (const dep of deps.values()) {
       const root = `${dep.name}@${dep.version}`
-      roots.set(root, [...(roots.get(root) ?? []), importer])
+      let importers = roots.get(root)
+      if (!importers) roots.set(root, (importers = new Set()))
+      importers.add(importer)
     }
   }
-  const paths: string[][] = []
-  const seen = new Set([key])
+  const paths = new Map<string, string[]>()
+  const depthOf = new Map([[key, 0]])
   let frontier = [[key]]
   for (
     let depth = 0;
-    depth <= MAX_DEPTH && frontier.length > 0 && paths.length < MAX_PATHS;
+    depth <= MAX_DEPTH && frontier.length > 0 && paths.size < MAX_PATHS;
     depth++
   ) {
     const next: string[][] = []
     for (const chain of frontier) {
       const top = chain[0] as string
       // A direct dependency of one importer can still be reached from another through its parents.
-      for (const importer of (roots.get(top) ?? []).sort())
-        if (paths.length < MAX_PATHS) paths.push([importer, ...chain])
+      for (const importer of [...(roots.get(top) ?? [])].sort()) {
+        const path = [importer, ...chain]
+        if (paths.size < MAX_PATHS) paths.set(path.join('\0'), path)
+      }
       for (const parent of [...(snap.dependents.get(top) ?? [])].sort()) {
-        if (seen.has(parent)) continue
-        seen.add(parent)
+        const seen = depthOf.get(parent)
+        if (seen !== undefined && seen !== depth + 1) continue
+        if (next.length >= MAX_FRONTIER) break
+        depthOf.set(parent, depth + 1)
         next.push([parent, ...chain])
       }
     }
     frontier = next
   }
-  return paths
+  return [...paths.values()]
 }
 
 export function diffSnapshots(

@@ -274,6 +274,25 @@ describe('dependencyPaths', () => {
     expect(dependencyPaths(s, 'z@1.0.0')).toEqual([])
   })
 
+  it('keeps equally short alternatives and does not repeat a path for aliases', () => {
+    const s = snap({
+      importers: {
+        '.': {a: 'a@1.0.0', 'a-alias': 'a@1.0.0', 'a-other': 'a@1.0.0'},
+        'apps/web': {z: 'z@1.0.0'},
+      },
+      dependents: {
+        't@1.0.0': ['b@1.0.0', 'c@1.0.0'],
+        'b@1.0.0': ['a@1.0.0'],
+        'c@1.0.0': ['a@1.0.0', 'z@1.0.0'],
+      },
+    })
+    expect(dependencyPaths(s, 't@1.0.0')).toEqual([
+      ['.', 'a@1.0.0', 'b@1.0.0', 't@1.0.0'],
+      ['.', 'a@1.0.0', 'c@1.0.0', 't@1.0.0'],
+      ['apps/web', 'z@1.0.0', 'c@1.0.0', 't@1.0.0'],
+    ])
+  })
+
   it('records paths for transitive changes, from the base lockfile for removals', () => {
     const base = snap({
       versions: {a: ['1.0.0'], c: ['1.0.0'], old: ['1.0.0']},

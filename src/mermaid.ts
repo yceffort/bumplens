@@ -11,7 +11,8 @@ const INVISIBLE =
  * can never start a new statement or reorder what is shown.
  */
 export function mermaidLabel(value: string, max = 60): string {
-  const flat = value.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim()
+  // An empty label (`[""]`) does not parse, so a value that is only blanks shows as a dash.
+  const flat = value.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim() || '-'
   const chars = Array.from(flat)
   const cut = chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : flat
   return cut.replace(/["#$%&<>`\\|{}]/g, (ch) => `#${ch.codePointAt(0)};`)

@@ -976,8 +976,9 @@ describe('diagrams', () => {
     const files = Array.from({length: 12}, (_, i) => `src/f${i}.ts`)
     const md = renderMarkdown(report([spread(files)]))
     expect(md).toContain(
-      '그림에는 파일 12개 중 8개, export 2개 중 2개만 그렸습니다.',
+      '그림에는 파일 12개 중 8개, export 2개 중 2개, 연결 24개 중 16개만 그렸습니다.',
     )
+    expect(md).toContain('- `src/f11.ts`: `gone` 제거, `run` 변경')
   })
 
   it('keeps diagrams out of the compact form', () => {
@@ -1004,5 +1005,159 @@ describe('diagrams', () => {
       expect(block).not.toMatch(/^\s*click /m)
       expect(block).not.toContain('%%{')
     }
+  })
+})
+
+describe('import relation review fixes', () => {
+  function usage(
+    p: PackageReport,
+    sites: ReturnType<typeof site>[],
+    used: Record<string, string[]>,
+  ) {
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: sites.length,
+      sites,
+      usedBySpecifier: used,
+    }
+  }
+
+  const changed = (name: string) => ({
+    name,
+    kind: 'changed' as const,
+    before: 'a',
+    after: 'b',
+  })
+
+  it('keeps same-named exports of different subpaths apart', () => {
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'default'},
+        {code: 'export-changed', name: 'default'},
+      ],
+    })
+    usage(
+      p,
+      [
+        {...site('src/a.ts', 1, ['default']), specifier: 'p/a'},
+        {...site('src/b.ts', 1, ['default']), specifier: 'p/b'},
+      ],
+      {'p/a': ['default'], 'p/b': ['default']},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p/a',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [{name: 'default', kind: 'removed', before: 'x'}],
+      },
+      {
+        specifier: 'p/b',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [changed('default')],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["p/a default (제거)"]:::removed')
+    expect(graph).toContain('["p/b default (변경)"]:::changed')
+    expect(md).toContain('- `src/a.ts`: `p/a default` 제거')
+    expect(md).toContain('- `src/b.ts`: `p/b default` 변경')
+  })
+
+  it('keeps every file and link in text when diagrams are off', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'run'}],
+    })
+    usage(
+      p,
+      [
+        ...Array.from({length: 10}, (_, i) =>
+          site(`src/plain${i}.ts`, 1, ['other']),
+        ),
+        ...Array.from({length: 4}, (_, i) =>
+          site(`src/use${i}.ts`, 1, ['run']),
+        ),
+      ],
+      {p: ['other', 'run']},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [changed('run')],
+      },
+    ]
+    const md = renderMarkdown(report([p]), {diagrams: false})
+    expect(mermaidBlocks(md)).toHaveLength(0)
+    for (let i = 0; i < 4; i++)
+      expect(md).toContain(`- \`src/use${i}.ts\`: \`run\` 변경`)
+  })
+
+  it('says when links were left out', () => {
+    const many = Array.from({length: 8}, (_, i) => `e${i}`)
+    const p = pkg('p', 'review', {
+      reasons: many.map((name) => ({code: 'export-changed' as const, name})),
+    })
+    usage(
+      p,
+      Array.from({length: 4}, (_, i) => site(`src/f${i}.ts`, 1, many)),
+      {p: many},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: many.map(changed),
+      },
+    ]
+    expect(renderMarkdown(report([p]))).toContain(
+      '연결 32개 중 30개만 그렸습니다.',
+    )
+  })
+
+  it('chooses files only among those linked to drawn exports', () => {
+    const hidden = Array.from({length: 9}, (_, i) => `h${i}`)
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'gone'},
+        ...hidden.map((name) => ({code: 'export-changed' as const, name})),
+      ],
+    })
+    // Eight busy files use only the two exports that do not fit in the drawing.
+    usage(
+      p,
+      [
+        ...Array.from({length: 8}, (_, i) =>
+          site(`src/busy${i}.ts`, 1, ['h7', 'h8']),
+        ),
+        site('src/x.ts', 1, ['gone']),
+        site('src/y.ts', 1, ['gone']),
+      ],
+      {p: ['gone', ...hidden]},
+    )
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {name: 'gone', kind: 'removed', before: 'x'},
+          ...hidden.map(changed),
+        ],
+      },
+    ]
+    const [graph] = mermaidBlocks(renderMarkdown(report([p])))
+    expect(graph).toContain('["src/x.ts"]')
+    expect(graph).toContain('["src/y.ts"]')
+    expect(graph).not.toContain('busy')
   })
 })

@@ -54,8 +54,9 @@ export type ExportChange = 'removed' | 'changed' | 'via'
 
 /** Our files on the left, the changed exports they import on the right. */
 export function importDiagram(opts: {
-  files: {file: string; names: string[]}[]
-  exports: {name: string; kind: ExportChange}[]
+  /** `key` identifies an export (specifier and name); `name` is only its label. */
+  exports: {key: string; name: string; kind: ExportChange}[]
+  files: {file: string; keys: string[]}[]
   ours: string
   pkg: string
   kind: Record<ExportChange, string>
@@ -69,18 +70,18 @@ export function importDiagram(opts: {
     lines.push(`    ${node(`file\0${file}`).id}["${mermaidLabel(file)}"]`)
   lines.push('  end', `  subgraph pkg["${mermaidLabel(opts.pkg)}"]`)
   const shown = new Set<string>()
-  for (const {name, kind} of opts.exports) {
-    shown.add(name)
-    lines.push(
-      `    ${node(`export\0${name}`).id}["${mermaidLabel(`${name} (${opts.kind[kind]})`)}"]:::${kind}`,
-    )
+  for (const {key, name, kind} of opts.exports) {
+    shown.add(key)
+    // The kind is kept whole and only the name is shortened, so the label never loses it.
+    const label = `${mermaidLabel(name, 48)} (${mermaidLabel(opts.kind[kind])})`
+    lines.push(`    ${node(`export\0${key}`).id}["${label}"]:::${kind}`)
   }
   lines.push('  end')
-  for (const {file, names} of opts.files) {
-    for (const name of names) {
-      if (!shown.has(name)) continue
+  for (const {file, keys} of opts.files) {
+    for (const key of keys) {
+      if (!shown.has(key)) continue
       lines.push(
-        `  ${node(`file\0${file}`).id} --> ${node(`export\0${name}`).id}`,
+        `  ${node(`file\0${file}`).id} --> ${node(`export\0${key}`).id}`,
       )
     }
   }

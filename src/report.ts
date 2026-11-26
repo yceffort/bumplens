@@ -374,19 +374,30 @@ function pathsSection(
 }
 
 /**
- * Which of our files import which changed exports, drawn only when the changes reach two files or
- * more: for one file the checks list says the same thing faster.
+ * Which of our files import which changed exports, when the changes reach two files or more (for one
+ * file the checks say the same thing faster). Always written as a list; also drawn when diagrams
+ * are on. Exports are told apart by specifier as well as name: `p/a` and `p/b` can both have a
+ * `default`.
  */
-function relationSection(p: PackageReport, m: Messages): string[] {
+function relationSection(
+  p: PackageReport,
+  m: Messages,
+  diagrams: boolean,
+): string[] {
   const e = p.evidence
   const rank: Record<ExportChange, number> = {removed: 0, changed: 1, via: 2}
   const changes = usedChanges(p)
-  const kinds = new Map<string, ExportChange>()
-  for (const {change} of changes) {
+  const exports = new Map<
+    string,
+    {name: string; specifier: string; kind: ExportChange}
+  >()
+  for (const {specifier, change} of changes) {
+    const key = `${specifier}\0${change.name}`
     const kind: ExportChange =
       change.kind === 'removed' ? 'removed' : change.via ? 'via' : 'changed'
-    const seen = kinds.get(change.name)
-    if (!seen || rank[kind] < rank[seen]) kinds.set(change.name, kind)
+    const seen = exports.get(key)
+    if (!seen || rank[kind] < rank[seen.kind])
+      exports.set(key, {name: change.name, specifier, kind})
   }
   const byFile = new Map<string, Set<string>>()
   for (const site of e.usage.sites) {
@@ -398,46 +409,90 @@ function relationSection(p: PackageReport, m: Messages): string[] {
         !site.members.includes(change.name)
       )
         continue
-      let names = byFile.get(site.file)
-      if (!names) byFile.set(site.file, (names = new Set()))
-      names.add(change.name)
+      let keys = byFile.get(site.file)
+      if (!keys) byFile.set(site.file, (keys = new Set()))
+      keys.add(`${specifier}\0${change.name}`)
     }
   }
   if (byFile.size < 2) return []
-  const exports = [...kinds]
-    .sort(([a, ka], [b, kb]) => rank[ka] - rank[kb] || a.localeCompare(b))
-    .slice(0, MAX_DIAGRAM_EXPORTS)
-    .map(([name, kind]) => ({name: clip(name, MAX_NAME), kind, real: name}))
-  const shownNames = new Set(exports.map((x) => x.real))
-  const files: {file: string; names: string[]}[] = []
-  let edges = 0
-  for (const [file, names] of [...byFile]
-    .sort(([a, x], [b, y]) => y.size - x.size || a.localeCompare(b))
-    .slice(0, MAX_DIAGRAM_FILES)) {
-    const kept = [...names]
-      .filter((n) => shownNames.has(n))
-      .slice(0, Math.max(0, MAX_DIAGRAM_EDGES - edges))
-    if (kept.length === 0) continue
-    edges += kept.length
-    files.push({file, names: kept.map((n) => clip(n, MAX_NAME))})
+  const label = (key: string) => {
+    const x = exports.get(key) as {name: string; specifier: string}
+    const name = clip(x.name, MAX_NAME)
+    return x.specifier === e.bump.name
+      ? name
+      : `${clip(x.specifier, MAX_NAME)} ${name}`
   }
-  const lines = [
-    '',
-    `### ${m.relationTitle}`,
-    '',
-    importDiagram({
-      files,
-      exports: exports.map(({name, kind}) => ({name, kind})),
-      ours: m.ourCode,
-      pkg: `${p.bump.name} ${versions(p.bump)}`,
-      kind: m.relationKind,
-    }),
-  ]
-  if (files.length < byFile.size || exports.length < kinds.size)
-    lines.push(
-      '',
-      m.diagramCap(files.length, byFile.size, exports.length, kinds.size),
-    )
+  const byWeight = (a: [string, Set<string>], b: [string, Set<string>]) =>
+    b[1].size - a[1].size || a[0].localeCompare(b[0])
+  const lines = ['', `### ${m.relationTitle}`, '']
+
+  if (diagrams) {
+    const shownExports = [...exports]
+      .sort(
+        ([a, x], [b, y]) =>
+          rank[x.kind] - rank[y.kind] || label(a).localeCompare(label(b)),
+      )
+      .slice(0, MAX_DIAGRAM_EXPORTS)
+    const shownKeys = new Set(shownExports.map(([key]) => key))
+    // Keep only links to drawn exports before choosing files, so no chosen file ends up unlinked.
+    const linked = [...byFile]
+      .map(([file, keys]): [string, Set<string>] => [
+        file,
+        new Set([...keys].filter((k) => shownKeys.has(k))),
+      ])
+      .filter(([, keys]) => keys.size > 0)
+      .sort(byWeight)
+      .slice(0, MAX_DIAGRAM_FILES)
+    const files: {file: string; keys: string[]}[] = []
+    let edges = 0
+    for (const [file, keys] of linked) {
+      const kept = [...keys].slice(0, Math.max(0, MAX_DIAGRAM_EDGES - edges))
+      if (kept.length === 0) break
+      edges += kept.length
+      files.push({file, keys: kept})
+    }
+    if (files.length >= 2) {
+      const totalEdges = [...byFile.values()].reduce((n, k) => n + k.size, 0)
+      lines.push(
+        importDiagram({
+          exports: shownExports.map(([key, x]) => ({
+            key,
+            name: label(key),
+            kind: x.kind,
+          })),
+          files,
+          ours: m.ourCode,
+          pkg: `${p.bump.name} ${versions(p.bump)}`,
+          kind: m.relationKind,
+        }),
+        '',
+      )
+      if (
+        files.length < byFile.size ||
+        shownExports.length < exports.size ||
+        edges < totalEdges
+      )
+        lines.push(
+          m.diagramCap(
+            {shown: files.length, total: byFile.size},
+            {shown: shownExports.length, total: exports.size},
+            {shown: edges, total: totalEdges},
+          ),
+          '',
+        )
+    }
+  }
+  // The same relation in text, so turning diagrams off or a capped drawing loses nothing.
+  for (const [file, keys] of [...byFile].sort(byWeight)) {
+    const names = [...keys]
+      .slice(0, MAX_LIST)
+      .map(
+        (key) =>
+          `${code(label(key))} ${m.relationKind[(exports.get(key) as {kind: ExportChange}).kind]}`,
+      )
+    if (keys.size > MAX_LIST) names.push(m.more(keys.size - MAX_LIST).trim())
+    lines.push(`- ${code(file)}: ${names.join(', ')}`)
+  }
   return lines
 }
 
@@ -964,7 +1019,7 @@ function details(
     return lines.join('\n')
   }
   lines.push(...pathsSection(p, m, opts.diagrams))
-  if (opts.diagrams) lines.push(...relationSection(p, m))
+  lines.push(...relationSection(p, m, opts.diagrams))
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
     lines.push('', `### ${m.floor}`, '')
     lines.push(

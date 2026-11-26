@@ -30,20 +30,22 @@ describe('pathDiagram', () => {
 })
 
 describe('importDiagram', () => {
+  const kind = {removed: '제거', changed: '변경', via: '참조 타입 변경'}
+
   it('links files to the changed exports they use and stays parseable for hostile names', () => {
     const block = importDiagram({
       files: [
-        {file: 'src/"a"\nclick n1 href "x".ts', names: ['Client', 'gone']},
-        {file: 'src/b.ts', names: ['Client', 'unshown']},
+        {file: 'src/"a"\nclick n1 href "x".ts', keys: ['p\0Client', 'p\0gone']},
+        {file: 'src/b.ts', keys: ['p\0Client', 'p\0unshown']},
       ],
       exports: [
-        {name: 'gone', kind: 'removed'},
-        {name: 'Client', kind: 'changed'},
-        {name: '%%{init: {"theme":"dark"}}%%', kind: 'via'},
+        {key: 'p\0gone', name: 'gone', kind: 'removed'},
+        {key: 'p\0Client', name: 'Client', kind: 'changed'},
+        {key: 'p\0init', name: '%%{init: {"theme":"dark"}}%%', kind: 'via'},
       ],
       ours: '우리 코드',
       pkg: 'p 1.0.0 → 2.0.0',
-      kind: {removed: '제거', changed: '변경', via: '참조 타입 변경'},
+      kind,
     })
     expect(block).not.toContain('\nclick')
     expect(block).not.toContain('%%{')
@@ -53,5 +55,33 @@ describe('importDiagram', () => {
     expect(lines.filter((l) => l.includes('-->'))).toHaveLength(3)
     expect(() => parse(body(block))).not.toThrow()
     expect(render(body(block)).svg).toContain('우리 코드')
+  })
+
+  it('identifies exports by key and keeps the kind when a long name is cut', () => {
+    const long = 'x'.repeat(120)
+    const block = importDiagram({
+      files: [{file: 'src/a.ts', keys: ['p\0a', 'p\0b']}],
+      exports: [
+        {key: 'p\0a', name: `${long}A`, kind: 'removed'},
+        {key: 'p\0b', name: `${long}B`, kind: 'changed'},
+      ],
+      ours: 'ours',
+      pkg: 'p',
+      kind,
+    })
+    expect(block.match(/:::removed/g)).toHaveLength(1)
+    expect(block.match(/:::changed/g)).toHaveLength(1)
+    expect(block).toContain('… (제거)"]')
+    expect(
+      body(block)
+        .split('\n')
+        .filter((l) => l.includes('-->')),
+    ).toHaveLength(2)
+  })
+
+  it('gives a blank label a placeholder that still parses', () => {
+    const block = pathDiagram([['  \u2028 ', 'a@1.0.0']], (s) => s)
+    expect(block).toContain('n1["-"]:::importer')
+    expect(() => parse(body(block))).not.toThrow()
   })
 })
