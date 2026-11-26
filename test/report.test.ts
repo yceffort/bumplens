@@ -1244,6 +1244,9 @@ describe('import relation review round 2', () => {
     expect(md).toContain(
       '- `src/a.ts`: `run [import]` 제거, `run [require]` 변경',
     )
+  })
+})
+
 describe('later versions', () => {
   function remaining(later: PackageReport['evidence']['later']) {
     const p = pkg('axios', 'review', {
