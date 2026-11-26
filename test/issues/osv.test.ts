@@ -1,0 +1,109 @@
+import {describe, expect, it} from 'vitest'
+
+import {queryOsv} from '../../src/issues/osv.ts'
+
+type Route = (url: string, body: unknown) => {status?: number; json: unknown}
+
+function fakeFetch(route: Route): {fetch: typeof fetch; calls: string[]} {
+  const calls: string[] = []
+  const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    calls.push(url)
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    const {status = 200, json} = route(url, body)
+    return new Response(JSON.stringify(json), {status})
+  }) as typeof fetch
+  return {fetch: impl, calls}
+}
+
+const detail = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  summary: `${id} summary`,
+  aliases: [`CVE-${id}`],
+  ...extra,
+})
+
+describe('queryOsv', () => {
+  it('splits vulnerabilities into from only, both and to only', async () => {
+    const {fetch} = fakeFetch((url, body) => {
+      if (url.endsWith('/querybatch')) {
+        const queries = (body as {queries: {version: string}[]}).queries
+        return {
+          json: {
+            results: queries.map((q) =>
+              q.version === '1.0.0'
+                ? {vulns: [{id: 'A'}, {id: 'B'}]}
+                : {vulns: [{id: 'B'}, {id: 'C'}]},
+            ),
+          },
+        }
+      }
+      const id = url.split('/').pop()!
+      return {
+        json: detail(
+          id,
+          id === 'A'
+            ? {database_specific: {severity: 'HIGH'}}
+            : {severity: [{type: 'CVSS_V3', score: 'CVSS:3.1/AV:N'}]},
+        ),
+      }
+    })
+    const result = await queryOsv('pkg', '1.0.0', '1.1.0', fetch)
+    expect(result.status).toBe('ok')
+    expect(result.fromOnly.map((v) => [v.id, v.severity])).toEqual([
+      ['A', 'HIGH'],
+    ])
+    expect(result.both.map((v) => [v.id, v.severity])).toEqual([
+      ['B', 'CVSS:3.1/AV:N'],
+    ])
+    expect(result.toOnly.map((v) => v.id)).toEqual(['C'])
+    expect(result.both[0]).toMatchObject({
+      url: 'https://osv.dev/vulnerability/B',
+      aliases: ['CVE-B'],
+      summary: 'B summary',
+    })
+  })
+
+  it('follows next_page_token', async () => {
+    let page = 0
+    const {fetch} = fakeFetch((url, body) => {
+      if (url.endsWith('/querybatch')) {
+        const queries = (body as {queries: {page_token?: string}[]}).queries
+        page++
+        return {
+          json: {
+            results: queries.map((q) =>
+              q.page_token
+                ? {vulns: [{id: 'P2'}]}
+                : {vulns: [{id: 'P1'}], next_page_token: 'tok'},
+            ),
+          },
+        }
+      }
+      return {json: detail(url.split('/').pop()!)}
+    })
+    const result = await queryOsv('pkg', undefined, '1.0.0', fetch)
+    expect(result.toOnly.map((v) => v.id).sort()).toEqual(['P1', 'P2'])
+    expect(page).toBe(2)
+  })
+
+  it('limits detail lookups to ten', async () => {
+    const ids = Array.from({length: 12}, (_, i) => `V${i}`)
+    const {fetch, calls} = fakeFetch((url) =>
+      url.endsWith('/querybatch')
+        ? {json: {results: [{vulns: ids.map((id) => ({id}))}]}}
+        : {json: detail(url.split('/').pop()!)},
+    )
+    const result = await queryOsv('pkg', undefined, '1.0.0', fetch)
+    expect(result.toOnly).toHaveLength(12)
+    expect(calls.filter((c) => c.includes('/vulns/'))).toHaveLength(10)
+    expect(result.toOnly.filter((v) => v.summary === undefined)).toHaveLength(2)
+  })
+
+  it('reports HTTP failures as failed', async () => {
+    const {fetch} = fakeFetch(() => ({status: 500, json: {}}))
+    expect((await queryOsv('pkg', '1.0.0', '1.1.0', fetch)).status).toBe(
+      'failed',
+    )
+  })
+})
