@@ -291,7 +291,7 @@ dist/                 esbuild 번들 (cli.js, action.js)
 
 ### CodeRabbit 리뷰 반영 (PR #1)
 
-- 다른 부모가 base 버전을 계속 쓰는 상태에서 일부만 새 버전으로 옮겨 간 transitive 변경: head에만 있는 버전의 짝이 될 제거 버전이 없지만 같은 이름의 다른 버전이 base에 남아 있으면, 남아 있는 버전 중 그보다 낮은 가장 높은 버전(없으면 가장 높은 버전)과 `heuristic`으로 짝짓는다. 남아 있는 버전은 여러 번 짝지어질 수 있다.
+- 다른 부모가 base 버전을 계속 쓰는 상태에서 일부만 새 버전으로 옮겨 간 transitive 변경: head에만 있는 버전에 짝지을 제거 버전이 없으면 부모 연결을 확인한다. 그 버전을 쓰는 head의 부모(이름 기준)가 base에서 같은 패키지의 다른 버전을 썼을 때만 그 버전들 중 낮으면서 가장 높은 것(없으면 가장 높은 것)과 `heuristic`으로 짝짓는다. 새로 들어온 부모가 가져온 버전이면 전환으로 보지 않고 `added`로 둔다(재리뷰 지적: 새 의존성이 가져온 버전을 전환으로 보면 취약점 "벗어남"을 잘못 보고한다).
 - 우리가 쓰는 specifier의 타입 entry가 `entry-removed`면 판정 하한 `review`.
 - default import(`import f from 'pkg'`)와 `require('pkg')` 결과를 직접 호출하는 경우는 사용 이름에 `default`를 넣는다. 그래서 default export가 removed면 `risky` 하한이 적용된다.
 - OSV 조회가 `failed`면 `safe`를 줄 수 없다(상한 `review`). 사용자가 끈 `disabled`는 제한하지 않고 상태만 보여준다.
