@@ -1,0 +1,36 @@
+{
+  "name": "bumplens",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Analyze npm dependency bump PRs: diff summary, known issues, and impact on your code",
+  "license": "UNLICENSED",
+  "type": "module",
+  "bin": {
+    "bumplens": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src test && oxfmt --check src test && rust-markdownlint",
+    "format": "oxfmt src test",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm lint && pnpm test"
+  },
+  "dependencies": {
+    "semver": "^7.8.6",
+    "typescript": "~6.0.3",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/semver": "^7.8.0",
+    "@yceffort/rust-markdownlint": "^0.1.5",
+    "esbuild": "^0.28.2",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "vitest": "^5.1.2"
+  }
+}

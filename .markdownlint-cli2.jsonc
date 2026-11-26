@@ -1,0 +1,9 @@
+// README, docs/ 를 lint 한다. 한 문단은 한 줄로 쓰므로 줄 길이 규칙은 끈다.
+{
+  "globs": ["**/*.md"],
+  "ignores": ["**/node_modules/**", "dist/**", "test/fixtures/**"],
+  "config": {
+    "MD013": false,
+    "MD060": false
+  }
+}
