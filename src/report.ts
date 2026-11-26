@@ -585,6 +585,14 @@ function axes(p: PackageReport, m: Messages): string[] {
     issuesScope.push(m.osvScope(total, osv.detailed, osv.fromOnly.length))
   }
   issuesScope.push(...note(m.sources.osv, osv.status))
+  if (e.later?.status === 'ok' && e.later.checked.length > 0)
+    issuesScope.push(
+      m.laterScope(
+        e.later.checked.length,
+        e.later.total,
+        e.later.clean ? code(e.later.clean) : null,
+      ),
+    )
   if (e.upstream.issuesStatus === 'ok' || e.upstream.issuesStatus === 'partial')
     issuesScope.push(m.issuesScope(e.upstream.issues.length))
   issuesScope.push(...note(m.sources.issues, e.upstream.issuesStatus))
@@ -820,6 +828,19 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
 
   if (e.osv.both.length > 0)
     out.push(m.checkRemaining(e.osv.both.length, breakdown(e.osv.both, m)))
+  if (e.later?.status === 'failed') out.push(m.checkLaterFailed)
+  else if (e.later?.clean)
+    out.push(
+      m.checkLaterClean(
+        code(e.later.clean),
+        e.later.checked.length,
+        e.later.cleanDeprecated
+          ? escapeText(clip(e.later.cleanDeprecated, MAX_ENTRY))
+          : null,
+      ),
+    )
+  else if (e.later && e.later.checked.length > 0)
+    out.push(m.checkLaterNone(e.later.checked.length, e.later.total))
   if (e.registry.deprecated)
     out.push(
       m.checkDeprecated(escapeText(clip(e.registry.deprecated, MAX_ENTRY))),
@@ -938,6 +959,13 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       `- **${m.laterVersions(shown, e.registry.later.length)}**: ${e.registry.later
         .slice(0, MAX_LIST)
         .map((l) => code(l.version))
+        .join(', ')}`,
+    )
+  }
+  if (e.later && e.later.checked.length > 0) {
+    out.push(
+      `- **${m.laterTitle(e.later.checked.length, e.later.total)}**: ${e.later.checked
+        .map((c) => `${code(c.version)} ${c.count}`)
         .join(', ')}`,
     )
   }
@@ -1115,8 +1143,14 @@ function summaryBox(
       osv.fromOnly.length + osv.toOnly.length + osv.both.length > 0
         ? ` ${m.security(osv.fromOnly.length, osv.toOnly.length, osv.both.length)}`
         : ''
+    const later = p.evidence.later?.clean
+      ? m.laterClean(
+          code(p.evidence.later.clean),
+          Boolean(p.evidence.later.cleanDeprecated),
+        )
+      : ''
     lines.push(
-      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}`,
+      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}`,
     )
   }
   if (flagged.length > leads)

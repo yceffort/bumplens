@@ -20,6 +20,20 @@ export interface OsvResult {
   detailed: number
 }
 
+export interface LaterOsv {
+  status: EvidenceStatus
+  /** Later versions looked up, oldest first, with how many OSV ids match each. */
+  checked: {version: string; count: number}[]
+  /** How many later versions there are; only the first `MAX_LATER` are looked up. */
+  total: number
+  /** The lowest looked-up version with no OSV match. */
+  clean?: string
+  /** The deprecation message of `clean`, when npm has one. */
+  cleanDeprecated?: string
+}
+
+export const MAX_LATER = 30
+
 const OSV_API = 'https://api.osv.dev/v1'
 const MAX_DETAILS = 10
 const TIMEOUT_MS = 30_000
@@ -101,6 +115,35 @@ async function detail(
     ...(data.summary ? {summary: data.summary} : {}),
     ...(severity ? {severity} : {}),
     aliases: data.aliases ?? [],
+  }
+}
+
+/**
+ * Looks up later versions (stable, same major, oldest first) in one batch. The lookup succeeds or
+ * fails as a whole, so a clean version is never reported past a version that was not checked.
+ */
+export async function queryLater(
+  name: string,
+  later: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<LaterOsv> {
+  const candidates = later.slice(0, MAX_LATER)
+  try {
+    const sets =
+      candidates.length > 0 ? await idsFor(fetchImpl, name, candidates) : []
+    const checked = candidates.map((version, i) => ({
+      version,
+      count: (sets[i] as Set<string>).size,
+    }))
+    const clean = checked.find((c) => c.count === 0)?.version
+    return {
+      status: 'ok',
+      checked,
+      total: later.length,
+      ...(clean ? {clean} : {}),
+    }
+  } catch {
+    return {status: 'failed', checked: [], total: later.length}
   }
 }
 

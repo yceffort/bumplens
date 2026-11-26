@@ -1244,5 +1244,86 @@ describe('import relation review round 2', () => {
     expect(md).toContain(
       '- `src/a.ts`: `run [import]` 제거, `run [require]` 변경',
     )
+describe('later versions', () => {
+  function remaining(later: PackageReport['evidence']['later']) {
+    const p = pkg('axios', 'review', {
+      reasons: [{code: 'vuln-remaining', ids: ['A']}],
+    })
+    p.evidence.osv = {
+      status: 'ok',
+      fromOnly: [],
+      both: [vuln('A', 'HIGH')],
+      toOnly: [],
+      detailed: 1,
+    }
+    if (later) p.evidence.later = later
+    return p
+  }
+
+  it('suggests the lowest later version without OSV matches, everywhere a reader looks', () => {
+    const md = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [
+            {version: '1.12.1', count: 32},
+            {version: '1.13.0', count: 36},
+            {version: '1.20.0', count: 0},
+          ],
+          total: 3,
+          clean: '1.20.0',
+        }),
+      ]),
+    )
+    expect(md).toContain(
+      '남음 1. OSV 매칭이 없는 가장 낮은 후속 버전: `1.20.0`.',
+    )
+    expect(md).toContain(
+      '- 조회한 후속 안정 버전 3개 중 OSV 매칭이 없는 가장 낮은 버전은 `1.20.0`입니다. 호환성은 검증하지 않았으니',
+    )
+    expect(md).toContain(
+      '후속 버전 3개 중 3개 조회, 매칭 없는 가장 낮은 버전 `1.20.0`',
+    )
+    expect(md).toContain(
+      '- **후속 버전별 OSV 매칭 수**: `1.12.1` 32, `1.13.0` 36, `1.20.0` 0',
+    )
+  })
+
+  it('flags a deprecated candidate and says when none or not all were checked', () => {
+    const deprecated = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [{version: '1.14.1', count: 0}],
+          total: 1,
+          clean: '1.14.1',
+          cleanDeprecated: 'compromised <b>',
+        }),
+      ]),
+    )
+    expect(deprecated).toContain('`1.14.1` (deprecated).')
+    expect(deprecated).toContain('(deprecated: compromised &lt;b&gt;)')
+    const none = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [{version: '1.13.0', count: 2}],
+          total: 40,
+        }),
+      ]),
+    )
+    expect(none).toContain(
+      '조회한 후속 안정 버전 1개 모두 OSV 매칭이 있습니다 (전체 40개 중 처음 1개만 조회).',
+    )
+    expect(none).toContain(
+      '**후속 버전별 OSV 매칭 수 (전체 40개 중 처음 1개)**',
+    )
+    const failed = renderMarkdown(
+      report([remaining({status: 'failed', checked: [], total: 3})]),
+    )
+    expect(failed).toContain(
+      '후속 버전의 OSV 조회가 실패해 다른 버전을 제안하지 못했습니다.',
+    )
+    expect(failed).not.toContain('매칭 없는 가장 낮은')
   })
 })

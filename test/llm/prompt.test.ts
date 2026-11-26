@@ -68,6 +68,39 @@ describe('buildPrompt', () => {
     expect(buildPrompt(evidence, 'ko').system).toContain('Korean')
   })
 
+  it('passes later-version OSV counts without claiming the clean one is safe', () => {
+    const e = makeEvidence({
+      later: {
+        status: 'ok',
+        checked: [
+          {version: '1.2.0', count: 3},
+          {version: '1.3.0', count: 0},
+        ],
+        total: 5,
+        clean: '1.3.0',
+        cleanDeprecated: 'd'.repeat(1000),
+      },
+    })
+    const {system, user} = buildPrompt(e, 'en')
+    const later = (
+      JSON.parse(user) as {
+        registry: {laterVersionsOsv: Record<string, unknown>}
+      }
+    ).registry.laterVersionsOsv
+    expect(later).toMatchObject({
+      checked: [
+        {version: '1.2.0', osvMatches: 3},
+        {version: '1.3.0', osvMatches: 0},
+      ],
+      notLookedUp: 3,
+      lowestWithoutMatches: '1.3.0',
+    })
+    expect(
+      String(later.lowestWithoutMatchesDeprecated).length,
+    ).toBeLessThanOrEqual(301)
+    expect(system).toContain('not a verified safe or compatible one')
+  })
+
   it('drops diff excerpts first to fit the budget', () => {
     const big = makeEvidence({
       files: {

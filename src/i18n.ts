@@ -124,6 +124,16 @@ export interface Messages {
   checkDeprecated: (message: string) => string
   checkBlocked: (source: string) => string
   checkLlm: string
+  laterClean: (version: string, deprecated: boolean) => string
+  checkLaterClean: (
+    version: string,
+    checked: number,
+    deprecated: string | null,
+  ) => string
+  checkLaterNone: (checked: number, total: number) => string
+  checkLaterFailed: string
+  laterScope: (checked: number, total: number, clean: string | null) => string
+  laterTitle: (checked: number, total: number) => string
   whereMore: (count: number) => string
   whereUnknown: string
   severityTitle: string
@@ -299,6 +309,20 @@ const ko: Messages = {
     `${source} 수집이 실패했습니다. 다시 실행하거나 직접 확인하세요.`,
   checkLlm:
     'LLM이 결정론적 하한보다 높게 판정했습니다. 아래 LLM 해석의 근거를 확인하세요.',
+  laterClean: (version, deprecated) =>
+    ` OSV 매칭이 없는 가장 낮은 후속 버전: ${version}${deprecated ? ' (deprecated)' : ''}.`,
+  checkLaterClean: (version, checked, deprecated) =>
+    `조회한 후속 안정 버전 ${checked}개 중 OSV 매칭이 없는 가장 낮은 버전은 ${version}입니다${deprecated ? ` (deprecated: ${deprecated})` : ''}. 호환성은 검증하지 않았으니 대상을 이 버전으로 바꿔 다시 분석하세요.`,
+  checkLaterNone: (checked, total) =>
+    `조회한 후속 안정 버전 ${checked}개 모두 OSV 매칭이 있습니다${total > checked ? ` (전체 ${total}개 중 처음 ${checked}개만 조회)` : ''}.`,
+  checkLaterFailed:
+    '후속 버전의 OSV 조회가 실패해 다른 버전을 제안하지 못했습니다.',
+  laterScope: (checked, total, clean) =>
+    `후속 버전 ${total}개 중 ${checked}개 조회${clean ? `, 매칭 없는 가장 낮은 버전 ${clean}` : ', 매칭 없는 버전 없음'}`,
+  laterTitle: (checked, total) =>
+    checked < total
+      ? `후속 버전별 OSV 매칭 수 (전체 ${total}개 중 처음 ${checked}개)`
+      : '후속 버전별 OSV 매칭 수',
   whereMore: (count) => `외 ${count}곳`,
   whereUnknown: '표시한 참조 지점 밖',
   severityTitle: '취약점 심각도',
@@ -529,6 +553,20 @@ const en: Messages = {
     `Collecting ${source} failed. Rerun or check it by hand.`,
   checkLlm:
     'The LLM rated this higher than the deterministic floor. Check the evidence in the LLM interpretation below.',
+  laterClean: (version, deprecated) =>
+    ` Lowest later version with no OSV match: ${version}${deprecated ? ' (deprecated)' : ''}.`,
+  checkLaterClean: (version, checked, deprecated) =>
+    `Of the ${checked} later stable versions looked up, the lowest with no OSV match is ${version}${deprecated ? ` (deprecated: ${deprecated})` : ''}. Compatibility was not checked; retarget to it and analyze again.`,
+  checkLaterNone: (checked, total) =>
+    `All ${checked} later stable versions looked up match OSV entries${total > checked ? ` (the first ${checked} of ${total})` : ''}.`,
+  checkLaterFailed:
+    'The OSV lookup of later versions failed, so no other version is suggested.',
+  laterScope: (checked, total, clean) =>
+    `${checked} of ${total} later versions looked up, ${clean ? `lowest without a match ${clean}` : 'none without a match'}`,
+  laterTitle: (checked, total) =>
+    checked < total
+      ? `OSV matches per later version (first ${checked} of ${total})`
+      : 'OSV matches per later version',
   whereMore: (count) => `and ${count} more`,
   whereUnknown: 'outside the listed references',
   severityTitle: 'Vulnerability severity',
