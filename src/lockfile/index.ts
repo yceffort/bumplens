@@ -113,7 +113,12 @@ function directBumps(base: LockfileSnapshot, head: LockfileSnapshot): Bump[] {
       if (b) record(b, b.version, undefined, importName, importer)
     }
   }
-  return [...bumps.values()]
+  // A dependency that only moved between importers keeps its version: not a version change.
+  return [...bumps.values()].filter(
+    (b) =>
+      !(b.kind === 'added' && base.versions.get(b.name)?.has(b.to!)) &&
+      !(b.kind === 'removed' && head.versions.get(b.name)?.has(b.from!)),
+  )
 }
 
 const nameOf = (key: string) => key.slice(0, key.lastIndexOf('@'))

@@ -122,6 +122,18 @@ describe('diffSnapshots', () => {
     ])
   })
 
+  it('ignores a dependency that only moved between importers', () => {
+    const base = snap({
+      versions: {x: ['1.0.0']},
+      importers: {'services/news': {x: 'x@1.0.0'}},
+    })
+    const head = snap({
+      versions: {x: ['1.0.0']},
+      importers: {'infra/news': {x: 'x@1.0.0'}},
+    })
+    expect(diffSnapshots(base, head).bumps).toEqual([])
+  })
+
   it('detects a parent moving to a version that already existed', () => {
     const base = snap({
       versions: {
