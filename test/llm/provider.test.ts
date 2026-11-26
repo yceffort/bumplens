@@ -1,0 +1,105 @@
+import {createServer, type IncomingMessage} from 'node:http'
+import type {AddressInfo} from 'node:net'
+
+import {afterAll, beforeAll, describe, expect, it} from 'vitest'
+
+import {
+  commandProvider,
+  httpProvider,
+  selectProvider,
+} from '../../src/llm/provider.ts'
+
+const requests: {
+  headers: IncomingMessage['headers']
+  body: unknown
+  url?: string
+}[] = []
+let status = 200
+let base = ''
+const server = createServer((req, res) => {
+  let raw = ''
+  req.on('data', (chunk) => (raw += chunk))
+  req.on('end', () => {
+    requests.push({
+      headers: req.headers,
+      body: JSON.parse(raw),
+      ...(req.url ? {url: req.url} : {}),
+    })
+    res.statusCode = status
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({choices: [{message: {content: 'hello'}}]}))
+  })
+})
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/`
+})
+afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
+
+describe('httpProvider', () => {
+  it('posts an OpenAI-compatible chat completion', async () => {
+    requests.length = 0
+    status = 200
+    const text = await httpProvider({
+      baseUrl: base,
+      model: 'gpt-x',
+      apiKey: 'sk-1',
+    }).complete('sys', 'usr')
+    expect(text).toBe('hello')
+    expect(requests[0]?.url).toBe('/v1/chat/completions')
+    expect(requests[0]?.headers.authorization).toBe('Bearer sk-1')
+    expect(requests[0]?.body).toEqual({
+      model: 'gpt-x',
+      messages: [
+        {role: 'system', content: 'sys'},
+        {role: 'user', content: 'usr'},
+      ],
+    })
+  })
+
+  it('omits the authorization header without a key and throws on errors', async () => {
+    requests.length = 0
+    status = 200
+    await httpProvider({baseUrl: base, model: 'm'}).complete('s', 'u')
+    expect(requests[0]?.headers.authorization).toBeUndefined()
+    status = 500
+    await expect(
+      httpProvider({baseUrl: base, model: 'm'}).complete('s', 'u'),
+    ).rejects.toThrow(/500/)
+  })
+})
+
+describe('commandProvider', () => {
+  it('passes the prompt on stdin', async () => {
+    expect(await commandProvider({command: 'cat'}).complete('sys', 'usr')).toBe(
+      'sys\n\nusr',
+    )
+  })
+
+  it('runs in an empty temporary directory', async () => {
+    const out = await commandProvider({command: 'pwd; ls -A | wc -l'}).complete(
+      '',
+      '',
+    )
+    const [dir, count] = out.trim().split('\n')
+    expect(dir).toContain('bumplens-llm-')
+    expect(count?.trim()).toBe('0')
+  })
+
+  it('throws when the command fails', async () => {
+    await expect(
+      commandProvider({command: 'exit 3'}).complete('', ''),
+    ).rejects.toThrow(/exited 3/)
+  })
+})
+
+describe('selectProvider', () => {
+  it('prefers the command, then HTTP, else none', () => {
+    expect(
+      selectProvider({command: 'claude -p', baseUrl: base, model: 'm'})?.label,
+    ).toBe('claude')
+    expect(selectProvider({baseUrl: base, model: 'm'})?.label).toBe('m')
+    expect(selectProvider({baseUrl: base})).toBeNull()
+  })
+})
