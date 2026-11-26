@@ -387,51 +387,66 @@ function relationSection(
   const e = p.evidence
   const rank: Record<ExportChange, number> = {removed: 0, changed: 1, via: 2}
   const changes = usedChanges(p)
+  // One node per distinct change: the same export can be removed under import and only redeclared
+  // under require, and those must not merge. Which condition a file resolves with cannot be read
+  // from its syntax (a TypeScript `import` compiled to CommonJS uses require), so a file is linked
+  // to every change of the export it uses.
   const exports = new Map<
     string,
-    {name: string; specifier: string; kind: ExportChange}
+    {name: string; specifier: string; kind: ExportChange; conditions: string[]}
   >()
-  for (const {specifier, change} of changes) {
-    const key = `${specifier}\0${change.name}`
+  const perName = new Map<string, number>()
+  for (const {specifier, change, conditions} of changes) {
+    const key = `${specifier}\0${change.name}\0${conditions.join(',')}`
     const kind: ExportChange =
       change.kind === 'removed' ? 'removed' : change.via ? 'via' : 'changed'
     const seen = exports.get(key)
     if (!seen || rank[kind] < rank[seen.kind])
-      exports.set(key, {name: change.name, specifier, kind})
+      exports.set(key, {name: change.name, specifier, kind, conditions})
+    const named = `${specifier}\0${change.name}`
+    if (!seen) perName.set(named, (perName.get(named) ?? 0) + 1)
   }
   const byFile = new Map<string, Set<string>>()
   for (const site of e.usage.sites) {
     const spec = realSpecifier(site.specifier, e.bump.importNames, e.bump.name)
-    for (const {specifier, change} of changes) {
-      if (specifier !== spec) continue
-      if (
-        !site.imported.includes(change.name) &&
-        !site.members.includes(change.name)
-      )
+    for (const [key, x] of exports) {
+      if (x.specifier !== spec) continue
+      if (!site.imported.includes(x.name) && !site.members.includes(x.name))
         continue
       let keys = byFile.get(site.file)
       if (!keys) byFile.set(site.file, (keys = new Set()))
-      keys.add(`${specifier}\0${change.name}`)
+      keys.add(key)
     }
   }
   if (byFile.size < 2) return []
   const label = (key: string) => {
-    const x = exports.get(key) as {name: string; specifier: string}
+    const x = exports.get(key) as {
+      name: string
+      specifier: string
+      conditions: string[]
+    }
     const name = clip(x.name, MAX_NAME)
-    return x.specifier === e.bump.name
-      ? name
-      : `${clip(x.specifier, MAX_NAME)} ${name}`
+    const base =
+      x.specifier === e.bump.name
+        ? name
+        : `${clip(x.specifier, MAX_NAME)} ${name}`
+    // Name the conditions only where one export changed differently under each.
+    return (perName.get(`${x.specifier}\0${x.name}`) ?? 0) > 1
+      ? `${base} [${x.conditions.join(', ')}]`
+      : base
   }
+  // The drawing and the list share one order, so whatever is drawn is also in the list.
+  const order = (a: string, b: string) =>
+    rank[(exports.get(a) as {kind: ExportChange}).kind] -
+      rank[(exports.get(b) as {kind: ExportChange}).kind] ||
+    label(a).localeCompare(label(b))
   const byWeight = (a: [string, Set<string>], b: [string, Set<string>]) =>
     b[1].size - a[1].size || a[0].localeCompare(b[0])
   const lines = ['', `### ${m.relationTitle}`, '']
 
   if (diagrams) {
     const shownExports = [...exports]
-      .sort(
-        ([a, x], [b, y]) =>
-          rank[x.kind] - rank[y.kind] || label(a).localeCompare(label(b)),
-      )
+      .sort(([a], [b]) => order(a, b))
       .slice(0, MAX_DIAGRAM_EXPORTS)
     const shownKeys = new Set(shownExports.map(([key]) => key))
     // Keep only links to drawn exports before choosing files, so no chosen file ends up unlinked.
@@ -485,6 +500,7 @@ function relationSection(
   // The same relation in text, so turning diagrams off or a capped drawing loses nothing.
   for (const [file, keys] of [...byFile].sort(byWeight)) {
     const names = [...keys]
+      .sort(order)
       .slice(0, MAX_LIST)
       .map(
         (key) =>
@@ -1079,8 +1095,10 @@ function summaryBox(
   const resolved = total((o) => o.fromOnly.length)
   const introduced = total((o) => o.toOnly.length)
   const remaining = total((o) => o.both.length)
+  // With one flagged package its own line already says this; the total adds news only otherwise.
+  const onlyOne = packages.length === 1 && packages[0]?.verdict !== 'safe'
   const overall =
-    resolved + introduced + remaining > 0
+    resolved + introduced + remaining > 0 && !onlyOne
       ? ` ${m.securityTotal(resolved, introduced, remaining)}`
       : ''
   const lines = [

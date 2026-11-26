@@ -277,7 +277,7 @@ const ko: Messages = {
   ourCode: '우리 코드',
   relationKind: {removed: '제거', changed: '변경', via: '참조 타입 변경'},
   diagramCap: (files, exports, links) =>
-    `그림에는 파일 ${files.total}개 중 ${files.shown}개, export ${exports.total}개 중 ${exports.shown}개, 연결 ${links.total}개 중 ${links.shown}개만 그렸습니다. 전체 관계는 아래 목록에 있습니다.`,
+    `그림에는 파일 ${files.total}개 중 ${files.shown}개, export ${exports.total}개 중 ${exports.shown}개, 연결 ${links.total}개 중 ${links.shown}개만 그렸습니다. 아래 목록이 파일마다 더 많이 보여 줍니다.`,
   checks: '확인할 것',
   noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
@@ -507,7 +507,7 @@ const en: Messages = {
     via: 'types it uses changed',
   },
   diagramCap: (files, exports, links) =>
-    `The diagram shows ${files.shown} of ${files.total} files, ${exports.shown} of ${exports.total} exports and ${links.shown} of ${links.total} links; the list below has them all.`,
+    `The diagram shows ${files.shown} of ${files.total} files, ${exports.shown} of ${exports.total} exports and ${links.shown} of ${links.total} links; the list below shows more per file.`,
   checks: 'What to check',
   noChecks: 'The deterministic rules found nothing to check.',
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
