@@ -33,7 +33,7 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 |---|---|---|---|---|
 | `axios` | 1.11.0 → 1.12.0 | direct, minor | 🔴 risky | ok |
 
-<details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 risky. Upgrading axios to 1.12.0 will likely break our only usage site at compile time because AxiosError.cause becomes unknown, may break its error handling at runtime through JSON.stringify, introduces one new advisory, and leaves several HIGH advisories unfixed.</summary>
+<details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 risky. Upgrading axios to 1.12.0 is likely to break our error handler, because AxiosError.cause is now typed unknown and JSON.stringify on an AxiosError can throw on a circular structure. The target also introduces one advisory and leaves many HIGH advisories unfixed.</summary>
 
 **Evidence status**: tarball ok, file diff ok, API ok, usage ok, vulnerabilities ok, registry ok, releases ok, issues ok
 
@@ -111,29 +111,35 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 
 #### Changes
 
-- AxiosError.cause is relaxed from Error to unknown, and a new optional member event?: BrowserProgressEvent is added (AxiosError). The require typings no longer export BrowserProgressEvent on its own (BrowserProgressEvent).
-- Resolves the HIGH DoS advisory GHSA-4hjh-wcwx-xvwj, which was caused by a missing data size check. v1.12.0 lists a matching fix on the node side.
-- The fetch adapter now sets the correct Content-Type for Node FormData (v1.12.0).
-- The package.json exports map gains two new CommonJS dist entry points, one for browser and one for node.
-- Introduces the new MODERATE advisory GHSA-4hqw-qxg8-jxx2 (fetch adapter header injection via inherited FormData getHeaders).
+- AxiosError.cause was relaxed from Error to unknown, and a new optional event property typed BrowserProgressEvent was added (AxiosError). This changes the types reachable through the default export (default, default) and the require-condition AxiosError (AxiosError).
+- The require-condition type entry no longer exports BrowserProgressEvent (BrowserProgressEvent). We do not use it.
+- Fixes the HIGH data: URL DoS caused by a missing size check (GHSA-4hjh-wcwx-xvwj). Release notes also list a fetch adapter Content-Type fix for Node FormData (v1.12.0).
+- package.json exports gains two new CJS subpath entries for the browser and node builds.
+- Introduces a MODERATE fetch adapter header injection advisory involving inherited FormData getHeaders (GHSA-4hqw-qxg8-jxx2).
+- The target is 440 days old, and 22 later versions exist through 1.21.1. 31 advisories still affect 1.12.0 (GHSA-35jp-ww65-95wh to GHSA-xx6v-rp6x-q39c), including several HIGH prototype pollution gadgets.
 
 #### Known issues
 
-- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): Confirms that changing AxiosError.cause from Error to unknown is a breaking type change. Our code reads error.cause?.message, and TypeScript rejects property access on an unknown value.
-- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): Reports that JSON.stringify on an AxiosError throws a circular structure error starting in 1.12.0. Our catch block stringifies the error, so the handler itself could throw a TypeError and hide the original failure. v1.18.1 mentions safer AxiosError serialisation in 1.18.1, but the evidence does not confirm that this exact issue is fixed there.
-- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): TypeScript builds fail on missing DOM symbols such as RequestInfo after 1.12.0, and #7014 reports the same for BodyInit. A Node-only tsconfig without the DOM lib would hit this. v1.12.1 mentions type fixes in 1.12.1, but the evidence does not confirm they resolve this.
-- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): New MODERATE advisory in the fetch adapter. It matters only if our instance uses the fetch adapter, and the evidence does not show which adapter we use.
-- [GHSA-35jp-ww65-95wh](https://osv.dev/vulnerability/GHSA-35jp-ww65-95wh): GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw and GHSA-43fc-jf86-j433 (all HIGH), plus many other advisories, remain open in 1.12.0. This target fixes only GHSA-4hjh-wcwx-xvwj among the listed advisories.
+- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): Confirms that the cause type change from Error to unknown is a breaking type change. Our code reads error.cause?.message, which will not compile when cause is unknown.
+- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): Reports that AxiosError contains circular references since 1.12.0, so JSON.stringify fails with 'Converting circular structure to JSON'. Our catch block stringifies the error, so it would throw a TypeError there. The original error would be masked, and our intended rethrow would not run. v1.18.1 (1.18.1) mentions safer AxiosError serialisation. It is not confirmed that this is the fix.
+- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): TypeScript build errors such as missing RequestInfo when upgrading from 1.11.0 to 1.12.0. This can hit us if our tsconfig does not include the DOM lib. v1.12.1 (1.12.1) fixed env config types, which may be related but is unconfirmed.
+- [#7014 Cannot find DOM symbols when using Node](https://github.com/axios/axios/issues/7014): Same class of problem as #7016. RequestInfo and BodyInit cannot be found in Node-only TypeScript setups after moving to 1.12.0.
+- [#7015 Axios 1.12.0's fetch adapter breaks compatibility with MSW](https://github.com/axios/axios/issues/7015): The 1.12.0 fetch adapter stops MSW interception, and v1.12.2 (1.12.2) reports a fix. This matters only if our tests use MSW with the fetch adapter, which the usage evidence does not show.
+- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): New MODERATE advisory introduced by this version in the fetch adapter with FormData. src/client.ts:1 does not show fetch adapter or FormData usage, but the advisory is newly introduced.
+- [GHSA-3g43-6gmg-66jw](https://osv.dev/vulnerability/GHSA-3g43-6gmg-66jw): HIGH advisory: credential theft and response hijacking through a prototype pollution gadget in config merge. It remains unfixed in 1.12.0 and is relevant to any axios.create based client.
+- [GHSA-35jp-ww65-95wh](https://osv.dev/vulnerability/GHSA-35jp-ww65-95wh): HIGH advisory: full man-in-the-middle through a prototype pollution gadget in config.proxy. It remains unfixed in 1.12.0.
+- [GHSA-43fc-jf86-j433](https://osv.dev/vulnerability/GHSA-43fc-jf86-j433): HIGH advisory: DoS through a \_\_proto\_\_ key in mergeConfig. It remains unfixed in 1.12.0. v1.13.5 (1.13.5) reports a fix for this class of issue.
+- [#10604 axios@1.14.1 and axios@0.30.4 are compromised](https://github.com/axios/axios/issues/10604): axios 1.14.1 was a compromised, malicious release. It is absent from the laterVersions list, but any move to a newer version should confirm the lockfile never resolves to it.
 
 #### Impact on our code
 
-- `src/client.ts:1`: error.cause?.message will no longer type-check because cause is now unknown (AxiosError, #7059). This is a compile error, not a warning.
-- `src/client.ts:1`: console.error(JSON.stringify(error)) may throw 'Converting circular structure to JSON' (#7205). That would replace the intended log and rethrow with an unrelated TypeError.
-- `src/client.ts:1`: The evidence shows only type-level changes for axios.create and instanceof AxiosError (default, AxiosError), and no runtime removal of either. These calls are not expected to break.
+- `src/client.ts:1`: Line 11 uses error.cause?.message. With cause typed unknown (AxiosError, #7059), tsc will reject the property access and the build will fail. The evidence does not show that later versions restored the Error type.
+- `src/client.ts:1`: Line 10 calls JSON.stringify(error) on an AxiosError. Per #7205, this can throw on the circular structure at runtime, so the catch block fails before rethrowing the intended error.
+- `src/client.ts:1`: Line 3 builds the client with axios.create. No evidence shows a behavior change here, but the config merge and proxy prototype pollution advisories (GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw, GHSA-43fc-jf86-j433) still apply at this version.
 
 #### Recommendation
 
-Do not merge as is. First, fix the usage site, because the evidence does not show the cause type change being reverted in any later version. Guard the access with a check such as error.cause instanceof Error before reading message. Also replace JSON.stringify(error) with logging of selected fields such as message, code and status. Then run the TypeScript build and exercise the error path in tests. Second, target a later release such as 1.21.1 instead of 1.12.0. 1.12.0 is 440 days old and leaves
+Do not merge 1.12.0 as is. Target the latest release (1.21.1), confirm against OSV that the remaining advisories (GHSA-35jp-ww65-95wh to GHSA-xx6v-rp6x-q39c) and GHSA-4hqw-qxg8-jxx2 are resolved there, and verify the lockfile does not resolve to the compromised 1.14.1 (#10604). In src/client.ts:1, narrow the cause before reading it, for example error.cause instanceof Error ? error.cause.message : String(error.cause). Also replace JSON.stringify(error) with logging of selected fields such as message, code and status. Then run tsc and the test suite on the cho…
 
 </details>
 

@@ -33,7 +33,7 @@ export async function load(path: string) {
 |---|---|---|---|---|
 | `axios` | 1.11.0 → 1.12.0 | 직접, minor | 🔴 위험 | 정상 |
 
-<details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 위험. AxiosError.cause 타입이 Error에서 unknown으로 바뀌어 src/client.ts:1의 error.cause?.message 접근이 타입 오류를 낼 가능성이 높고, JSON.stringify(error)도 순환 참조로 실패할 수 있어 이 상태로는 안전하지 않습니다.</summary>
+<details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 위험. AxiosError.cause 타입이 unknown 으로 바뀌어 src/client.ts:1 의 error.cause?.message 가 컴파일 오류를 낼 가능성이 높습니다. 같은 파일의 JSON.stringify(error) 는 순환 참조 보고(#7205)에 그대로 해당하고, 신규 취약점 GHSA-4hqw-qxg8-jxx2 도 들어오므로 이 버전을 그대로 올리는 것은 위험합니다.</summary>
 
 **근거 상태**: 배포물 정상, 파일 diff 정상, API 정상, 사용처 정상, 취약점 정상, registry 정상, release 정상, 이슈 정상
 
@@ -111,28 +111,32 @@ export async function load(path: string) {
 
 #### 변경 요약
 
-- AxiosError.cause 타입이 Error에서 unknown으로 완화되었고 event?: BrowserProgressEvent 멤버가 추가되었습니다 (AxiosError).
-- require 조건 타입 정의에서 BrowserProgressEvent export가 제거되었습니다 (BrowserProgressEvent). 우리 코드에서는 사용하지 않습니다.
-- data: URL 디코딩 시 데이터 크기 검사가 추가되어 HIGH 등급 DoS 취약점이 해결되었습니다 (GHSA-4hjh-wcwx-xvwj).
-- fetch 어댑터가 Node FormData에 올바른 Content-Type을 설정하도록 수정되었습니다 (v1.12.0).
-- package.json exports에 browser용과 node용 CJS 번들 엔트리 2개가 추가되었습니다.
+- AxiosError: AxiosError.cause 타입이 Error 에서 unknown 으로 완화되었고, event?: BrowserProgressEvent 멤버가 추가되었습니다.
+- BrowserProgressEvent: require 조건 타입 정의에서 BrowserProgressEvent export 가 제거되었습니다. 우리 코드는 이를 사용하지 않습니다.
+- 패키지 exports 필드에 dist 하위 browser 용과 node 용 CJS 진입점 2개가 추가되었습니다.
+- v1.12.0: fetch 어댑터의 Node FormData Content-Type 수정이 포함되었고, data: URL 디코딩 크기 추정 헬퍼가 추가되어 GHSA-4hjh-wcwx-xvwj (CVE-2025-58754, HIGH, DoS) 이 해소됩니다.
+- fetch, http, xhr 어댑터와 AxiosError, resolveConfig, buildURL 등 런타임 코드도 수정되었으나 diff 발췌가 제공되지 않아 세부 동작 변화는 확인하지 못했습니다.
 
 #### 알려진 이슈
 
-- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): 1.12.0에서 AxiosError.cause가 Error에서 unknown으로 바뀐 것이 하위 호환을 깨는 타입 변경이라는 보고입니다. src/client.ts:1의 error.cause?.message가 정확히 이 패턴에 해당합니다.
-- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): 1.12.0부터 AxiosError에 순환 참조가 생겨 JSON.stringify()가 'Converting circular structure to JSON'으로 실패한다는 보고입니다. src/client.ts:1 10번째 줄이 그대로 해당합니다. v1.18.1(1.18.1)에 AxiosError 직렬화 안정성 개선이 언급되어 있으나 이 이슈의 수정인지는 evidence만으로 확인되지 않습니다.
-- [#7014 Cannot find DOM symbols when using Node](https://github.com/axios/axios/issues/7014): Node 환경에서 RequestInfo, BodyInit 같은 DOM 심볼을 찾지 못해 TypeScript 컴파일이 실패한다는 보고입니다 (#7016도 같은 증상). tsconfig에 DOM lib이 없다면 우리 빌드도 영향을 받을 수 있습니다.
-- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): 1.12.0에서 새로 유입된 fetch 어댑터 헤더 주입 취약점(MODERATE)입니다. fetch 어댑터를 쓰는지 확인이 필요합니다.
-- [#10604 axios@1.14.1 and axios@0.30.4 are compromised](https://github.com/axios/axios/issues/10604): 1.14.1이 악성 버전으로 배포된 사건입니다. 이후 버전으로 올릴 때 1.14.1은 반드시 피해야 합니다.
+- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): cause 타입을 Error 에서 unknown 으로 바꾼 것이 비호환 타입 변경이라는 보고입니다. src/client.ts:1 11행의 error.cause?.message 가 정확히 이 경우입니다.
+- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): 1.12.0 부터 AxiosError 에 순환 참조가 생겨 JSON.stringify 가 실패한다는 보고입니다. src/client.ts:1 10행이 이 패턴입니다. 후속 v1.18.1(1.18.1)에 AxiosError 직렬화 안전성 개선이 언급되지만, 그것이 #7205 을 해결한 수정인지는 증거로 확인되지 않습니다.
+- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): Node 환경에서 RequestInfo 같은 DOM 타입을 찾지 못해 TypeScript 빌드가 깨진다는 보고입니다. TypeScript lib 설정에 DOM 이 없다면 영향받습니다. v1.12.1(1.12.1)의 env config 타입 수정과 관련 있을 수 있으나 확인되지 않았습니다.
+- [#7014 Cannot find DOM symbols when using Node](https://github.com/axios/axios/issues/7014): #7016 와 같은 증상(RequestInfo, BodyInit 미해결)이 1.11.0 에서 1.12.0 으로 올릴 때 발생했다는 보고입니다.
+- [#7015 Axios 1.12.0's fetch adapter breaks compatibility with MSW](https://github.com/axios/axios/issues/7015): fetch 어댑터와 MSW 조합에서 요청이 가로채지지 않는다는 보고이며, v1.12.2(1.12.2)에서 관련 수정이 언급됩니다. 테스트에서 MSW 와 fetch 어댑터를 쓰는 경우에만 해당합니다.
+- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): 1.12.0 에서 새로 들어오는 MODERATE 취약점입니다(fetch 어댑터의 상속된 FormData getHeaders 를 통한 헤더 주입). src/client.ts:1 에서 어떤 어댑터를 쓰는지는 증거에 없어 실제 노출 여부는 확인되지 않았습니다.
+- [GHSA-35jp-ww65-95wh](https://osv.dev/vulnerability/GHSA-35jp-ww65-95wh): 1.12.0 에도 GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw, GHSA-43fc-jf86-j433 등 HIGH 를 포함한 취약점 31건이 남아 있습니다. 이번 업그레이드로는 해소되지 않습니다.
+- [#10604 axios@1.14.1 and axios@0.30.4 are compromised](https://github.com/axios/axios/issues/10604): 1.14.1 이 악성 버전으로 보고되었습니다. 더 높은 버전으로 갈 때 이 버전은 반드시 피해야 합니다.
 
 #### 우리 코드 영향
 
-- `src/client.ts:1`: 11번째 줄 error.cause?.message: cause가 unknown이 되면서 속성 접근이 TypeScript 컴파일 오류가 됩니다. 빌드가 실패할 가능성이 높습니다.
-- `src/client.ts:1`: 10번째 줄 JSON.stringify(error): #7205의 순환 참조 문제로 catch 블록 안에서 TypeError가 발생하면 원래 요청 오류 대신 직렬화 오류가 던져져 11번째 줄의 재throw까지 도달하지 못합니다.
+- `src/client.ts:1`: 11행: instanceof AxiosError 로 좁혀진 뒤 error.cause 가 unknown 이 되므로 error.cause?.message 접근은 TypeScript 에서 unknown 타입 속성 접근 오류로 컴파일이 실패할 가능성이 높습니다.
+- `src/client.ts:1`: 10행: #7205 이 맞다면 JSON.stringify(error) 가 TypeError 를 던집니다. catch 블록 안에서 예외가 나므로 11행의 의도한 에러 대신 직렬화 에러가 상위로 전파되어 원래 실패 원인이 가려집니다.
+- `src/client.ts:1`: 3행: axios.create 는 default 변경 집합에 포함되지만 default export 시그니처 자체는 동일하여 직접 영향은 낮아 보입니다.
 
 #### 권장 조치
 
-1.12.0 그대로의 병합은 권하지 않습니다. 먼저 src/client.ts:1 11번째 줄을 error.cause instanceof Error 로 좁힌 뒤 message를 읽도록 고치고, 10번째 줄은 error 전체 대신 message, code, status 같은 필요한 필드만 직렬화하도록 바꿔 주십시오. 또한 1.12.0은 440일 된 버전이고 GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw, GHSA-43fc-jf86-j433 등 HIGH 등급 취약점이 남아 있으므로, 1.14.1을 제외한 최신 버전(1.21.1)으로 올리는 방안을 함께 검토하시고, 그 버전에서도 cause 타입 변경과 직렬화 동작을 타입체크와 테스트로 확인하시기 바랍니다.
+1.12.0 그대로 머지하지 않을 것을 권합니다. 먼저 src/client.ts:1 11행을 error.cause instanceof Error ? error.cause.message : String(error.cause) 형태로 고치고, 10행의 JSON.stringify(error) 는 error.message, error.code, error.response?.status 처럼 필요한 필드만 로깅하도록 바꾸십시오. 버전은 1.12.0 대신 1.21.1 같은 최신 후속 버전을 검토하되, GHSA-35jp-ww65-95wh 등 남은 취약점과 GHSA-4hqw-qxg8-jxx2 이 그 버전에서 해소되는지 OSV 로 다시 확인하고, #10604 에서 보고된 1.14.1 은 피하십시오. 적용 후 tsc 빌드와 요청 실패 경로 테스트로 검증해야 합니다.
 
 </details>
 
