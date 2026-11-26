@@ -64,6 +64,11 @@ function depEntries(
 export function parsePnpmLock(text: string): LockfileSnapshot {
   const docs = parseAllDocuments(text)
   const last = Array.isArray(docs) ? docs.at(-1) : docs
+  if (last && last.errors.length > 0) {
+    throw new Error(
+      `pnpm-lock.yaml is not valid YAML: ${last.errors[0]!.message}`,
+    )
+  }
   const doc = (last?.toJS() ?? {}) as PnpmDoc
   const version = String(doc.lockfileVersion ?? '')
   if (!version.startsWith('9')) {

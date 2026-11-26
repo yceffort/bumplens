@@ -78,4 +78,15 @@ describe('collectBumps', () => {
     })
     expect(result.bumps.map((b) => [b.name, b.kind])).toEqual([['ms', 'added']])
   })
+
+  it('accepts an absolute lockfile path', async () => {
+    const cwd = join(repo, 'apps/web')
+    const result = await collectBumps({
+      cwd,
+      base: 'HEAD~1',
+      lockfile: join(cwd, 'package-lock.json'),
+    })
+    expect(result.lockfile).toBe('package-lock.json')
+    expect(result.bumps).toHaveLength(1)
+  })
 })

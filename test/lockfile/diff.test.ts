@@ -134,6 +134,17 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(base, head).bumps).toEqual([])
   })
 
+  it('keeps a new direct dependency on a version that already existed transitively', () => {
+    const base = snap({versions: {x: ['1.0.0']}, importers: {'.': {}}})
+    const head = snap({
+      versions: {x: ['1.0.0']},
+      importers: {'.': {x: 'x@1.0.0'}},
+    })
+    expect(
+      diffSnapshots(base, head).bumps.map((b) => [b.name, b.kind, b.direct]),
+    ).toEqual([['x', 'added', true]])
+  })
+
   it('detects a parent moving to a version that already existed', () => {
     const base = snap({
       versions: {

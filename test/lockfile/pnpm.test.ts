@@ -77,4 +77,10 @@ describe('parsePnpmLock', () => {
     )
     expect(() => parsePnpmLock("lockfileVersion: '6.0'\n")).toThrow(/6\.0/)
   })
+
+  it('rejects YAML with errors instead of reading part of it', () => {
+    expect(() =>
+      parsePnpmLock("lockfileVersion: '9.0'\npackages: {}\npackages: {}\n"),
+    ).toThrow(/not valid YAML/)
+  })
 })

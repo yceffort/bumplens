@@ -1,5 +1,5 @@
 import {existsSync} from 'node:fs'
-import {basename, join} from 'node:path'
+import {basename, isAbsolute, join, relative} from 'node:path'
 
 import semver from 'semver'
 
@@ -36,8 +36,15 @@ export async function readAtRef(
   ref: string,
   path: string,
 ): Promise<string | null> {
-  const result = await run('git', ['show', `${ref}:./${path}`], {cwd})
-  return result.code === 0 ? result.stdout : null
+  const spec = `${ref}:./${path}`
+  // Only a path that does not exist at the ref means "no lockfile"; any other read failure
+  // (for example a blob a partial clone cannot fetch) must not turn every package into an addition.
+  const exists = await run('git', ['cat-file', '-e', spec], {cwd})
+  if (exists.code !== 0) return null
+  const result = await run('git', ['show', spec], {cwd})
+  if (result.code !== 0)
+    throw new Error(`git show ${spec} failed: ${result.stderr.trim()}`)
+  return result.stdout
 }
 
 function semverChange(from: string, to: string): SemverChange {
@@ -113,11 +120,24 @@ function directBumps(base: LockfileSnapshot, head: LockfileSnapshot): Bump[] {
       if (b) record(b, b.version, undefined, importName, importer)
     }
   }
-  // A dependency that only moved between importers keeps its version: not a version change.
-  return [...bumps.values()].filter(
+  // A dependency that moved between importers is removed from one and added to another at the
+  // same version: drop that pair, keep every other addition and removal.
+  const all = [...bumps.values()]
+  const moved = (
+    b: Bump,
+    kind: 'added' | 'removed',
+    version: string | undefined,
+  ) =>
+    all.some(
+      (o) =>
+        o.kind === kind &&
+        o.name === b.name &&
+        (kind === 'added' ? o.to : o.from) === version,
+    )
+  return all.filter(
     (b) =>
-      !(b.kind === 'added' && base.versions.get(b.name)?.has(b.to!)) &&
-      !(b.kind === 'removed' && head.versions.get(b.name)?.has(b.from!)),
+      !(b.kind === 'added' && moved(b, 'removed', b.to)) &&
+      !(b.kind === 'removed' && moved(b, 'added', b.from)),
   )
 }
 
@@ -323,17 +343,21 @@ export async function collectBumps(opts: {
   base: string
   lockfile?: string
 }): Promise<{lockfile: string; bumps: Bump[]; skipped: string[]}> {
-  const lockfile = opts.lockfile ?? (await detectLockfile(opts.cwd))
-  await runOk(
-    'git',
-    ['rev-parse', '--verify', '--quiet', `${opts.base}^{commit}`],
-    {
-      cwd: opts.cwd,
-    },
-  )
-  const headText = await readAtRef(opts.cwd, 'HEAD', lockfile)
+  const given = opts.lockfile ?? (await detectLockfile(opts.cwd))
+  const lockfile = isAbsolute(given) ? relative(opts.cwd, given) : given
+  // Resolve both refs once, so a commit made while we read cannot shift what HEAD~1 means.
+  const sha = async (ref: string) =>
+    (
+      await runOk(
+        'git',
+        ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`],
+        {cwd: opts.cwd},
+      )
+    ).trim()
+  const [baseSha, headSha] = await Promise.all([sha(opts.base), sha('HEAD')])
+  const headText = await readAtRef(opts.cwd, headSha, lockfile)
   if (headText === null) throw new Error(`${lockfile} is not committed at HEAD`)
-  const baseText = await readAtRef(opts.cwd, opts.base, lockfile)
+  const baseText = await readAtRef(opts.cwd, baseSha, lockfile)
   const base =
     baseText === null ? emptySnapshot() : parseLockfile(lockfile, baseText)
   return {lockfile, ...diffSnapshots(base, parseLockfile(lockfile, headText))}

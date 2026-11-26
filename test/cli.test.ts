@@ -78,4 +78,14 @@ describe('main', () => {
     const {io} = capture()
     expect(await main(['analyze', '--nope'], io)).toBe(2)
   })
+
+  it('rejects options given an empty value', async () => {
+    for (const flag of ['--head=', '--lockfile=']) {
+      const {out, io} = capture()
+      expect(
+        await main(['analyze', '--base', 'HEAD~1', flag, '--cwd', repo], io),
+      ).toBe(2)
+      expect(out.stderr).toMatch(/needs a value/)
+    }
+  })
 })

@@ -28,11 +28,22 @@ describe('run', () => {
 
   it('returns on timeout even when a grandchild holds the output open', async () => {
     const started = Date.now()
-    const result = await run('sh', ['-c', 'sleep 30 & sleep 30'], {
-      timeoutMs: 100,
+    const result = await run('sh', ['-c', 'sleep 30 & echo $!; wait'], {
+      timeoutMs: 300,
     })
     expect(result.code).toBe(-1)
-    expect(Date.now() - started).toBeLessThan(1000)
+    expect(Date.now() - started).toBeLessThan(1500)
+    const grandchild = Number(result.stdout.trim())
+    expect(grandchild).toBeGreaterThan(0)
+    await new Promise((r) => setTimeout(r, 100))
+    let alive = true
+    try {
+      process.kill(grandchild, 0)
+    } catch {
+      alive = false
+    }
+    if (alive) process.kill(grandchild, 'SIGKILL')
+    expect(alive).toBe(false)
   })
 
   it('reports a missing command as -1', async () => {

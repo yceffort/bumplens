@@ -39,6 +39,9 @@ async function analyze(args: string[], io: Io): Promise<number> {
     allowPositionals: false,
   })
   if (!values.base) throw new UsageError('--base is required')
+  for (const [name, value] of Object.entries(values)) {
+    if (value === '') throw new UsageError(`--${name} needs a value`)
+  }
   const cwd = resolve(values.cwd ?? '.')
   if (values.head) {
     const [head, current] = await Promise.all([
