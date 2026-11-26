@@ -37,7 +37,8 @@ const files: Record<string, string> = {
     "const data = await import('pkg/data.json', {with: {type: 'json'}})\n",
   'src/later-rest.ts':
     "import * as lr from 'pkg'\nconst {first, ...more} = lr\nmore.viaLaterRest()\n",
-  'src/nested.cjs': "const {config: {timeout}} = require('pkg')\n",
+  'src/nested.cjs':
+    "const {config: {timeout}} = require('pkg')\nconsole.log(timeout)\n",
   'src/shorthand.ts': "import {shared} from 'pkg'\nconst deps = {shared}\n",
   'src/early-rest.ts':
     "import * as er from 'pkg'\nfunction go() {\n  late.viaEarly()\n}\nconst {...late} = er\ngo()\n",
@@ -124,7 +125,10 @@ describe('scanUsage', () => {
     expect(byFile['src/shadow-snip.ts:1']?.snippet).toEqual([
       '5: sp.realCall()',
     ])
-    expect(byFile['src/nested.cjs:1']?.members).toEqual(['config'])
+    expect(byFile['src/nested.cjs:1']).toMatchObject({
+      members: ['config'],
+      snippet: ['2: console.log(timeout)'],
+    })
     expect(byFile['src/shorthand.ts:1']?.snippet).toEqual([
       '2: const deps = {shared}',
     ])
