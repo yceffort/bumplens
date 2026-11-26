@@ -292,6 +292,6 @@ export function buildPrompt(
   const visible = new Set(
     user.match(/"id":"[AIRUV]\d+"/g)?.map((m) => m.slice(6, -1)) ?? [],
   )
-  for (const id of [...refs.keys()]) if (!visible.has(id)) refs.delete(id)
+  for (const id of refs.keys()) if (!visible.has(id)) refs.delete(id)
   return {system: system(language), user, refs}
 }
