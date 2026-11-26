@@ -166,4 +166,15 @@ describe('diffApi', async () => {
     })
     expect(d!.changes).toEqual([])
   })
+
+  it('follows wildcards inside a resolved ambient module', async () => {
+    const [d] = await diffApi({
+      name: 'edge6',
+      dirA: fixture('edge6-v1'),
+      dirB: fixture('edge6-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual(['* from missing'])
+    expect(d!.changes.find((c) => c.name === 'gone')?.kind).toBe('changed')
+  })
 })
