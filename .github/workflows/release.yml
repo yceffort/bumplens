@@ -1,0 +1,47 @@
+name: Release
+
+# main 에 push 될 때마다 package.json 의 버전을 보고, 그 태그가 없으면 만들어 릴리즈한다.
+# 즉 "버전 범프 PR 을 머지하는 것 = 릴리즈" 다. Action 사용자가 쓰는 v0, v0.0 같은 태그도 옮긴다.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: version
+        name: package.json 버전에 해당하는 태그가 있는지
+        run: |
+          v="v$(node -p 'require("./package.json").version')"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$v" > /dev/null 2>&1; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "태그 $v 가 이미 있다. 릴리즈하지 않는다."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.new == 'true'
+        name: 태그, 릴리즈, Action 태그 이동
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag "$VERSION"
+          git push origin "$VERSION"
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --generate-notes --title "$VERSION"
+          major="${VERSION%%.*}"
+          minor="${VERSION%.*}"
+          git tag -f "$major" "$VERSION"
+          git tag -f "$minor" "$VERSION"
+          git push -f origin "$major" "$minor"
