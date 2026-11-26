@@ -154,4 +154,21 @@ describe('floorFor per specifier', () => {
     })
     expect(floorFor(e).floor).toBeNull()
   })
+
+  it('keeps the floor from usage found before the scan failed', () => {
+    const e = evidence({
+      usage: {
+        status: 'failed',
+        sites: [],
+        total: 1,
+        specifiers: ['p'],
+        usedNames: ['run'],
+        usedBySpecifier: {p: ['run']},
+      },
+      api: api([{name: 'run', kind: 'removed'}]),
+    })
+    const floor = floorFor(e)
+    expect(floor.floor).toBe('risky')
+    expect(floor.safeBlocked).toEqual(['usage'])
+  })
 })

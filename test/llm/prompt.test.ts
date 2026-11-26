@@ -169,4 +169,33 @@ describe('buildPrompt', () => {
     expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
     expect(JSON.stringify(e)).toBe(before)
   })
+
+  it('holds the budget with a used change that has a hundred long members', () => {
+    const members = Array.from({length: 100}, (_, i) => ({
+      name: `m${i}`,
+      kind: 'changed' as const,
+      before: 'b'.repeat(400),
+      after: 'a'.repeat(400),
+    }))
+    const e = makeEvidence({
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p',
+            condition: 'both',
+            status: 'bundled',
+            unresolved: [],
+            changes: [{name: 'run', kind: 'changed', members}],
+          },
+        ],
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    expect(
+      (JSON.parse(user) as {apiChanges: {changes: {name: string}[]}[]})
+        .apiChanges[0]?.changes[0]?.name,
+    ).toBe('run')
+  })
 })

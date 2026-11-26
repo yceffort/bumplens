@@ -30,7 +30,8 @@ export function escapeText(value: string): string {
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
   // Links come only from evidence refs: break markdown link syntax and URL autolinks in LLM text.
-  const text2 = escapeText(text)
+  // Drop backslashes first so the LLM cannot pre-escape our escapes and restore link syntax.
+  const text2 = escapeText(text.replace(/\\/g, ''))
     .replace(/[[\]]/g, (ch) => `\\${ch}`)
     .replace(/(https?|ftp):\/\//gi, '$1:\u200b//')
     .replace(/\bwww\./gi, 'www\u200b.')
@@ -97,8 +98,11 @@ function sourceStatuses(p: PackageReport, m: Messages): [string, string][] {
 
 /** The table cell lists only failed or partial sources, so it stays visible even when details are cut. */
 function evidenceCell(p: PackageReport, m: Messages): string {
+  // Usage is off by design for transitive bumps; every other source that is not ok is shown.
   const problems = sourceStatuses(p, m).filter(
-    ([, status]) => status === 'failed' || status === 'partial',
+    ([name, status]) =>
+      status !== 'ok' &&
+      !(status === 'disabled' && name === m.sources.usage && !p.bump.direct),
   )
   return problems.length === 0
     ? m.evidenceOk

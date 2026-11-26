@@ -186,4 +186,26 @@ describe('renderMarkdown', () => {
     expect(md).not.toContain('의존성 버전 변경이 없습니다.')
     expect(md).toContain('gitdep@git+ssh://x')
   })
+
+  it('does not let pre-escaped LLM text restore a link', () => {
+    const p = pkg('p', 'review', {
+      llm: {
+        verdict: 'review',
+        headline: '\\[check\\](https\\://evil.example/x)',
+        diffSummary: [],
+        knownIssues: [],
+        impact: [],
+        recommendation: 'r',
+      },
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toMatch(/[^\\]\]\(/)
+    expect(md).not.toContain('https://evil')
+  })
+
+  it('shows sources that were turned off in the table', () => {
+    const p = pkg('p', 'review')
+    p.evidence.osv = {status: 'disabled', fromOnly: [], both: [], toOnly: []}
+    expect(renderMarkdown(report([p]), {budget: 300})).toContain('취약점 꺼짐')
+  })
 })

@@ -218,9 +218,52 @@ export function buildPrompt(
       evidence.manifestChanges = evidence.manifestChanges.slice(0, 20)
     },
   ]
+  steps.push(
+    () => {
+      for (const d of evidence.apiChanges) {
+        for (const c of d.changes) {
+          if (c.before) c.before = truncate(c.before, 200)
+          if (c.after) c.after = truncate(c.after, 200)
+          if (c.members) {
+            c.members = c.members.slice(0, 20).map((m) => ({
+              ...m,
+              ...(m.before ? {before: truncate(m.before, 120)} : {}),
+              ...(m.after ? {after: truncate(m.after, 120)} : {}),
+            }))
+          }
+        }
+      }
+    },
+    () => {
+      for (const d of evidence.apiChanges) {
+        d.changes = d.changes.map(({before: _b, after: _a, ...c}) => ({
+          ...c,
+          ...(c.members
+            ? {members: c.members.map((m) => ({name: m.name, kind: m.kind}))}
+            : {}),
+        }))
+      }
+    },
+  )
   for (const step of steps) {
     if (size() <= PROMPT_BUDGET) break
     step()
+  }
+  // Last resort, item by item from the longest list, so the budget holds whatever the input.
+  const lists = () => [
+    evidence.usage.sites,
+    ...evidence.apiChanges.map((d) => d.changes),
+    evidence.vulnerabilities.remaining,
+    evidence.vulnerabilities.resolved,
+    evidence.releases.inRange,
+    evidence.releases.later,
+    evidence.issueCandidates,
+    evidence.manifestChanges,
+  ]
+  while (size() > PROMPT_BUDGET) {
+    const longest = lists().reduce((a, b) => (b.length > a.length ? b : a))
+    if (longest.length === 0) break
+    longest.pop()
   }
   const user = JSON.stringify(evidence)
   // Never cut the serialized JSON: a broken object is worse than a slightly long prompt.

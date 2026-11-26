@@ -50,7 +50,8 @@ export function floorFor(e: PackageEvidence): Floor {
       reasons.push(reason)
   }
 
-  if (e.bump.direct && e.usage.status === 'ok') {
+  // A failed scan still proves the usage it found; safe is blocked for it separately below.
+  if (e.bump.direct && e.usage.status !== 'disabled') {
     for (const diff of e.api.diffs) {
       const used = usedFor(e, diff.specifier)
       if (used === null) continue
