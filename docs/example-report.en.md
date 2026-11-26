@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD033 MD041 -->
+<!-- markdownlint-disable MD024 MD033 MD041 -->
 
 # Example report: axios 1.11.0 to 1.12.0
 
@@ -22,6 +22,8 @@ export async function load(path: string) {
 }
 ```
 
+It ran from the CLI, so usage sites are plain paths; in the GitHub Action they link to the line in the analyzed commit. The package is used from one file only, so no import diagram is drawn; see [the express example](example-report-express.en.md) for a dependency path diagram.
+
 The rest of this page is the pull request comment bumplens posts, unchanged.
 
 ---
@@ -29,13 +31,34 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 <!-- bumplens -->
 ## bumplens dependency change analysis
 
-| Package | Version | Type | Verdict | Evidence |
-|---|---|---|---|---|
-| `axios` | 1.11.0 → 1.12.0 | direct, minor | 🔴 risky | ok |
+> [!CAUTION]
+> **Some changes are risky and need a look before merging.** Analyzed 1: 🔴 risky 1.
+>
+> - `axios` 1.11.0 → 1.12.0, 🔴 risky: introduces GHSA-4hqw-qxg8-jxx2 and 3 more (deterministic rule). Security change: 1 resolved, 1 introduced, 31 remaining. Lowest later version with no OSV match: `1.20.0`.
+>
+> How verdicts are made is explained in "How to read this report" at the end.
 
-<details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 risky. Upgrading axios to 1.12.0 is likely to break our error handler, because AxiosError.cause is now typed unknown and JSON.stringify on an AxiosError can throw on a circular structure. The target also introduces one advisory and leaves many HIGH advisories unfixed.</summary>
+| Package | Version | Type | Verdict | Reason | Evidence |
+|---|---|---|---|---|---|
+| `axios` | 1.11.0 → 1.12.0 | direct, minor | 🔴 risky | 1 new vulnerabilities and 3 more | all collected |
 
-**Evidence status**: tarball ok, file diff ok, API ok, usage ok, vulnerabilities ok, registry ok, releases ok, issues ok
+<details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 risky, 1 new vulnerabilities and 3 more</summary>
+
+| Area | Verdict signals | What was collected |
+|---|---|---|
+| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 29 files changed (1 added, 0 removed), API `axios` import: 25 changes, API `axios` require: 23 changes, 2 package.json changes, diff excerpts 53,423 chars (16 files, 0 given to the LLM) |
+| 🛡️ Known issues | 🔴 1 new vulnerabilities, 🟡 31 remaining vulnerabilities | 33 OSV ids (10 with details), 1 resolved, 22 of 22 later versions looked up, lowest without a match `1.20.0`, 10 upstream issue candidates (unconfirmed), 1 release note in range, not deprecated |
+| 🎯 Our code | 🟡 used `AxiosError` changed, 🟡 used `default` changed | 1 reference (1 file), 1 use a changed declaration |
+
+### What to check
+
+- The declaration of `AxiosError` changed (import): `cause` changed (`cause?: Error;` → `cause?: unknown;`), `event` added (`event?: BrowserProgressEvent;`). Used at `src/client.ts:1`. Check type checking and the behavior of that path.
+- The declaration of `default` changed (require): `…number; type MaxDownloadRate = number; type BrowserProgressEvent = any; interface AxiosProgressEven…` → `…number; type MaxDownloadRate = number; interface AxiosProgressEvent { loaded: number; total?: numbe…`. Used at `src/client.ts:1`. Check type checking and the behavior of that path.
+- `default` is declared the same, but types it references (AxiosError, AxiosRequestConfig, AxiosResponse and 3 more) changed (import). Used at `src/client.ts:1`. Check the parts that use those types.
+- `AxiosError` is declared the same, but types it references (AxiosError, BrowserProgressEvent, axios.AxiosResponse) changed (require). Used at `src/client.ts:1`. Check the parts that use those types.
+- New vulnerability [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2) (MODERATE): Axios: Fetch Adapter Header Injection via Inherited FormData getHeaders. Check whether our usage meets its conditions.
+- 31 vulnerabilities (HIGH 3, MODERATE 5, unknown 23) remain in this version; this change does not resolve them.
+- Of the 22 later stable versions looked up, the lowest with no OSV match is `1.20.0`. Compatibility was not checked; retarget to it and analyze again.
 
 ### Verdict floor
 
@@ -45,6 +68,8 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 - still affected by GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw, GHSA-3p68-rc4w-qgx5, GHSA-3w6x-2g7m-8v23, GHSA-42h9-826w-cgv3 +26
 
 ### Collected facts
+
+**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
 
 - **package.json changes**
   - `exports["./dist/browser/axios.cjs"]`: - → `"./dist/browser/axios.cjs"`
@@ -73,8 +98,18 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
   - `AxiosProgressEvent` changed (via BrowserProgressEvent, axios.BrowserProgressEvent)
   - `AxiosPromise` changed (via axios.AxiosRequestConfig, axios.AxiosResponse, axios.AxiosResponse.H)
   - … +13
-- **1 usage sites**
+- **1 reference**
   - `src/client.ts:1` `axios`
+- **Vulnerability severity**
+
+  | Group | CRITICAL | HIGH | MODERATE | LOW | Unknown |
+  |---|---|---|---|---|---|
+  | introduced | 0 | 0 | 1 | 0 | 0 |
+  | remaining | 0 | 3 | 5 | 0 | 23 |
+  | resolved | 0 | 1 | 0 | 0 | 0 |
+
+  Counted by OSV id. Details were fetched for 10 of 33, so the rest have unknown severity.
+
 - **Vulnerabilities introduced by this change**
   - [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2) (MODERATE): Axios: Fetch Adapter Header Injection via Inherited FormData getHeaders
 - **Vulnerabilities still present**
@@ -91,8 +126,9 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
   - … +21
 - **Vulnerabilities this change moves out of**
   - [GHSA-4hjh-wcwx-xvwj](https://osv.dev/vulnerability/GHSA-4hjh-wcwx-xvwj) (HIGH): Axios is vulnerable to DoS attack through lack of data size check
-- Target version published 440 days ago
-- **Later versions**: `1.12.1`, `1.12.2`, `1.13.0`, `1.13.1`, `1.13.2`, `1.13.3`, `1.13.4`, `1.13.5`, `1.13.6`, `1.14.0`
+- Target version published 441 days ago
+- **Later versions (first 10 of 22)**: `1.12.1`, `1.12.2`, `1.13.0`, `1.13.1`, `1.13.2`, `1.13.3`, `1.13.4`, `1.13.5`, `1.13.6`, `1.14.0`
+- **OSV matches per later version**: `1.12.1` 32, `1.12.2` 32, `1.13.0` 36, `1.13.1` 36, `1.13.2` 35, `1.13.3` 35, `1.13.4` 35, `1.13.5` 34, `1.13.6` 34, `1.14.0` 34, `1.15.0` 36, `1.15.1` 27, `1.15.2` 28, `1.16.0` 20, `1.16.1` 21, `1.17.0` 22, `1.18.0` 12, `1.18.1` 12, `1.19.0` 12, `1.20.0` 0, `1.21.0` 0, `1.21.1` 0
 - **Release notes in range**: [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)
 - **Related issue candidates**
   - [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205) (closed)
@@ -105,42 +141,51 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
   - [#7023 Does CVE-2025-58754(Axios DoS via data: URL) affect the 0.x.x versions?](https://github.com/axios/axios/issues/7023) (closed)
   - [#7012 Snyk: Allocation of Resources Without Limits or Throttling](https://github.com/axios/axios/issues/7012) (closed)
   - [#10604 axios@1.14.1 and axios@0.30.4 are compromised](https://github.com/axios/axios/issues/10604) (closed)
-- diff excerpts 53,423 chars, 4 files omitted
+- diff excerpts 53,423 chars collected, 4 files omitted, 0 files given to the LLM (prompt budget)
 
 ### LLM interpretation
 
+**In one line**: Upgrading axios to 1.12.0 likely breaks our TypeScript build because AxiosError.cause widened from Error to unknown, and the target keeps 31 known advisories and introduces one new one.
+
 #### Changes
 
-- AxiosError.cause was relaxed from Error to unknown, and a new optional event property typed BrowserProgressEvent was added (AxiosError). This changes the types reachable through the default export (default, default) and the require-condition AxiosError (AxiosError).
-- The require-condition type entry no longer exports BrowserProgressEvent (BrowserProgressEvent). We do not use it.
-- Fixes the HIGH data: URL DoS caused by a missing size check (GHSA-4hjh-wcwx-xvwj). Release notes also list a fetch adapter Content-Type fix for Node FormData (v1.12.0).
-- package.json exports gains two new CJS subpath entries for the browser and node builds.
-- Introduces a MODERATE fetch adapter header injection advisory involving inherited FormData getHeaders (GHSA-4hqw-qxg8-jxx2).
-- The target is 440 days old, and 22 later versions exist through 1.21.1. 31 advisories still affect 1.12.0 (GHSA-35jp-ww65-95wh to GHSA-xx6v-rp6x-q39c), including several HIGH prototype pollution gadgets.
+- AxiosError.cause type changed from Error to unknown, and a new optional event property (BrowserProgressEvent) was added (AxiosError); the default export changed through these types (default, default).
+- BrowserProgressEvent was removed from the require-condition type namespace (BrowserProgressEvent); we do not use it.
+- Package exports gained explicit browser and node CJS entry points.
+- Release notes list fetch adapter fixes (correct Content-Type for Node FormData), a Node-side enforcement fix and build artifact changes (v1.12.0).
+- Fixes the HIGH severity data URL decoding DoS through a new decoded size estimate (GHSA-4hjh-wcwx-xvwj).
 
 #### Known issues
 
-- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): Confirms that the cause type change from Error to unknown is a breaking type change. Our code reads error.cause?.message, which will not compile when cause is unknown.
-- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): Reports that AxiosError contains circular references since 1.12.0, so JSON.stringify fails with 'Converting circular structure to JSON'. Our catch block stringifies the error, so it would throw a TypeError there. The original error would be masked, and our intended rethrow would not run. v1.18.1 (1.18.1) mentions safer AxiosError serialisation. It is not confirmed that this is the fix.
-- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): TypeScript build errors such as missing RequestInfo when upgrading from 1.11.0 to 1.12.0. This can hit us if our tsconfig does not include the DOM lib. v1.12.1 (1.12.1) fixed env config types, which may be related but is unconfirmed.
-- [#7014 Cannot find DOM symbols when using Node](https://github.com/axios/axios/issues/7014): Same class of problem as #7016. RequestInfo and BodyInit cannot be found in Node-only TypeScript setups after moving to 1.12.0.
-- [#7015 Axios 1.12.0's fetch adapter breaks compatibility with MSW](https://github.com/axios/axios/issues/7015): The 1.12.0 fetch adapter stops MSW interception, and v1.12.2 (1.12.2) reports a fix. This matters only if our tests use MSW with the fetch adapter, which the usage evidence does not show.
-- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): New MODERATE advisory introduced by this version in the fetch adapter with FormData. src/client.ts:1 does not show fetch adapter or FormData usage, but the advisory is newly introduced.
-- [GHSA-3g43-6gmg-66jw](https://osv.dev/vulnerability/GHSA-3g43-6gmg-66jw): HIGH advisory: credential theft and response hijacking through a prototype pollution gadget in config merge. It remains unfixed in 1.12.0 and is relevant to any axios.create based client.
-- [GHSA-35jp-ww65-95wh](https://osv.dev/vulnerability/GHSA-35jp-ww65-95wh): HIGH advisory: full man-in-the-middle through a prototype pollution gadget in config.proxy. It remains unfixed in 1.12.0.
-- [GHSA-43fc-jf86-j433](https://osv.dev/vulnerability/GHSA-43fc-jf86-j433): HIGH advisory: DoS through a \_\_proto\_\_ key in mergeConfig. It remains unfixed in 1.12.0. v1.13.5 (1.13.5) reports a fix for this class of issue.
-- [#10604 axios@1.14.1 and axios@0.30.4 are compromised](https://github.com/axios/axios/issues/10604): axios 1.14.1 was a compromised, malicious release. It is absent from the laterVersions list, but any move to a newer version should confirm the lockfile never resolves to it.
+- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): Reports the AxiosError.cause relaxation from Error to unknown as a breaking type change; our code reads error.cause?.message directly.
+- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): Candidate report that AxiosError objects contain circular references since 1.12.0 and JSON.stringify throws; our error handler calls JSON.stringify(error). v1.18.1 later mentions safer AxiosError serialisation, which suggests a later fix but does not confirm one.
+- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): Candidate report of TypeScript build errors (RequestInfo not found) after 1.11.0 to 1.12.0; this would hit us if our tsconfig does not include DOM lib types. v1.12.1 mentions a types fix in 1.12.1.
+- [#7014 Cannot find DOM symbols when using Node](https://github.com/axios/axios/issues/7014): Same class of problem as #7016: RequestInfo and BodyInit missing when compiling for Node.
+- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): Introduced by this version: moderate fetch adapter header injection via inherited FormData getHeaders.
+- [GHSA-35jp-ww65-95wh](https://osv.dev/vulnerability/GHSA-35jp-ww65-95wh): One of 31 advisories still present at 1.12.0 (GHSA-35jp-ww65-95wh to GHSA-xx6v-rp6x-q39c), including HIGH prototype pollution gadgets (GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw) and a HIGH mergeConfig DoS (GHSA-43fc-jf86-j433).
 
 #### Impact on our code
 
-- `src/client.ts:1`: Line 11 uses error.cause?.message. With cause typed unknown (AxiosError, #7059), tsc will reject the property access and the build will fail. The evidence does not show that later versions restored the Error type.
-- `src/client.ts:1`: Line 10 calls JSON.stringify(error) on an AxiosError. Per #7205, this can throw on the circular structure at runtime, so the catch block fails before rethrowing the intended error.
-- `src/client.ts:1`: Line 3 builds the client with axios.create. No evidence shows a behavior change here, but the config merge and proxy prototype pollution advisories (GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw, GHSA-43fc-jf86-j433) still apply at this version.
+- `src/client.ts:1`: Line 11 accesses error.cause?.message; with cause typed as unknown (AxiosError), TypeScript will reject this access, so the build is likely to fail until cause is narrowed (for example with an instanceof Error check).
+- `src/client.ts:1`: Line 10 calls JSON.stringify(error) on an AxiosError; if the circular reference candidate in #7205 applies, this logging line would throw inside the catch path and mask the original error.
+- `src/client.ts:1`: axios.create on line 3 is not shown to be affected by any evidence beyond the general default export type change (default).
 
 #### Recommendation
 
-Do not merge 1.12.0 as is. Target the latest release (1.21.1), confirm against OSV that the remaining advisories (GHSA-35jp-ww65-95wh to GHSA-xx6v-rp6x-q39c) and GHSA-4hqw-qxg8-jxx2 are resolved there, and verify the lockfile does not resolve to the compromised 1.14.1 (#10604). In src/client.ts:1, narrow the cause before reading it, for example error.cause instanceof Error ? error.cause.message : String(error.cause). Also replace JSON.stringify(error) with logging of selected fields such as message, code and status. Then run tsc and the test suite on the cho…
+Do not merge 1.12.0 as is. Retarget to 1.20.0 or later, which is the lowest later version with zero OSV matches (a candidate only, not verified safe or compatible), and in the same change narrow error.cause before reading message and confirm JSON.stringify(error) does not throw (#7205) by running the type check and a test that exercises the error path.
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 1673fb0..70b67b0</sub>
+<details><summary>How to read this report</summary>
+
+- **Verdict**: ✅ safe means no risk signal was found in the collected evidence; it is not a guarantee. 🟡 review means there are items a person should check, 🔴 risky means there is evidence the upgrade will cause problems as is, and ⚪ unknown means there was nothing to base a verdict on.
+- **Rules**: deterministic rules (a used export removed or redeclared, the type entry of a used path gone, new or remaining vulnerabilities, deprecation) set a floor. The final verdict is never below that floor. Without a floor the LLM verdict is used, and with neither the verdict is unknown. If the tarball, file diff, API, usage or vulnerability lookup fails, the verdict cannot be safe.
+- **Evidence collection**: collected means the lookup succeeded, not that nothing is wrong. Partial means some results are missing.
+- **References**: the number of `import`, `export from`, `require()` and `import()` statements that point at this package in git-tracked JS and TS files. They do not mean the code runs or that a vulnerability is reachable.
+- **Vulnerabilities**: counted by OSV id. Resolved ones affect only the old version, remaining ones affect both, and introduced ones affect only the target version.
+- **Issue candidates**: upstream issues that mention the target version. They are not confirmed defects of that version, and closed does not mean fixed.
+- **LLM interpretation**: the LLM reading of the collected evidence, which includes guesses. Links and code locations are built by bumplens from evidence ids.
+
+</details>
+
+<sub>bumplens, model: claude, package-lock.json, 1673fb0..70b67b0, analyzed 2026-11-26 23:27 UTC</sub>
