@@ -89,21 +89,14 @@ function union<T>(...iterables: Iterable<T>[]): T[] {
 }
 
 function directBumps(base: LockfileSnapshot, head: LockfileSnapshot): Bump[] {
-  const bumps = new Map<string, Bump>()
-  const record = (
-    dep: ResolvedDep,
-    from: string | undefined,
-    to: string | undefined,
-    importName: string,
-    importer: string,
-  ) => {
-    const key = `${dep.name}\0${from ?? ''}\0${to ?? ''}`
-    let bump = bumps.get(key)
-    if (!bump) bumps.set(key, (bump = makeBump(dep.name, from, to, true)))
-    if (!bump.importNames.includes(importName))
-      bump.importNames.push(importName)
-    if (!bump.importers.includes(importer)) bump.importers.push(importer)
+  interface Change {
+    dep: ResolvedDep
+    from?: string
+    to?: string
+    importName: string
+    importer: string
   }
+  const changes: Change[] = []
   for (const importer of union(base.importers.keys(), head.importers.keys())) {
     const before =
       base.importers.get(importer) ?? new Map<string, ResolvedDep>()
@@ -112,33 +105,58 @@ function directBumps(base: LockfileSnapshot, head: LockfileSnapshot): Bump[] {
       const b = before.get(importName)
       const h = after.get(importName)
       if (b && h && b.name === h.name) {
-        if (b.version !== h.version)
-          record(h, b.version, h.version, importName, importer)
+        if (b.version !== h.version) {
+          changes.push({
+            dep: h,
+            from: b.version,
+            to: h.version,
+            importName,
+            importer,
+          })
+        }
         continue
       }
-      if (h) record(h, undefined, h.version, importName, importer)
-      if (b) record(b, b.version, undefined, importName, importer)
+      if (h) changes.push({dep: h, to: h.version, importName, importer})
+      if (b) changes.push({dep: b, from: b.version, importName, importer})
     }
   }
-  // A dependency that moved between importers is removed from one and added to another at the
-  // same version: drop that pair, keep every other addition and removal.
-  const all = [...bumps.values()]
-  const moved = (
-    b: Bump,
-    kind: 'added' | 'removed',
-    version: string | undefined,
-  ) =>
-    all.some(
-      (o) =>
-        o.kind === kind &&
-        o.name === b.name &&
-        (kind === 'added' ? o.to : o.from) === version,
+
+  // A move between importers is a removal in one and an addition in another at the same version.
+  // Cancel such pairs one to one per importer before merging, so a move does not hide another
+  // importer's real addition.
+  const cancelled = new Set<Change>()
+  for (const added of changes) {
+    if (added.from !== undefined || cancelled.has(added)) continue
+    const removed = changes.find(
+      (c) =>
+        c.to === undefined &&
+        !cancelled.has(c) &&
+        c.dep.name === added.dep.name &&
+        c.from === added.to,
     )
-  return all.filter(
-    (b) =>
-      !(b.kind === 'added' && moved(b, 'removed', b.to)) &&
-      !(b.kind === 'removed' && moved(b, 'added', b.from)),
-  )
+    if (removed) {
+      cancelled.add(added)
+      cancelled.add(removed)
+    }
+  }
+
+  const bumps = new Map<string, Bump>()
+  for (const change of changes) {
+    if (cancelled.has(change)) continue
+    const key = `${change.dep.name}\0${change.from ?? ''}\0${change.to ?? ''}`
+    let bump = bumps.get(key)
+    if (!bump) {
+      bumps.set(
+        key,
+        (bump = makeBump(change.dep.name, change.from, change.to, true)),
+      )
+    }
+    if (!bump.importNames.includes(change.importName))
+      bump.importNames.push(change.importName)
+    if (!bump.importers.includes(change.importer))
+      bump.importers.push(change.importer)
+  }
+  return [...bumps.values()]
 }
 
 const nameOf = (key: string) => key.slice(0, key.lastIndexOf('@'))

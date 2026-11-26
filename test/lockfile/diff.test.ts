@@ -134,6 +134,20 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(base, head).bumps).toEqual([])
   })
 
+  it('cancels a move one to one and keeps the other importer addition', () => {
+    const base = snap({
+      versions: {x: ['1.0.0']},
+      importers: {a: {x: 'x@1.0.0'}, b: {}, c: {}},
+    })
+    const head = snap({
+      versions: {x: ['1.0.0']},
+      importers: {a: {}, b: {x: 'x@1.0.0'}, c: {x: 'x@1.0.0'}},
+    })
+    expect(
+      diffSnapshots(base, head).bumps.map((b) => [b.kind, b.importers.length]),
+    ).toEqual([['added', 1]])
+  })
+
   it('keeps a new direct dependency on a version that already existed transitively', () => {
     const base = snap({versions: {x: ['1.0.0']}, importers: {'.': {}}})
     const head = snap({

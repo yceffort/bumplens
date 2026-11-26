@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs'
+
 import {describe, expect, it} from 'vitest'
 
 import {run, runOk} from '../src/exec.ts'
@@ -35,12 +37,23 @@ describe('run', () => {
     expect(Date.now() - started).toBeLessThan(1500)
     const grandchild = Number(result.stdout.trim())
     expect(grandchild).toBeGreaterThan(0)
-    await new Promise((r) => setTimeout(r, 100))
-    let alive = true
-    try {
-      process.kill(grandchild, 0)
-    } catch {
-      alive = false
+    // A killed process can linger as an unreaped zombie on Linux; that is not running.
+    const running = () => {
+      try {
+        process.kill(grandchild, 0)
+      } catch {
+        return false
+      }
+      try {
+        return !/\) Z /.test(readFileSync(`/proc/${grandchild}/stat`, 'utf8'))
+      } catch {
+        return true
+      }
+    }
+    let alive = running()
+    for (let i = 0; alive && i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 50))
+      alive = running()
     }
     if (alive) process.kill(grandchild, 'SIGKILL')
     expect(alive).toBe(false)
