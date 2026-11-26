@@ -1,2 +1,3 @@
 # bumplens
-Analyze npm dependency bump PRs: diff summary, known issues, and impact on your code
+
+npm 의존성 버전 변경 PR을 분석해 diff 요약, 알려진 이슈, 우리 코드 영향도를 PR 댓글로 남기는 도구입니다. 작업 중입니다.
