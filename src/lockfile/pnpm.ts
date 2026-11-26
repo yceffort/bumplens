@@ -93,6 +93,8 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
   }
 
   for (const [importer, section] of Object.entries(doc.importers ?? {})) {
+    // Keep importers without dependencies too: they mark workspace boundaries for usage scans.
+    if (!snap.importers.has(importer)) snap.importers.set(importer, new Map())
     for (const [importName, ref] of depEntries(section)) {
       const dep = resolveRef(importName, ref)
       if (dep) setImporterDep(snap, importer, importName, dep)

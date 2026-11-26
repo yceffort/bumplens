@@ -99,6 +99,14 @@ interface PendingSite extends UsageSite {
   bindings: ts.Identifier[]
 }
 
+/** Every identifier a binding name declares, through nested object and array patterns. */
+function identifiersIn(name: ts.BindingName): ts.Identifier[] {
+  if (ts.isIdentifier(name)) return [name]
+  return name.elements.flatMap((element) =>
+    ts.isOmittedExpression(element) ? [] : identifiersIn(element.name),
+  )
+}
+
 function scanFile(
   file: string,
   text: string,
@@ -147,7 +155,7 @@ function scanFile(
       const key = element.propertyName ?? element.name
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
         site.members.push(key.text)
-      if (ts.isIdentifier(element.name)) site.bindings.push(element.name)
+      site.bindings.push(...identifiersIn(element.name))
     }
     return rests
   }
@@ -316,8 +324,8 @@ function scanFile(
           for (const rest of destructure(node.name, site))
             register(owner, rest, site)
           for (const element of node.name.elements) {
-            if (ts.isIdentifier(element.name))
-              register(binding, element.name, site)
+            for (const id of identifiersIn(element.name))
+              register(binding, id, site)
           }
         }
       }

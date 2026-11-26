@@ -195,7 +195,7 @@ describe('diffApi', async () => {
       dirB: fixture('edge8-v2'),
       specifiers: [],
     })
-    expect(d!.unresolved).toEqual(['* from missing'])
+    expect(d!.unresolved).toEqual(['* from missing', '* from missing-core'])
     expect(d!.changes.find((c) => c.name === 'c')).toBeUndefined()
   })
 })
