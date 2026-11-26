@@ -79,6 +79,10 @@ type CommonValues = {
 }
 
 function common(values: CommonValues, env: NodeJS.ProcessEnv) {
+  // An option given with an empty value (`--out=`) is a mistake, not the same as leaving it out.
+  for (const [name, value] of Object.entries(values)) {
+    if (value === '') throw new UsageError(`--${name} needs a value`)
+  }
   const format = values.format ?? 'md'
   if (format !== 'md' && format !== 'json')
     throw new UsageError(`--format must be md or json`)
@@ -147,9 +151,6 @@ async function analyze(args: string[], io: Io, deps: CliDeps): Promise<number> {
     allowPositionals: false,
   })
   if (!values.base) throw new UsageError('--base is required')
-  for (const [name, value] of Object.entries(values)) {
-    if (value === '') throw new UsageError(`--${name} needs a value`)
-  }
   const opts = common(values, deps.env ?? process.env)
   if (values.head) {
     const [head, current] = await Promise.all([
@@ -217,7 +218,7 @@ async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
       },
       provider: opts.provider,
       language: opts.language,
-      maxPackages: 1,
+      maxPackages: opts.maxPackages,
     },
   )
   emit(report, opts.format, values.out, io)

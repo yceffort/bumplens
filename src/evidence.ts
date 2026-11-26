@@ -134,10 +134,18 @@ export async function collectEvidence(
     let files = failedFiles
     let api: PackageEvidence['api'] = {status: 'failed', diffs: []}
     try {
-      const [dirA, dirB] = await Promise.all([
+      // Wait for both so a failure does not leave the other extraction writing while we clean up.
+      const settled = await Promise.allSettled([
         extractPackage(name, from, work.dir, ctx.npm),
         extractPackage(name, to, work.dir, ctx.npm),
       ])
+      const failed = settled.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      )
+      if (failed) throw failed.reason
+      const [dirA, dirB] = settled.map(
+        (r) => (r as PromiseFulfilledResult<string>).value,
+      ) as [string, string]
       manifest = diffManifest(readManifest(dirA), readManifest(dirB))
       try {
         files = await diffFiles(dirA, dirB, {

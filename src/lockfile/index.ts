@@ -365,6 +365,8 @@ export async function collectBumps(opts: {
   bumps: Bump[]
   skipped: string[]
   importers: string[]
+  baseSha: string
+  headSha: string
 }> {
   const given = opts.lockfile ?? (await detectLockfile(opts.cwd))
   const lockfile = isAbsolute(given) ? relative(opts.cwd, given) : given
@@ -388,5 +390,7 @@ export async function collectBumps(opts: {
     lockfile,
     ...diffSnapshots(base, head),
     importers: [...head.importers.keys()].sort(),
+    baseSha,
+    headSha,
   }
 }

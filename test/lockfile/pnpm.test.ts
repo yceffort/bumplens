@@ -83,4 +83,11 @@ describe('parsePnpmLock', () => {
       parsePnpmLock("lockfileVersion: '9.0'\npackages: {}\npackages: {}\n"),
     ).toThrow(/not valid YAML/)
   })
+
+  it('keeps importers that have no dependencies as workspace boundaries', () => {
+    const snap = parsePnpmLock(
+      "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  apps/docs: {}\n",
+    )
+    expect([...snap.importers.keys()].sort()).toEqual(['.', 'apps/docs'])
+  })
 })

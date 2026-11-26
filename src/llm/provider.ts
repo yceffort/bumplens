@@ -49,7 +49,11 @@ export function httpProvider(opts: {
   }
 }
 
-/** Runs a command with the prompt on stdin, from an empty directory so it cannot see the repository. */
+/**
+ * Runs a command with the prompt on stdin. It starts in an empty temporary directory, so the
+ * repository is not its working directory; this is not a sandbox, and the command can still read
+ * whatever the account running it can.
+ */
 export function commandProvider(opts: {
   command: string
   timeoutMs?: number

@@ -129,6 +129,60 @@ describe('main', () => {
     })
   })
 
+  it('applies --max-packages 0 and rejects empty values for pkg', async () => {
+    const zero = capture()
+    await main(
+      [
+        'pkg',
+        'fixture-api',
+        '1.0.0',
+        '2.0.0',
+        '--cwd',
+        repo,
+        '--format',
+        'json',
+        '--no-github',
+        '--max-packages',
+        '0',
+      ],
+      zero.io,
+      deps,
+    )
+    expect(JSON.parse(zero.out.stdout).packages).toEqual([])
+    const empty = capture()
+    expect(
+      await main(
+        ['pkg', 'fixture-api', '1.0.0', '2.0.0', '--out='],
+        empty.io,
+        deps,
+      ),
+    ).toBe(2)
+  })
+
+  it('records the commits it compared', async () => {
+    const {out, io} = capture()
+    await main(
+      [
+        'analyze',
+        '--base',
+        'HEAD~1',
+        '--cwd',
+        repo,
+        '--format',
+        'json',
+        '--no-github',
+      ],
+      io,
+      deps,
+    )
+    const report = JSON.parse(out.stdout)
+    const head = (await runOk('git', ['rev-parse', 'HEAD'], {cwd: repo})).trim()
+    const base = (
+      await runOk('git', ['rev-parse', 'HEAD~1'], {cwd: repo})
+    ).trim()
+    expect([report.base, report.head]).toEqual([base, head])
+  })
+
   it('normalizes v-prefixed versions given to pkg', async () => {
     const {out, io} = capture()
     await main(

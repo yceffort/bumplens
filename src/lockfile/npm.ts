@@ -104,6 +104,7 @@ export function parseNpmLock(text: string): LockfileSnapshot {
   for (const [key, entry] of Object.entries(packages)) {
     if (!key.includes(NODE_MODULES)) {
       const importer = key === '' ? '.' : key
+      if (!snap.importers.has(importer)) snap.importers.set(importer, new Map())
       for (const importName of depNames(entry, DEP_FIELDS)) {
         const dep = resolvedDep(resolveInstall(packages, key, importName))
         if (dep) setImporterDep(snap, importer, importName, dep)

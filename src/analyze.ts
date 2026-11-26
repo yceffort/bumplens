@@ -3,7 +3,6 @@ import {
   collectEvidence,
   type PackageEvidence,
 } from './evidence.ts'
-import {runOk} from './exec.ts'
 import type {Language} from './i18n.ts'
 import {type LlmResult, parseLlmResponse} from './llm/parse.ts'
 import {buildPrompt, type EvidenceRef} from './llm/prompt.ts'
@@ -160,12 +159,6 @@ export interface RepoOptions {
   maxPackages: number
 }
 
-async function sha(cwd: string, ref: string): Promise<string> {
-  return (
-    await runOk('git', ['rev-parse', '--verify', `${ref}^{commit}`], {cwd})
-  ).trim()
-}
-
 /** Diffs the lockfile between `base` and the checked-out HEAD and analyzes every bump. */
 export async function analyzeRepo(opts: RepoOptions): Promise<Report> {
   const collected = await collectBumps({
@@ -178,8 +171,9 @@ export async function analyzeRepo(opts: RepoOptions): Promise<Report> {
       bumps: collected.bumps,
       skipped: collected.skipped,
       lockfile: collected.lockfile,
-      base: await sha(opts.cwd, opts.base),
-      head: await sha(opts.cwd, 'HEAD'),
+      // The commits collectBumps actually compared, not a second lookup that could move.
+      base: collected.baseSha,
+      head: collected.headSha,
     },
     {
       ctx: {

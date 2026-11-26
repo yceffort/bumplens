@@ -179,7 +179,7 @@ describe('renderMarkdown', () => {
       toOnly: [],
     }
     failing.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(400))
-    const md = renderMarkdown(report([failing]), {budget: 600})
+    const md = renderMarkdown(report([failing]), {budget: 1500})
     expect(md).not.toContain('<details>')
     expect(md).toContain('취약점 실패')
   })
@@ -210,6 +210,29 @@ describe('renderMarkdown', () => {
   it('shows sources that were turned off in the table', () => {
     const p = pkg('p', 'review')
     p.evidence.osv = {status: 'disabled', fromOnly: [], both: [], toOnly: []}
-    expect(renderMarkdown(report([p]), {budget: 300})).toContain('취약점 꺼짐')
+    expect(renderMarkdown(report([p]), {budget: 1200})).toContain('취약점 꺼짐')
+  })
+
+  it('keeps the whole comment, table included, within the budget', () => {
+    const many = Array.from({length: 100}, (_, i) => {
+      const p = pkg(`${'n'.repeat(200)}-${i}`, 'review')
+      p.bump = {...p.bump, from: '1'.repeat(200), to: '2'.repeat(200)}
+      return p
+    })
+    const md = renderMarkdown(report(many))
+    expect(md.length).toBeLessThanOrEqual(60_000)
+    expect(md).toMatch(/표에서 \d+행을 생략/)
+  })
+
+  it('neutralizes links in package-controlled text such as deprecation notes', () => {
+    const p = pkg('p', 'review')
+    p.evidence.registry = {
+      ...p.evidence.registry,
+      deprecated:
+        'see [notice](https://example.invalid) or https://example.invalid',
+    }
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toContain('](https://example.invalid')
+    expect(md).not.toContain('https://example.invalid')
   })
 })

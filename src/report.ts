@@ -18,25 +18,26 @@ const SEVERITY: Record<Verdict, number> = {
 
 /** Neutralizes HTML, @mentions and markdown emphasis in text from packages, upstream or the LLM. */
 export function escapeText(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/(^|[^\w.])@(?=[\w-])/g, '$1@\u200b')
-    .replace(/[*_`~|]/g, (ch) => `\\${ch}`)
-    .replace(/\r?\n/g, ' ')
+  return (
+    value
+      // Escape backslashes first, so text cannot pre-escape our escapes and restore syntax.
+      .replace(/\\/g, '\\\\')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/(^|[^\w.])@(?=[\w-])/g, '$1@\u200b')
+      // Emphasis, code, tables and link brackets: links come only from evidence refs.
+      .replace(/[*_`~|[\]]/g, (ch) => `\\${ch}`)
+      .replace(/(https?|ftp):\/\//gi, '$1:\u200b//')
+      .replace(/\bwww\./gi, 'www\u200b.')
+      .replace(/\r?\n/g, ' ')
+  )
 }
 
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  // Links come only from evidence refs: break markdown link syntax and URL autolinks in LLM text.
-  // Drop backslashes first so the LLM cannot pre-escape our escapes and restore link syntax.
-  const text2 = escapeText(text.replace(/\\/g, ''))
-    .replace(/[[\]]/g, (ch) => `\\${ch}`)
-    .replace(/(https?|ftp):\/\//gi, '$1:\u200b//')
-    .replace(/\bwww\./gi, 'www\u200b.')
-  return text2.replace(/\b[AIRUV]\d+\b/g, (id) => {
+  return escapeText(text).replace(/\b[AIRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
@@ -330,22 +331,27 @@ export function renderMarkdown(
       (b) => `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - |`,
     ),
   ]
-  const table =
-    rows.length === 0
-      ? []
-      : [
-          `| ${m.headers.join(' | ')} |`,
-          '|---|---|---|---|---|',
-          ...rows.slice(0, maxRows),
-        ]
-  if (rows.length > maxRows)
+  const footer = `<sub>bumplens, ${report.model ? `model: ${escapeText(report.model)}, ` : ''}${report.lockfile}, ${report.base.slice(0, 7)}..${report.head.slice(0, 7)}</sub>`
+  // The table counts against the budget too: keep rows while they fit, after header and footer.
+  const tableHead = [`| ${m.headers.join(' | ')} |`, '|---|---|---|---|---|']
+  let room =
+    budget - [...header, ...tableHead].join('\n').length - footer.length - 400
+  const shown: string[] = []
+  for (const row of rows.slice(0, maxRows)) {
+    if (row.length + 1 > room) break
+    room -= row.length + 1
+    shown.push(row)
+  }
+  const table = rows.length === 0 ? [] : [...tableHead, ...shown]
+  if (shown.length < rows.length) {
     table.push(
       '',
       m.omittedRows(
-        rows.length - maxRows,
+        rows.length - shown.length,
         opts.reportPath ?? 'bumplens-report.json',
       ),
     )
+  }
   if (report.skipped.length > 0) {
     table.push(
       '',
@@ -353,7 +359,6 @@ export function renderMarkdown(
     )
   }
 
-  const footer = `<sub>bumplens, ${report.model ? `model: ${escapeText(report.model)}, ` : ''}${report.lockfile}, ${report.base.slice(0, 7)}..${report.head.slice(0, 7)}</sub>`
   const parts = [...header, ...table, '']
   let used = parts.join('\n').length + footer.length + 200
   let omitted = 0

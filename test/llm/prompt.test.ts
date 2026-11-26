@@ -198,4 +198,64 @@ describe('buildPrompt', () => {
         .apiChanges[0]?.changes[0]?.name,
     ).toBe('run')
   })
+
+  it('offers only ids still in the prompt and falls back to a small payload', () => {
+    const issues = Array.from({length: 10}, (_, i) => ({
+      number: i,
+      title: `t${i}`,
+      state: 'open',
+      labels: [],
+      comments: 0,
+      url: `https://github.com/o/r/issues/${i}`,
+      body: 'b'.repeat(400),
+    }))
+    const trimmed = makeEvidence({
+      upstream: {
+        status: 'ok',
+        range: [],
+        later: [],
+        issuesStatus: 'ok',
+        issues,
+      },
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: Array.from({length: 20}, (_, i) => ({
+          path: `f${i}`,
+          patch: 'x'.repeat(3000),
+        })),
+      },
+      usage: {
+        status: 'ok',
+        total: 30,
+        specifiers: ['p'],
+        usedNames: ['run'],
+        usedBySpecifier: {p: ['run']},
+        sites: Array.from({length: 30}, (_, i) => ({
+          file: `s${i}.ts`,
+          line: 1,
+          specifier: 'p',
+          kind: 'import' as const,
+          imported: ['run'],
+          members: [],
+          snippet: Array.from({length: 12}, () => 'y'.repeat(190)),
+        })),
+      },
+    })
+    const {user, refs} = buildPrompt(trimmed, 'ko')
+    for (const id of refs.keys()) expect(user).toContain(`"id":"${id}"`)
+    const huge = makeEvidence({
+      registry: {
+        status: 'ok',
+        repositoryChanged: false,
+        later: [],
+        versions: [],
+        deprecated: 'd'.repeat(45_000),
+      },
+    })
+    const small = buildPrompt(huge, 'ko')
+    expect(small.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    expect(() => JSON.parse(small.user)).not.toThrow()
+  })
 })
