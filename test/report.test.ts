@@ -247,4 +247,18 @@ describe('renderMarkdown', () => {
     )
     expect(md.length).toBeLessThanOrEqual(60_000)
   })
+
+  it('trims LLM text so clipped sentences leave no trailing spaces', () => {
+    const p = pkg('p', 'review', {
+      llm: {
+        verdict: 'review',
+        headline: 'h',
+        diffSummary: [],
+        knownIssues: [],
+        impact: [],
+        recommendation: 'ends with a space ',
+      },
+    })
+    expect(renderMarkdown(report([p]))).toContain('\nends with a space\n')
+  })
 })

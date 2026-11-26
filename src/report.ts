@@ -38,7 +38,7 @@ export function escapeText(value: string): string {
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text).replace(/\b[AIRUV]\d+\b/g, (id) => {
+  return escapeText(text.trim()).replace(/\b[AIRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
