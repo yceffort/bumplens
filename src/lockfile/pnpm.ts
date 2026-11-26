@@ -1,0 +1,112 @@
+import {parseAllDocuments} from 'yaml'
+
+import {
+  type LockfileSnapshot,
+  type ResolvedDep,
+  UnsupportedLockfileError,
+} from '../types.ts'
+import {
+  addDependent,
+  addVersion,
+  DEP_FIELDS,
+  emptySnapshot,
+  isRegistryVersion,
+  setImporterDep,
+  splitNameVersion,
+} from './shared.ts'
+
+interface PnpmDoc {
+  lockfileVersion?: string | number
+  importers?: Record<string, Record<string, unknown>>
+  packages?: Record<
+    string,
+    {resolution?: {tarball?: string; type?: string}} | null
+  >
+  snapshots?: Record<string, Record<string, unknown> | null>
+}
+
+/** A `tarball` field alone is not enough: pnpm records it for registries with non-standard tarball URLs. */
+const NON_REGISTRY_TYPES = new Set(['git', 'directory'])
+
+function stripPeers(ref: string): string {
+  const paren = ref.indexOf('(')
+  return paren === -1 ? ref : ref.slice(0, paren)
+}
+
+/** Resolves a dependency reference (`1.2.3(peer@1)`, `alias@1.2.3`) to a registry package. */
+function resolveRef(depName: string, ref: string): ResolvedDep | null {
+  const value = stripPeers(ref)
+  if (value.startsWith('link:')) return null
+  const alias = splitNameVersion(value)
+  const resolved = alias ?? {name: depName, version: value}
+  return isRegistryVersion(resolved.version) ? resolved : null
+}
+
+function depEntries(
+  section: Record<string, unknown> | null | undefined,
+): [string, string][] {
+  if (!section) return []
+  const entries: [string, string][] = []
+  for (const field of DEP_FIELDS) {
+    const deps = section[field]
+    if (!deps || typeof deps !== 'object') continue
+    for (const [name, value] of Object.entries(deps)) {
+      const ref =
+        typeof value === 'string'
+          ? value
+          : (value as {version?: unknown} | null)?.version
+      if (typeof ref === 'string') entries.push([name, ref])
+    }
+  }
+  return entries
+}
+
+export function parsePnpmLock(text: string): LockfileSnapshot {
+  const docs = parseAllDocuments(text)
+  const last = Array.isArray(docs) ? docs.at(-1) : docs
+  if (last && last.errors.length > 0) {
+    throw new Error(
+      `pnpm-lock.yaml is not valid YAML: ${last.errors[0]!.message}`,
+    )
+  }
+  const doc = (last?.toJS() ?? {}) as PnpmDoc
+  const version = String(doc.lockfileVersion ?? '')
+  if (!version.startsWith('9')) {
+    throw new UnsupportedLockfileError(
+      `pnpm lockfileVersion ${version || '(missing)'} is not supported, only 9.x`,
+    )
+  }
+
+  const snap = emptySnapshot()
+
+  for (const [key, entry] of Object.entries(doc.packages ?? {})) {
+    const parsed = splitNameVersion(key)
+    if (!parsed) continue
+    if (
+      !isRegistryVersion(parsed.version) ||
+      NON_REGISTRY_TYPES.has(entry?.resolution?.type ?? '')
+    ) {
+      snap.unsupported.add(key)
+      continue
+    }
+    addVersion(snap, parsed.name, parsed.version)
+  }
+
+  for (const [importer, section] of Object.entries(doc.importers ?? {})) {
+    for (const [importName, ref] of depEntries(section)) {
+      const dep = resolveRef(importName, ref)
+      if (dep) setImporterDep(snap, importer, importName, dep)
+    }
+  }
+
+  for (const [key, section] of Object.entries(doc.snapshots ?? {})) {
+    const parent = splitNameVersion(stripPeers(key))
+    if (!parent || !isRegistryVersion(parent.version)) continue
+    for (const [name, ref] of depEntries(section)) {
+      const child = resolveRef(name, ref)
+      if (child) addDependent(snap, child, parent)
+    }
+  }
+
+  return snap
+}

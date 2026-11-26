@@ -1,0 +1,103 @@
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    configDependencies: {}
+
+packages: {}
+
+snapshots: {}
+
+---
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@babel/core':
+        specifier: ^7.28.0
+        version: 7.28.6
+      react-dom:
+        specifier: ^19.2.3
+        version: 19.2.3(react@19.2.3)
+      string-width-cjs:
+        specifier: npm:string-width@^4.2.0
+        version: string-width@4.2.3
+      shared:
+        specifier: workspace:*
+        version: link:packages/shared
+      gitdep:
+        specifier: github:acme/gitdep
+        version: https://codeload.github.com/acme/gitdep/tar.gz/abc123
+      private-pkg:
+        specifier: ^1.0.0
+        version: 1.0.0
+    devDependencies:
+      react:
+        specifier: ^19.2.3
+        version: 19.2.3
+
+  packages/shared:
+    dependencies:
+      string-width:
+        specifier: ^5.0.0
+        version: 5.1.2
+
+packages:
+
+  '@babel/core@7.28.6':
+    resolution: {integrity: sha512-a}
+
+  gitdep@https://codeload.github.com/acme/gitdep/tar.gz/abc123:
+    resolution: {tarball: https://codeload.github.com/acme/gitdep/tar.gz/abc123}
+    version: 1.0.0
+
+  private-pkg@1.0.0:
+    resolution: {integrity: sha512-p, tarball: https://npm.example.com/download/private-pkg/1.0.0}
+
+  react-dom@19.2.3:
+    resolution: {integrity: sha512-b}
+    peerDependencies:
+      react: ^19.2.3
+
+  react@19.2.3:
+    resolution: {integrity: sha512-c}
+
+  scheduler@0.27.0:
+    resolution: {integrity: sha512-d}
+
+  string-width@4.2.3:
+    resolution: {integrity: sha512-e}
+
+  string-width@5.1.2:
+    resolution: {integrity: sha512-f}
+
+snapshots:
+
+  '@babel/core@7.28.6': {}
+
+  gitdep@https://codeload.github.com/acme/gitdep/tar.gz/abc123: {}
+
+  react-dom@19.2.3(react@19.2.3):
+    dependencies:
+      react: 19.2.3
+      scheduler: 0.27.0
+
+  private-pkg@1.0.0: {}
+
+  react@19.2.3: {}
+
+  scheduler@0.27.0: {}
+
+  string-width@4.2.3: {}
+
+  string-width@5.1.2:
+    optionalDependencies:
+      strip-alias: strip-ansi@7.1.0
