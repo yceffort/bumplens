@@ -16,10 +16,13 @@ export interface OsvResult {
   both: Vuln[]
   /** In `to` only: introduced by this change. */
   toOnly: Vuln[]
+  /** How many vulnerabilities have details (summary, severity); the rest have only an id. */
+  detailed: number
 }
 
 const OSV_API = 'https://api.osv.dev/v1'
 const MAX_DETAILS = 10
+const TIMEOUT_MS = 30_000
 
 interface Query {
   package: {ecosystem: 'npm'; name: string}
@@ -36,6 +39,7 @@ async function post(
     method: 'POST',
     headers: {'content-type': 'application/json'},
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!response.ok) throw new Error(`OSV ${url} responded ${response.status}`)
   return response.json()
@@ -57,8 +61,11 @@ async function idsFor(
     const data = (await post(fetchImpl, `${OSV_API}/querybatch`, {
       queries: pending.map((p) => p.query),
     })) as {
-      results: {vulns?: {id: string}[]; next_page_token?: string}[]
+      results?: {vulns?: {id: string}[]; next_page_token?: string}[]
     }
+    // A short or missing result list would read as "no vulnerabilities" for the versions left out.
+    if (!Array.isArray(data.results) || data.results.length !== pending.length)
+      throw new Error('OSV querybatch returned a result list of the wrong size')
     const next: typeof pending = []
     data.results.forEach((result, i) => {
       const item = pending[i]!
@@ -78,7 +85,10 @@ async function detail(
   fetchImpl: typeof fetch,
   id: string,
 ): Promise<Partial<Vuln> | null> {
-  const response = await fetchImpl(`${OSV_API}/vulns/${encodeURIComponent(id)}`)
+  const response = await fetchImpl(
+    `${OSV_API}/vulns/${encodeURIComponent(id)}`,
+    {signal: AbortSignal.timeout(TIMEOUT_MS)},
+  )
   if (!response.ok) return null
   const data = (await response.json()) as {
     summary?: string
@@ -106,14 +116,20 @@ export async function queryOsv(
     const fromIds = from ? sets[0]! : new Set<string>()
     const toIds = to ? sets[from ? 1 : 0]! : new Set<string>()
     const all = [...new Set([...fromIds, ...toIds])].sort()
+    const toOnly = all.filter((id) => !fromIds.has(id) && toIds.has(id))
+    const fromOnly = all.filter((id) => fromIds.has(id) && !toIds.has(id))
+    const both = all.filter((id) => fromIds.has(id) && toIds.has(id))
     const details = new Map<string, Partial<Vuln>>()
     let detailFailed = false
+    // Details are capped, so spend them on what this change adds and removes before what stays.
     await Promise.all(
-      all.slice(0, MAX_DETAILS).map(async (id) => {
-        const found = await detail(fetchImpl, id).catch(() => null)
-        if (found) details.set(id, found)
-        else detailFailed = true
-      }),
+      [...toOnly, ...fromOnly, ...both]
+        .slice(0, MAX_DETAILS)
+        .map(async (id) => {
+          const found = await detail(fetchImpl, id).catch(() => null)
+          if (found) details.set(id, found)
+          else detailFailed = true
+        }),
     )
     const vuln = (id: string): Vuln => ({
       id,
@@ -124,11 +140,12 @@ export async function queryOsv(
     return {
       // The id sets decide the classification; a missing detail only loses the summary.
       status: detailFailed ? 'partial' : 'ok',
-      fromOnly: all.filter((id) => fromIds.has(id) && !toIds.has(id)).map(vuln),
-      both: all.filter((id) => fromIds.has(id) && toIds.has(id)).map(vuln),
-      toOnly: all.filter((id) => !fromIds.has(id) && toIds.has(id)).map(vuln),
+      fromOnly: fromOnly.map(vuln),
+      both: both.map(vuln),
+      toOnly: toOnly.map(vuln),
+      detailed: details.size,
     }
   } catch {
-    return {status: 'failed', fromOnly: [], both: [], toOnly: []}
+    return {status: 'failed', fromOnly: [], both: [], toOnly: [], detailed: 0}
   }
 }

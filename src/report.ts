@@ -1,20 +1,49 @@
 import type {PackageReport, Report} from './analyze.ts'
-import {MESSAGES, type Messages} from './i18n.ts'
+import type {ApiChange} from './diff/api.ts'
+import {realSpecifier} from './evidence.ts'
+import {MESSAGES, type Messages, type Severity, type VulnGroup} from './i18n.ts'
+import type {Vuln} from './issues/osv.ts'
 import type {EvidenceRef} from './llm/prompt.ts'
 import type {Bump} from './types.ts'
-import {type FloorReason, usedFor, type Verdict} from './verdict.ts'
+import type {UsageSite} from './usage.ts'
+import {
+  type BlockedSource,
+  type FloorReason,
+  usedFor,
+  type Verdict,
+} from './verdict.ts'
 
 export const MARKER = '<!-- bumplens -->'
 export const COMMENT_BUDGET = 60_000
 export const MAX_ROWS = 100
 const MAX_LIST = 10
 const MAX_ENTRY = 200
+const MAX_LEADS = 5
+const MAX_WHERE = 3
+const MAX_MEMBERS = 3
+const MAX_DECLARATION = 100
+const MAX_NAME = 100
+const WORD_BACKTRACK = 20
 
 const SEVERITY: Record<Verdict, number> = {
   risky: 0,
   review: 1,
   unknown: 2,
   safe: 3,
+}
+
+/** Floor reasons that set a `risky` floor; the others set `review`. */
+const RISKY_CODES = new Set<FloorReason['code']>([
+  'export-removed',
+  'vuln-introduced',
+])
+
+export interface RenderOptions {
+  budget?: number
+  maxRows?: number
+  reportPath?: string
+  /** Blob URL prefix for files in the analyzed commit, ending in `/`; usage sites link into it. */
+  codeUrl?: string
 }
 
 /** Neutralizes HTML, @mentions and markdown emphasis in text from packages, upstream or the LLM. */
@@ -44,24 +73,61 @@ function prose(text: string, refs: EvidenceRef[]): string {
   })
 }
 
-/** Escapes the package-controlled values a floor reason carries before they go into a sentence. */
+/** Text that goes inside a code span: markdown is inert there, but backticks, newlines and pipes are not. */
+function codeSafe(value: string): string {
+  return value
+    .replace(/`/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\|/g, '\\|')
+}
+
+function code(value: string): string {
+  return `\`${codeSafe(value)}\``
+}
+
+function html(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/**
+ * `<summary>` is raw HTML, where markdown is not read: our code spans become `<code>` and every part
+ * is HTML-escaped, so a package value cannot close the tag or show markdown escapes.
+ */
+function summaryHtml(markdown: string): string {
+  return markdown
+    .split(/(`[^`]*`)/)
+    .map((part) =>
+      part.length >= 2 && part.startsWith('`') && part.endsWith('`')
+        ? `<code>${html(part.slice(1, -1).replace(/\\\|/g, '|'))}</code>`
+        : html(part),
+    )
+    .join('')
+}
+
+function clip(value: string, max: number): string {
+  const chars = Array.from(value)
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : value
+}
+
+/** Makes the package-controlled values a floor reason carries safe for the sentence they go into. */
 function safeReason(reason: FloorReason): FloorReason {
   switch (reason.code) {
     case 'export-removed':
     case 'export-changed':
-      return {...reason, name: escapeText(reason.name)}
+      return {...reason, name: codeSafe(clip(reason.name, MAX_NAME))}
     case 'entry-removed':
-      return {...reason, specifier: escapeText(reason.specifier)}
+      return {...reason, specifier: codeSafe(clip(reason.specifier, MAX_NAME))}
     case 'vuln-introduced':
     case 'vuln-remaining':
       return {...reason, ids: reason.ids.map(escapeText)}
     case 'deprecated':
-      return {...reason, message: escapeText(reason.message)}
+      return {...reason, message: escapeText(clip(reason.message, MAX_ENTRY))}
   }
-}
-
-function code(value: string): string {
-  return `\`${value.replace(/`/g, "'").replace(/\r?\n/g, ' ')}\``
 }
 
 function link(label: string, url?: string): string {
@@ -83,6 +149,140 @@ function capped<T>(items: T[], render: (item: T) => string): string[] {
   const lines = items.slice(0, MAX_LIST).map(render)
   if (items.length > MAX_LIST) lines.push(`  - … +${items.length - MAX_LIST}`)
   return lines
+}
+
+/** Encodes a repository path for a markdown link: parentheses too, which would end the destination. */
+export function encodePath(path: string): string {
+  return path
+    .split('/')
+    .map((segment) =>
+      encodeURIComponent(segment).replace(
+        /[()]/g,
+        (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
+    )
+    .join('/')
+}
+
+function siteLink(site: UsageSite, codeUrl?: string): string {
+  const label = code(`${site.file}:${site.line}`)
+  if (!codeUrl) return label
+  return `[${label}](${codeUrl}${encodePath(site.file)}#L${site.line})`
+}
+
+function where(sites: UsageSite[], m: Messages, codeUrl?: string): string {
+  if (sites.length === 0) return m.whereUnknown
+  const shown = sites.slice(0, MAX_WHERE).map((s) => siteLink(s, codeUrl))
+  if (sites.length > MAX_WHERE)
+    shown.push(m.whereMore(sites.length - MAX_WHERE))
+  return shown.join(', ')
+}
+
+/** Listed usage sites that reach `specifier` (a real package specifier) and, if given, use `name`. */
+function sitesFor(
+  p: PackageReport,
+  specifier: string,
+  name?: string,
+): UsageSite[] {
+  const e = p.evidence
+  return e.usage.sites.filter(
+    (s) =>
+      realSpecifier(s.specifier, e.bump.importNames, e.bump.name) ===
+        specifier &&
+      (name === undefined ||
+        s.imported.includes(name) ||
+        s.members.includes(name)),
+  )
+}
+
+function severityOf(v: Vuln): Severity {
+  const value = v.severity?.toUpperCase()
+  if (value === 'MEDIUM') return 'MODERATE'
+  return value === 'CRITICAL' ||
+    value === 'HIGH' ||
+    value === 'MODERATE' ||
+    value === 'LOW'
+    ? value
+    : 'unknown'
+}
+
+const SEVERITIES: Severity[] = [
+  'CRITICAL',
+  'HIGH',
+  'MODERATE',
+  'LOW',
+  'unknown',
+]
+
+function breakdown(list: Vuln[], m: Messages): string {
+  return SEVERITIES.map((level) => {
+    const count = list.filter((v) => severityOf(v) === level).length
+    return count > 0
+      ? `${level === 'unknown' ? m.severityUnknown : level} ${count}`
+      : ''
+  })
+    .filter(Boolean)
+    .join(', ')
+}
+
+interface Lead {
+  /** Where the verdict comes from. */
+  source: 'deterministic' | 'llm' | 'blocked' | 'none'
+  /** The strongest deterministic reason, shown whatever the source. */
+  reason?: FloorReason
+  /** Other deterministic reasons. */
+  more: number
+  blocked: BlockedSource[]
+}
+
+const levelOf = (r: FloorReason) =>
+  RISKY_CODES.has(r.code) ? 'risky' : 'review'
+
+/**
+ * What a non-safe verdict rests on: the strongest deterministic reason, the failed sources that
+ * ruled out safe, and whether the LLM rated higher than any deterministic reason.
+ */
+function leadOf(p: PackageReport): Lead | null {
+  if (p.verdict === 'safe') return null
+  const reason = p.reasons.find((r) => levelOf(r) === 'risky') ?? p.reasons[0]
+  const base = {
+    ...(reason ? {reason} : {}),
+    more: Math.max(0, p.reasons.length - 1),
+    blocked: p.safeBlocked,
+  }
+  if (p.verdict === 'unknown') return {source: 'none', ...base}
+  if (reason && levelOf(reason) === p.verdict)
+    return {source: 'deterministic', ...base}
+  // Failed collection is the source only when it is what lifted the LLM's safe to review.
+  if (
+    !reason &&
+    p.verdict === 'review' &&
+    p.safeBlocked.length > 0 &&
+    p.llm?.verdict === 'safe'
+  )
+    return {source: 'blocked', ...base}
+  return {source: 'llm', ...base}
+}
+
+function blockedNames(sources: BlockedSource[], m: Messages): string {
+  return sources.map((s) => m.sources[s]).join(', ')
+}
+
+function leadText(lead: Lead, m: Messages, short: boolean): string {
+  const reason = lead.reason
+    ? `${(short ? m.reasonShort : m.reason)(safeReason(lead.reason))}${lead.more > 0 ? m.more(lead.more) : ''}`
+    : null
+  const blocked = lead.blocked.length > 0 ? blockedNames(lead.blocked, m) : null
+  switch (lead.source) {
+    case 'deterministic':
+      return short ? (reason as string) : `${reason} (${m.sourceDeterministic})`
+    case 'llm':
+      return m.leadLlm(reason, blocked)
+    case 'blocked':
+      return m.leadBlocked(blocked as string)
+    case 'none':
+      return m.leadNone(blocked)
+  }
 }
 
 function sourceStatuses(p: PackageReport, m: Messages): [string, string][] {
@@ -126,9 +326,357 @@ function statusLine(p: PackageReport, m: Messages): string {
     .join(', ')}`
 }
 
-function facts(p: PackageReport, m: Messages): string[] {
+function signal(reason: FloorReason): string {
+  return RISKY_CODES.has(reason.code) ? '🔴' : '🟡'
+}
+
+/** One row per axis the user asked about: what changed, known issues, and our code. */
+function axes(p: PackageReport, m: Messages): string[] {
   const e = p.evidence
-  const out: string[] = []
+  const reasonsFor = (codes: FloorReason['code'][]) => {
+    const matching = p.reasons.filter((r) => codes.includes(r.code))
+    const shown = matching
+      .slice(0, MAX_WHERE)
+      .map((r) => `${signal(r)} ${m.reasonShort(safeReason(r))}`)
+    if (matching.length > MAX_WHERE)
+      shown.push(m.more(matching.length - MAX_WHERE).trim())
+    return shown
+  }
+  const blockedFor = (sources: BlockedSource[]) => {
+    const failed = p.safeBlocked.filter((s) => sources.includes(s))
+    return failed.length > 0
+      ? [`⚪ ${m.leadBlocked(blockedNames(failed, m))}`]
+      : []
+  }
+  const cell = (signals: string[]) =>
+    signals.length > 0 ? signals.join(', ') : m.noReason
+  const note = (source: string, status: string) =>
+    status === 'ok'
+      ? []
+      : [`${source} ${m.status[status as keyof Messages['status']]}`]
+
+  const diffScope: string[] = [...note(m.sources.tarball, e.tarball.status)]
+  if (e.files.status !== 'failed' && e.files.status !== 'disabled') {
+    diffScope.push(
+      m.filesScope(
+        e.files.files.length,
+        e.files.files.filter((f) => f.change === 'added').length,
+        e.files.files.filter((f) => f.change === 'removed').length,
+      ),
+    )
+  }
+  diffScope.push(...note(m.sources.files, e.files.status))
+  const apiParts = e.api.diffs.flatMap((d) =>
+    d.status === 'entry-removed'
+      ? [m.apiEntryRemoved(code(d.specifier), d.condition)]
+      : d.changes.length > 0
+        ? [m.apiScope(code(d.specifier), d.condition, d.changes.length)]
+        : [],
+  )
+  if (apiParts.length > 0) {
+    diffScope.push(...apiParts.slice(0, MAX_WHERE))
+    if (apiParts.length > MAX_WHERE)
+      diffScope.push(m.more(apiParts.length - MAX_WHERE).trim())
+  } else if (e.api.status === 'ok' || e.api.status === 'partial')
+    diffScope.push(
+      e.api.diffs.length > 0 && e.api.diffs.every((d) => d.status === 'none')
+        ? m.apiNoTypes
+        : m.apiNoChanges,
+    )
+  diffScope.push(...note(m.sources.api, e.api.status))
+  if (e.manifest.length > 0) diffScope.push(m.manifestScope(e.manifest.length))
+  if (e.files.excerpts.length > 0) {
+    diffScope.push(
+      m.excerptScope(
+        e.files.excerpts.reduce((n, x) => n + x.patch.length, 0),
+        e.files.excerpts.length,
+        p.llm ? p.promptExcerpts : undefined,
+      ),
+    )
+  }
+  const diffBlocked = blockedFor(['tarball', 'files', 'api'])
+
+  const osv = e.osv
+  const issuesScope: string[] = []
+  if (osv.status === 'ok' || osv.status === 'partial') {
+    const total = osv.fromOnly.length + osv.both.length + osv.toOnly.length
+    issuesScope.push(m.osvScope(total, osv.detailed, osv.fromOnly.length))
+  }
+  issuesScope.push(...note(m.sources.osv, osv.status))
+  if (e.upstream.issuesStatus === 'ok' || e.upstream.issuesStatus === 'partial')
+    issuesScope.push(m.issuesScope(e.upstream.issues.length))
+  issuesScope.push(...note(m.sources.issues, e.upstream.issuesStatus))
+  if (e.upstream.range.length > 0)
+    issuesScope.push(m.releasesScope(e.upstream.range.length))
+  issuesScope.push(...note(m.sources.upstream, e.upstream.status))
+  if (e.registry.status !== 'failed' && !e.registry.deprecated)
+    issuesScope.push(m.notDeprecated)
+  issuesScope.push(...note(m.sources.registry, e.registry.status))
+
+  let codeSignals: string[]
+  let codeScope: string[]
+  if (!e.bump.direct) {
+    codeSignals = [m.transitiveCode]
+    codeScope =
+      e.bump.dependents.length > 0
+        ? [
+            m.dependentsScope(
+              e.bump.dependents.slice(0, MAX_WHERE).map(code).join(', ') +
+                (e.bump.dependents.length > MAX_WHERE
+                  ? ` ${m.whereMore(e.bump.dependents.length - MAX_WHERE)}`
+                  : ''),
+            ),
+          ]
+        : []
+  } else {
+    codeSignals = [
+      ...reasonsFor(['export-removed', 'export-changed', 'entry-removed']),
+      ...blockedFor(['usage']),
+    ]
+    // Match the specifier as well as the name: `p/a` changing `run` says nothing about `p/b`.
+    const changes = usedChanges(p)
+    const hits = e.usage.sites.filter((s) => {
+      const spec = realSpecifier(s.specifier, e.bump.importNames, e.bump.name)
+      return changes.some(
+        (c) =>
+          c.specifier === spec &&
+          (s.imported.includes(c.change.name) ||
+            s.members.includes(c.change.name)),
+      )
+    }).length
+    codeScope =
+      e.usage.status === 'disabled'
+        ? [`${m.sources.usage} ${m.status.disabled}`]
+        : [
+            m.codeScope(
+              e.usage.total,
+              e.usage.sites.length,
+              new Set(e.usage.sites.map((s) => s.file)).size,
+              hits,
+            ),
+            ...note(m.sources.usage, e.usage.status),
+          ]
+  }
+
+  const row = (axis: string, signals: string[], scope: string[]) =>
+    `| ${axis} | ${cell(signals)} | ${scope.length > 0 ? scope.join(', ') : '-'} |`
+  return [
+    `| ${m.axisHeaders.join(' | ')} |`,
+    '|---|---|---|',
+    row(
+      m.axes.diff,
+      diffBlocked.length > 0 ? diffBlocked : [m.notUsedForVerdict],
+      diffScope,
+    ),
+    row(
+      m.axes.issues,
+      [
+        ...reasonsFor(['vuln-introduced', 'vuln-remaining', 'deprecated']),
+        ...blockedFor(['osv']),
+      ],
+      issuesScope,
+    ),
+    row(m.axes.code, codeSignals, codeScope),
+  ]
+}
+
+/** Before and after, cut from just ahead of where they first differ so long declarations stay comparable. */
+function beforeAfter(before: string, after: string): string {
+  const a = Array.from(before.replace(/\s+/g, ' ').trim())
+  const b = Array.from(after.replace(/\s+/g, ' ').trim())
+  let same = 0
+  while (same < a.length && same < b.length && a[same] === b[same]) same++
+  let start = Math.max(0, same - Math.floor(MAX_DECLARATION / 3))
+  // Begin at a word so the cut reads as code, but never move back so far that the difference falls
+  // outside the excerpt: a long token without spaces keeps the plain cut.
+  const space = start > 0 ? a.lastIndexOf(' ', start) : -1
+  if (space >= start - WORD_BACKTRACK) start = space + 1
+  const cut = (chars: string[]) =>
+    code(
+      `${start > 0 ? '…' : ''}${clip(chars.slice(start).join(''), MAX_DECLARATION)}`,
+    )
+  return `${cut(a)} → ${cut(b)}`
+}
+
+/** A declaration up to its body: `export type`, modifiers, type parameters and heritage. */
+function declarationHead(text: string): string {
+  return (text.replace(/\s+/g, ' ').split('{')[0] as string).trim()
+}
+
+function declaration(change: ApiChange, m: Messages): string {
+  if (change.members?.length) {
+    // Member changes do not show a change to the declaration itself, such as becoming type-only.
+    const heads =
+      change.before &&
+      change.after &&
+      declarationHead(change.before) !== declarationHead(change.after)
+        ? [
+            beforeAfter(
+              declarationHead(change.before),
+              declarationHead(change.after),
+            ),
+          ]
+        : []
+    const shown = change.members.slice(0, MAX_MEMBERS).map((member) => {
+      const name = `${code(clip(member.name, MAX_NAME))} ${m.memberKind[member.kind]}`
+      if (member.kind === 'changed' && member.before && member.after)
+        return `${name} (${beforeAfter(member.before, member.after)})`
+      // An added required member and an added optional one differ only in their declaration.
+      const text = member.kind === 'added' ? member.after : member.before
+      return text
+        ? `${name} (${code(clip(text.replace(/\s+/g, ' '), MAX_DECLARATION))})`
+        : name
+    })
+    if (change.members.length > MAX_MEMBERS)
+      shown.push(m.more(change.members.length - MAX_MEMBERS).trim())
+    return [...heads, ...shown].join(', ')
+  }
+  return change.before && change.after
+    ? beforeAfter(change.before, change.after)
+    : ''
+}
+
+interface UsedChange {
+  specifier: string
+  change: ApiChange
+  conditions: string[]
+}
+
+/**
+ * Removed or redeclared exports that our code uses, one entry per distinct change: the same change in
+ * the import and require conditions is merged, different ones are kept apart. Removals come first,
+ * then redeclarations, then changes only through referenced types.
+ */
+function usedChanges(p: PackageReport): UsedChange[] {
+  const e = p.evidence
+  if (!e.bump.direct || e.usage.status === 'disabled') return []
+  const byChange = new Map<string, UsedChange>()
+  for (const diff of e.api.diffs) {
+    const used = usedFor(e, diff.specifier)
+    if (!used) continue
+    for (const change of diff.changes) {
+      if (!used.has(change.name)) continue
+      if (change.kind !== 'removed' && change.kind !== 'changed') continue
+      const key = JSON.stringify([diff.specifier, change])
+      const seen = byChange.get(key)
+      if (seen) seen.conditions.push(diff.condition)
+      else
+        byChange.set(key, {
+          specifier: diff.specifier,
+          change,
+          conditions: [diff.condition],
+        })
+    }
+  }
+  const rank = (c: ApiChange) => (c.kind === 'removed' ? 0 : c.via ? 2 : 1)
+  return [...byChange.values()].sort((a, b) => rank(a.change) - rank(b.change))
+}
+
+/** Deterministic follow-ups: each floor reason turned into what to look at, with links to our code. */
+function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
+  const e = p.evidence
+  const api: string[] = []
+  for (const {change, specifier, conditions} of usedChanges(p)) {
+    const at = where(sitesFor(p, specifier, change.name), m, codeUrl)
+    const name = code(clip(change.name, MAX_NAME))
+    if (change.kind === 'removed')
+      api.push(
+        m.checkRemoved(
+          name,
+          conditions.join(', '),
+          change.before
+            ? code(clip(change.before.replace(/\s+/g, ' '), MAX_DECLARATION))
+            : '',
+          at,
+        ),
+      )
+    else if (change.via)
+      api.push(
+        m.checkVia(
+          name,
+          conditions.join(', '),
+          escapeText(
+            change.via.slice(0, MAX_WHERE).join(', ') +
+              (change.via.length > MAX_WHERE
+                ? m.more(change.via.length - MAX_WHERE)
+                : ''),
+          ),
+          at,
+        ),
+      )
+    else
+      api.push(
+        m.checkChanged(name, conditions.join(', '), declaration(change, m), at),
+      )
+  }
+  // Long API lists are capped on their own, so they never push vulnerabilities or failures out.
+  const out = api.slice(0, MAX_LIST)
+  if (api.length > MAX_LIST) out.push(`… +${api.length - MAX_LIST}`)
+  if (e.bump.direct && e.usage.status !== 'disabled') {
+    for (const r of p.reasons) {
+      if (r.code !== 'entry-removed') continue
+      out.push(
+        m.checkEntry(
+          code(clip(r.specifier, MAX_NAME)),
+          r.condition,
+          where(sitesFor(p, r.specifier), m, codeUrl),
+        ),
+      )
+    }
+  }
+  for (const v of e.osv.toOnly.slice(0, MAX_LIST)) {
+    out.push(
+      m.checkIntroduced(
+        `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}${v.summary ? `: ${escapeText(clip(v.summary, MAX_ENTRY))}` : ''}`,
+      ),
+    )
+  }
+  if (e.osv.toOnly.length > MAX_LIST)
+    out.push(`… +${e.osv.toOnly.length - MAX_LIST}`)
+
+  if (e.osv.both.length > 0)
+    out.push(m.checkRemaining(e.osv.both.length, breakdown(e.osv.both, m)))
+  if (e.registry.deprecated)
+    out.push(
+      m.checkDeprecated(escapeText(clip(e.registry.deprecated, MAX_ENTRY))),
+    )
+  for (const source of p.safeBlocked)
+    out.push(m.checkBlocked(m.sources[source]))
+  if (leadOf(p)?.source === 'llm') out.push(m.checkLlm)
+  return out.length > 0 ? out.map((line) => `- ${line}`) : [m.noChecks]
+}
+
+function severityTable(p: PackageReport, m: Messages): string[] {
+  const osv = p.evidence.osv
+  const groups: [VulnGroup, Vuln[]][] = [
+    ['introduced', osv.toOnly],
+    ['remaining', osv.both],
+    ['resolved', osv.fromOnly],
+  ]
+  const rows = groups
+    .filter(([, list]) => list.length > 0)
+    .map(
+      ([group, list]) =>
+        `| ${m.vulnGroup[group]} | ${SEVERITIES.map((level) => list.filter((v) => severityOf(v) === level).length).join(' | ')} |`,
+    )
+  if (rows.length === 0) return []
+  const total = osv.fromOnly.length + osv.both.length + osv.toOnly.length
+  return [
+    `- **${m.severityTitle}**`,
+    '',
+    `  | ${m.severityHeaders.join(' | ')} |`,
+    '  |---|---|---|---|---|---|',
+    ...rows.map((row) => `  ${row}`),
+    ...(osv.detailed < total
+      ? ['', `  ${m.severityNote(osv.detailed, total)}`]
+      : []),
+    '',
+  ]
+}
+
+function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
+  const e = p.evidence
+  const out: string[] = [statusLine(p, m), '']
   if (e.manifest.length > 0) {
     out.push(`- **${m.manifest}**`)
     out.push(
@@ -168,12 +716,12 @@ function facts(p: PackageReport, m: Messages): string[] {
   if (e.bump.direct) {
     if (e.usage.total === 0) out.push(`- ${m.usageNone}`)
     else {
-      out.push(`- **${m.usage(e.usage.sites.length, e.usage.total)}**`)
+      const shown = Math.min(e.usage.sites.length, MAX_LIST)
+      out.push(`- **${m.usage(shown, e.usage.total)}**`)
       out.push(
-        ...capped(
-          e.usage.sites,
-          (s) => `  - ${code(`${s.file}:${s.line}`)} ${code(s.specifier)}`,
-        ),
+        ...e.usage.sites
+          .slice(0, MAX_LIST)
+          .map((s) => `  - ${siteLink(s, codeUrl)} ${code(s.specifier)}`),
       )
     }
   } else if (e.bump.dependents.length > 0) {
@@ -181,10 +729,8 @@ function facts(p: PackageReport, m: Messages): string[] {
       `- **${m.dependents}**: ${e.bump.dependents.slice(0, MAX_LIST).map(code).join(', ')}`,
     )
   }
-  const vulns = (
-    title: string,
-    list: PackageReport['evidence']['osv']['both'],
-  ) => {
+  out.push(...severityTable(p, m))
+  const vulns = (title: string, list: Vuln[]) => {
     if (list.length === 0) return
     out.push(`- **${title}**`)
     out.push(
@@ -203,8 +749,9 @@ function facts(p: PackageReport, m: Messages): string[] {
   if (e.registry.ageDays !== undefined)
     out.push(`- ${m.published(e.registry.ageDays)}`)
   if (e.registry.later.length > 0) {
+    const shown = Math.min(e.registry.later.length, MAX_LIST)
     out.push(
-      `- **${m.laterVersions}**: ${e.registry.later
+      `- **${m.laterVersions(shown, e.registry.later.length)}**: ${e.registry.later
         .slice(0, MAX_LIST)
         .map((l) => code(l.version))
         .join(', ')}`,
@@ -229,7 +776,9 @@ function facts(p: PackageReport, m: Messages): string[] {
     )
   }
   const excerptChars = e.files.excerpts.reduce((n, x) => n + x.patch.length, 0)
-  out.push(`- ${m.diffExcerpt(excerptChars, e.files.omitted.length)}`)
+  out.push(
+    `- ${m.diffExcerpt(excerptChars, e.files.omitted.length, p.llm ? p.promptExcerpts : undefined)}`,
+  )
   return out
 }
 
@@ -244,6 +793,8 @@ function interpretation(p: PackageReport, m: Messages): string[] {
     return ref.location ? code(ref.location) : link(ref.label, ref.url)
   }
   const out = [
+    `**${m.headline}**: ${prose(p.llm.headline, p.refs)}`,
+    '',
     `#### ${m.summary}`,
     '',
     ...p.llm.diffSummary.map((s) => `- ${prose(s, p.refs)}`),
@@ -275,20 +826,36 @@ function interpretation(p: PackageReport, m: Messages): string[] {
   return out
 }
 
-function details(p: PackageReport, m: Messages): string {
-  const headline = p.llm ? ` ${prose(p.llm.headline, p.refs)}` : ''
+function details(
+  p: PackageReport,
+  m: Messages,
+  opts: {compact: boolean; codeUrl?: string; reportPath: string},
+): string {
+  const lead = leadOf(p)
   const lines = [
-    `<details><summary><b>${escapeText(p.bump.name)}</b> ${versions(p.bump)}: ${m.verdict[p.verdict]}.${headline}</summary>`,
+    `<details><summary><b>${html(p.bump.name)}</b> ${html(versions(p.bump))}: ${m.verdict[p.verdict]}${lead ? `, ${summaryHtml(leadText(lead, m, true))}` : ''}</summary>`,
     '',
-    statusLine(p, m),
+    ...axes(p, m),
+    '',
+    `### ${m.checks}`,
+    '',
+    ...checks(p, m, opts.codeUrl),
   ]
+  if (opts.compact) {
+    lines.push('', m.compactNote(opts.reportPath), '', '</details>')
+    return lines.join('\n')
+  }
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
     lines.push('', `### ${m.floor}`, '')
-    lines.push(...p.reasons.map((r) => `- ${m.reason(safeReason(r))}`))
+    lines.push(
+      ...capped(p.reasons, (r) => `- ${m.reason(safeReason(r))}`).map((l) =>
+        l.replace(/^ {2}/, ''),
+      ),
+    )
     lines.push(...p.safeBlocked.map((s) => `- ${m.blocked(s)}`))
     if (p.raised) lines.push(`- ${m.raised}`)
   }
-  lines.push('', `### ${m.facts}`, '', ...facts(p, m))
+  lines.push('', `### ${m.facts}`, '', ...facts(p, m, opts.codeUrl))
   lines.push('', `### ${m.interpretation}`, '', ...interpretation(p, m))
   if (p.evidence.warnings.length > 0) {
     lines.push(
@@ -304,13 +871,84 @@ function details(p: PackageReport, m: Messages): string {
   return lines.join('\n')
 }
 
+const ALERT: Record<Verdict | 'none', string> = {
+  risky: 'CAUTION',
+  review: 'WARNING',
+  unknown: 'WARNING',
+  safe: 'TIP',
+  none: 'NOTE',
+}
+
+/** The opening box: overall outcome, counts, and for each non-safe package what the verdict rests on. */
+function summaryBox(
+  packages: PackageReport[],
+  listed: number,
+  m: Messages,
+  leads: number,
+): string[] {
+  const worst = packages[0]?.verdict ?? 'none'
+  const byVerdict = (['risky', 'review', 'unknown', 'safe'] as const)
+    .map((v) => {
+      const count = packages.filter((p) => p.verdict === v).length
+      return count > 0 ? `${m.verdict[v]} ${count}` : ''
+    })
+    .filter(Boolean)
+    .join(', ')
+  // Across all analyzed packages, safe ones included: a clean security fix is the news there.
+  const total = (pick: (o: PackageReport['evidence']['osv']) => number) =>
+    packages.reduce(
+      (n, p) =>
+        n + (p.evidence.osv.status === 'disabled' ? 0 : pick(p.evidence.osv)),
+      0,
+    )
+  const resolved = total((o) => o.fromOnly.length)
+  const introduced = total((o) => o.toOnly.length)
+  const remaining = total((o) => o.both.length)
+  const overall =
+    resolved + introduced + remaining > 0
+      ? ` ${m.securityTotal(resolved, introduced, remaining)}`
+      : ''
+  const lines = [
+    `> [!${ALERT[worst]}]`,
+    `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}${overall}`,
+  ]
+  const flagged = packages.filter((p) => p.verdict !== 'safe')
+  if (flagged.length > 0) lines.push('>')
+  for (const p of flagged.slice(0, leads)) {
+    const lead = leadOf(p) as Lead
+    const osv = p.evidence.osv
+    const security =
+      osv.status !== 'disabled' &&
+      osv.fromOnly.length + osv.toOnly.length + osv.both.length > 0
+        ? ` ${m.security(osv.fromOnly.length, osv.toOnly.length, osv.both.length)}`
+        : ''
+    lines.push(
+      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}`,
+    )
+  }
+  if (flagged.length > leads)
+    lines.push(`> - ${m.moreInTable(flagged.length - leads)}`)
+  return lines
+}
+
+function guide(m: Messages): string {
+  return [
+    `<details><summary>${m.guideTitle}</summary>`,
+    '',
+    ...m.guide.map((line) => `- ${line}`),
+    '',
+    '</details>',
+  ].join('\n')
+}
+
 export function renderMarkdown(
   report: Report,
-  opts: {budget?: number; maxRows?: number; reportPath?: string} = {},
+  opts: RenderOptions = {},
 ): string {
   const m = MESSAGES[report.language]
   const budget = opts.budget ?? COMMENT_BUDGET
   const maxRows = opts.maxRows ?? MAX_ROWS
+  const reportPath = opts.reportPath ?? 'bumplens-report.json'
   const packages = [...report.packages].sort(
     (a, b) => SEVERITY[a.verdict] - SEVERITY[b.verdict],
   )
@@ -324,17 +962,23 @@ export function renderMarkdown(
   }
 
   const rows = [
-    ...packages.map(
-      (p) =>
-        `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${m.verdict[p.verdict]} | ${evidenceCell(p, m)} |`,
-    ),
+    ...packages.map((p) => {
+      const lead = leadOf(p)
+      return `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
+    }),
     ...report.listed.map(
-      (b) => `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - |`,
+      (b) =>
+        `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - | - |`,
     ),
   ]
-  const footer = `<sub>bumplens, ${report.model ? `model: ${escapeText(report.model)}, ` : ''}${report.lockfile}, ${report.base.slice(0, 7)}..${report.head.slice(0, 7)}</sub>`
-  // The table counts against the budget too: keep rows while they fit, after header and footer.
-  const tableHead = [`| ${m.headers.join(' | ')} |`, '|---|---|---|---|---|']
+  const generated = report.generatedAt
+    ? `, ${m.generated} ${report.generatedAt.slice(0, 16).replace('T', ' ')} UTC`
+    : ''
+  const footer = `<sub>bumplens, ${report.model ? `model: ${escapeText(report.model)}, ` : ''}${escapeText(report.lockfile)}, ${report.base.slice(0, 7)}..${report.head.slice(0, 7)}${generated}</sub>`
+  const tableHead = [
+    `| ${m.headers.join(' | ')} |`,
+    '|---|---|---|---|---|---|',
+  ]
   const skippedLine =
     report.skipped.length > 0
       ? `${m.unsupported}: ${report.skipped
@@ -342,12 +986,20 @@ export function renderMarkdown(
           .map((entry) => code(entry.slice(0, MAX_ENTRY)))
           .join(', ')}`
       : ''
-  let room =
-    budget -
-    [...header, ...tableHead].join('\n').length -
-    footer.length -
-    skippedLine.length -
+  const hint = ['>', `> ${m.guideHint}`]
+  const fixed =
+    [...header, ...tableHead, ...hint].join('\n').length +
+    footer.length +
+    skippedLine.length +
     400
+  // The box names at most MAX_LEADS packages, fewer when the budget is small; the table lists all.
+  let box: string[] = []
+  for (let leads = MAX_LEADS; leads >= 0; leads--) {
+    box = summaryBox(packages, report.listed.length, m, leads)
+    if (fixed + box.join('\n').length <= budget) break
+  }
+  // Then the table, row by row while rows fit.
+  let room = budget - fixed - box.join('\n').length
   const shown: string[] = []
   for (const row of rows.slice(0, maxRows)) {
     if (row.length + 1 > room) break
@@ -356,29 +1008,44 @@ export function renderMarkdown(
   }
   const table = rows.length === 0 ? [] : [...tableHead, ...shown]
   if (shown.length < rows.length) {
-    table.push(
-      '',
-      m.omittedRows(
-        rows.length - shown.length,
-        opts.reportPath ?? 'bumplens-report.json',
-      ),
-    )
+    table.push('', m.omittedRows(rows.length - shown.length, reportPath))
   }
   if (skippedLine) table.push('', skippedLine)
 
-  const parts = [...header, ...table, '']
-  let used = parts.join('\n').length + footer.length + 200
-  let omitted = 0
-  for (const p of packages) {
-    const block = details(p, m)
-    if (used + block.length + 2 > budget) {
-      omitted++
-      continue
-    }
-    used += block.length + 2
-    parts.push(block, '')
+  let used =
+    [...header, ...box, ...hint, '', ...table, ''].join('\n').length +
+    footer.length +
+    200
+  // Reasons and checks of as many packages as possible come before the long lists of any: place the
+  // compact form of each in verdict order, then the guide, then upgrade to full details while room
+  // remains.
+  const shared = {
+    reportPath,
+    ...(opts.codeUrl ? {codeUrl: opts.codeUrl} : {}),
   }
+  const placed: {p: PackageReport; block: string}[] = []
+  for (const p of packages) {
+    const block = details(p, m, {compact: true, ...shared})
+    if (used + block.length + 2 > budget) continue
+    used += block.length + 2
+    placed.push({p, block})
+  }
+  let readme = guide(m)
+  if (used + readme.length + 2 > budget) readme = ''
+  else used += readme.length + 2
+  for (const item of placed) {
+    const full = details(item.p, m, {compact: false, ...shared})
+    const grow = full.length - item.block.length
+    if (used + grow > budget) continue
+    used += grow
+    item.block = full
+  }
+  // The hint points at the guide, so it goes only where the guide does.
+  const parts = [...header, ...box, ...(readme ? hint : []), '', ...table, '']
+  for (const {block} of placed) parts.push(block, '')
+  const omitted = packages.length - placed.length
   if (omitted > 0) parts.push(m.omittedDetails(omitted), '')
+  if (readme) parts.push(readme, '')
   parts.push(footer, '')
   return parts.join('\n')
 }

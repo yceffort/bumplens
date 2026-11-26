@@ -60,14 +60,26 @@ describe('floorFor', () => {
     expect(
       floorFor(
         evidence({
-          osv: {status: 'ok', fromOnly: [], both: [], toOnly: [vuln('A')]},
+          osv: {
+            status: 'ok',
+            fromOnly: [],
+            both: [],
+            toOnly: [vuln('A')],
+            detailed: 1,
+          },
         }),
       ).floor,
     ).toBe('risky')
     expect(
       floorFor(
         evidence({
-          osv: {status: 'ok', fromOnly: [], both: [vuln('B')], toOnly: []},
+          osv: {
+            status: 'ok',
+            fromOnly: [],
+            both: [vuln('B')],
+            toOnly: [],
+            detailed: 1,
+          },
         }),
       ).floor,
     ).toBe('review')
@@ -89,7 +101,15 @@ describe('floorFor', () => {
   it('blocks safe when core evidence failed', () => {
     expect(
       floorFor(
-        evidence({osv: {status: 'failed', fromOnly: [], both: [], toOnly: []}}),
+        evidence({
+          osv: {
+            status: 'failed',
+            fromOnly: [],
+            both: [],
+            toOnly: [],
+            detailed: 0,
+          },
+        }),
       ).safeBlocked,
     ).toEqual(['osv'])
   })

@@ -137,7 +137,7 @@ export function makeEvidence(
       usedNames: ['run'],
       usedBySpecifier: {p: ['run']},
     },
-    osv: {status: 'ok', fromOnly: [], both: [], toOnly: []},
+    osv: {status: 'ok', fromOnly: [], both: [], toOnly: [], detailed: 0},
     upstream: {
       status: 'ok',
       range: [],

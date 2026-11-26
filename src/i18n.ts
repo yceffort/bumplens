@@ -23,10 +23,13 @@ export const LANGUAGE_NAME: Record<Language, string> = {
   en: 'English',
 }
 
+export type Severity = 'CRITICAL' | 'HIGH' | 'MODERATE' | 'LOW' | 'unknown'
+export type VulnGroup = 'introduced' | 'remaining' | 'resolved'
+
 export interface Messages {
   title: string
   noChanges: string
-  headers: [string, string, string, string, string]
+  headers: [string, string, string, string, string, string]
   evidenceOk: string
   direct: string
   transitive: string
@@ -43,6 +46,80 @@ export interface Messages {
     upstream: string
     issues: string
   }
+  /** Opening sentence of the summary box, by the most severe verdict. */
+  lead: Record<Verdict | 'none', string>
+  counts: (analyzed: number, byVerdict: string, listed: number) => string
+  moreInTable: (count: number) => string
+  guideHint: string
+  sourceDeterministic: string
+  leadLlm: (reason: string | null, blocked: string | null) => string
+  leadBlocked: (sources: string) => string
+  leadNone: (blocked: string | null) => string
+  more: (count: number) => string
+  security: (resolved: number, introduced: number, remaining: number) => string
+  securityTotal: (
+    resolved: number,
+    introduced: number,
+    remaining: number,
+  ) => string
+  reasonShort: (reason: FloorReason) => string
+  axes: {diff: string; issues: string; code: string}
+  axisHeaders: [string, string, string]
+  notUsedForVerdict: string
+  noReason: string
+  transitiveCode: string
+  filesScope: (changed: number, added: number, removed: number) => string
+  apiScope: (specifier: string, condition: string, count: number) => string
+  apiEntryRemoved: (specifier: string, condition: string) => string
+  apiNoChanges: string
+  apiNoTypes: string
+  manifestScope: (count: number) => string
+  excerptScope: (chars: number, files: number, toLlm?: number) => string
+  osvScope: (total: number, detailed: number, resolved: number) => string
+  issuesScope: (count: number) => string
+  releasesScope: (count: number) => string
+  notDeprecated: string
+  codeScope: (
+    total: number,
+    sample: number,
+    files: number,
+    hits: number,
+  ) => string
+  dependentsScope: (list: string) => string
+  checks: string
+  noChecks: string
+  memberKind: Record<'added' | 'removed' | 'changed', string>
+  checkRemoved: (
+    name: string,
+    conditions: string,
+    before: string,
+    where: string,
+  ) => string
+  checkChanged: (
+    name: string,
+    conditions: string,
+    detail: string,
+    where: string,
+  ) => string
+  checkVia: (
+    name: string,
+    conditions: string,
+    via: string,
+    where: string,
+  ) => string
+  checkEntry: (specifier: string, condition: string, where: string) => string
+  checkIntroduced: (vuln: string) => string
+  checkRemaining: (count: number, breakdown: string) => string
+  checkDeprecated: (message: string) => string
+  checkBlocked: (source: string) => string
+  checkLlm: string
+  whereMore: (count: number) => string
+  whereUnknown: string
+  severityTitle: string
+  severityHeaders: [string, string, string, string, string, string]
+  severityUnknown: string
+  vulnGroup: Record<VulnGroup, string>
+  severityNote: (detailed: number, total: number) => string
   evidenceStatus: string
   facts: string
   interpretation: string
@@ -56,23 +133,27 @@ export interface Messages {
   vulnRemaining: string
   vulnIntroduced: string
   releasesInRange: string
-  laterVersions: string
+  laterVersions: (shown: number, total: number) => string
   issueCandidates: string
   deprecated: string
   published: (days: number) => string
   dependents: string
-  diffExcerpt: (chars: number, omitted: number) => string
+  diffExcerpt: (chars: number, omitted: number, toLlm?: number) => string
+  headline: string
   summary: string
   knownIssues: string
   impact: string
   recommendation: string
   llmFailed: string
   llmNone: string
-  notAnalyzed: string
   unsupported: string
+  compactNote: (path: string) => string
   omittedDetails: (count: number) => string
   omittedRows: (count: number, path: string) => string
   warnings: string
+  generated: string
+  guideTitle: string
+  guide: string[]
   reason: (reason: FloorReason) => string
   blocked: (source: BlockedSource) => string
 }
@@ -80,8 +161,8 @@ export interface Messages {
 const ko: Messages = {
   title: 'bumplens 의존성 변경 분석',
   noChanges: '의존성 버전 변경이 없습니다.',
-  headers: ['패키지', '버전', '구분', '판정', '근거'],
-  evidenceOk: '정상',
+  headers: ['패키지', '버전', '구분', '판정', '사유', '근거 수집'],
+  evidenceOk: '모두 수집됨',
   direct: '직접',
   transitive: '전이',
   kind: {
@@ -96,7 +177,7 @@ const ko: Messages = {
     risky: '🔴 위험',
     unknown: '⚪ 판정 없음',
   },
-  status: {ok: '정상', partial: '일부', failed: '실패', disabled: '꺼짐'},
+  status: {ok: '수집됨', partial: '일부만', failed: '실패', disabled: '꺼짐'},
   sources: {
     tarball: '배포물',
     files: '파일 diff',
@@ -107,7 +188,107 @@ const ko: Messages = {
     upstream: 'release',
     issues: '이슈',
   },
-  evidenceStatus: '근거 상태',
+  lead: {
+    risky: '머지 전에 확인이 필요한 위험 변경이 있습니다.',
+    review: '사람이 검토할 항목이 있는 변경이 있습니다.',
+    unknown: '판정할 근거가 부족한 변경이 있습니다.',
+    safe: '수집한 근거에서 위험 신호를 찾지 못했습니다. 안전을 보증하지는 않습니다.',
+    none: '분석한 패키지가 없습니다.',
+  },
+  counts: (analyzed, byVerdict, listed) =>
+    [
+      analyzed > 0 ? `분석 ${analyzed}개: ${byVerdict}.` : '',
+      listed > 0 ? `분석하지 않은 변경 ${listed}개.` : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  moreInTable: (count) => `나머지 ${count}개는 아래 표를 보세요.`,
+  guideHint: '판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.',
+  sourceDeterministic: '결정론적 규칙',
+  leadLlm: (reason, blocked) =>
+    `${reason ? `LLM 판정, 결정론적 사유는 ${reason}` : 'LLM 판정 (결정론적 사유 없음)'}${blocked ? `, 수집 실패: ${blocked}` : ''}`,
+  leadBlocked: (sources) => `수집 실패로 안전 판정 불가: ${sources}`,
+  leadNone: (blocked) =>
+    blocked
+      ? `판정 근거 없음, 수집 실패: ${blocked}`
+      : 'LLM과 결정론적 규칙 모두 판정하지 못함',
+  more: (count) => ` 외 ${count}건`,
+  security: (resolved, introduced, remaining) =>
+    `보안 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
+  securityTotal: (resolved, introduced, remaining) =>
+    `전체 취약점 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
+  reasonShort: (r) => {
+    switch (r.code) {
+      case 'export-removed':
+        return `쓰는 \`${r.name}\` 제거`
+      case 'export-changed':
+        return `쓰는 \`${r.name}\` 선언 변경`
+      case 'entry-removed':
+        return `\`${r.specifier}\` 타입 entry 사라짐`
+      case 'vuln-introduced':
+        return `새 취약점 ${r.ids.length}건`
+      case 'vuln-remaining':
+        return `남는 취약점 ${r.ids.length}건`
+      case 'deprecated':
+        return '대상 버전 deprecated'
+    }
+  },
+  axes: {diff: '📦 변경 내용', issues: '🛡️ 알려진 이슈', code: '🎯 우리 코드'},
+  axisHeaders: ['축', '판정 근거', '수집한 범위'],
+  notUsedForVerdict: '판정에 직접 쓰지 않음 (LLM 해석 참고)',
+  noReason: '없음',
+  transitiveCode: '전이 의존성이라 사용처를 보지 않음',
+  filesScope: (changed, added, removed) =>
+    `파일 ${changed}개 변경 (추가 ${added}, 삭제 ${removed})`,
+  apiScope: (specifier, condition, count) =>
+    `API ${specifier} ${condition} 조건 ${count}개 변경`,
+  apiEntryRemoved: (specifier, condition) =>
+    `API ${specifier} ${condition} 조건 타입 entry 사라짐`,
+  apiNoChanges: '공개 API 변경 없음',
+  apiNoTypes: '타입 선언이 없어 API 비교 안 함',
+  manifestScope: (count) => `package.json ${count}건`,
+  excerptScope: (chars, files, toLlm) =>
+    `diff 발췌 ${chars.toLocaleString('ko-KR')}자 (파일 ${files}개${toLlm === undefined ? '' : `, LLM에 ${toLlm}개 전달`})`,
+  osvScope: (total, detailed, resolved) =>
+    `OSV ID ${total}개 (상세 ${detailed}개 조회), 해소 ${resolved}`,
+  issuesScope: (count) => `upstream 이슈 후보 ${count}개 (확정 아님)`,
+  releasesScope: (count) => `범위 안 릴리즈 노트 ${count}개`,
+  notDeprecated: 'deprecated 아님',
+  codeScope: (total, sample, files, hits) =>
+    sample < total
+      ? `참조 지점 ${total}개 (보관한 ${sample}개 기준으로 파일 ${files}개, 바뀐 선언을 쓰는 지점 ${hits}개)`
+      : `참조 지점 ${total}개 (파일 ${files}개), 바뀐 선언을 쓰는 지점 ${hits}개`,
+  dependentsScope: (list) => `이 버전에 의존하는 패키지: ${list}`,
+  checks: '확인할 것',
+  noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
+  memberKind: {added: '추가', removed: '제거', changed: '변경'},
+  checkRemoved: (name, conditions, before, where) =>
+    `${name}이(가) 제거됐습니다 (${conditions})${before ? `. 이전 선언: ${before}` : ''}. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
+  checkChanged: (name, conditions, detail, where) =>
+    `${name} 선언이 바뀌었습니다 (${conditions})${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 타입 검사와 이 경로의 동작을 확인하세요.`,
+  checkVia: (name, conditions, via, where) =>
+    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다 (${conditions}). 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
+  checkEntry: (specifier, condition, where) =>
+    `${specifier}(${condition}) 타입 entry가 사라졌습니다. 쓰는 곳: ${where}. 빌드와 타입 검사를 확인하세요.`,
+  checkIntroduced: (vuln) =>
+    `새로 생기는 취약점 ${vuln}. 우리 사용 방식이 영향 조건에 해당하는지 확인하세요.`,
+  checkRemaining: (count, breakdown) =>
+    `이 버전에도 남는 취약점 ${count}개${breakdown ? ` (${breakdown})` : ''}는 이 변경으로 해소되지 않습니다.`,
+  checkDeprecated: (message) =>
+    `대상 버전이 deprecated입니다: ${message}. 다른 버전을 검토하세요.`,
+  checkBlocked: (source) =>
+    `${source} 수집이 실패했습니다. 다시 실행하거나 직접 확인하세요.`,
+  checkLlm:
+    'LLM이 결정론적 하한보다 높게 판정했습니다. 아래 LLM 해석의 근거를 확인하세요.',
+  whereMore: (count) => `외 ${count}곳`,
+  whereUnknown: '표시한 참조 지점 밖',
+  severityTitle: '취약점 심각도',
+  severityHeaders: ['구분', 'CRITICAL', 'HIGH', 'MODERATE', 'LOW', '미확인'],
+  severityUnknown: '미확인',
+  vulnGroup: {introduced: '신규', remaining: '남음', resolved: '해소'},
+  severityNote: (detailed, total) =>
+    `OSV ID 기준입니다. 상세는 ${total}개 중 ${detailed}개만 조회해 나머지는 심각도 미확인입니다.`,
+  evidenceStatus: '근거 수집',
   facts: '수집된 사실',
   interpretation: 'LLM 해석',
   floor: '판정 근거',
@@ -115,31 +296,49 @@ const ko: Messages = {
   manifest: 'package.json 변화',
   apiChanges: '공개 API 변화',
   usage: (shown, total) =>
-    shown < total ? `사용처 ${total}곳 (${shown}곳 표시)` : `사용처 ${total}곳`,
-  usageNone: '우리 코드에서 직접 사용하는 곳을 찾지 못했습니다.',
+    shown < total
+      ? `참조 지점 ${total}개 (${shown}개 표시)`
+      : `참조 지점 ${total}개`,
+  usageNone: '우리 코드에서 이 패키지를 참조하는 곳을 찾지 못했습니다.',
   vulnResolved: '이번 변경으로 벗어나는 취약점',
   vulnRemaining: '여전히 남는 취약점',
   vulnIntroduced: '이번 변경으로 새로 생기는 취약점',
   releasesInRange: '범위 안 릴리즈 노트',
-  laterVersions: '이후 버전',
+  laterVersions: (shown, total) =>
+    shown < total
+      ? `이후 버전 (전체 ${total}개 중 처음 ${shown}개)`
+      : '이후 버전',
   issueCandidates: '관련 이슈 후보',
   deprecated: '대상 버전 deprecated',
   published: (days) => `대상 버전 배포 후 ${days}일`,
   dependents: '이 버전에 의존하는 패키지',
-  diffExcerpt: (chars, omitted) =>
-    `diff 발췌 ${chars.toLocaleString('ko-KR')}자, 생략 ${omitted}개 파일`,
+  diffExcerpt: (chars, omitted, toLlm) =>
+    `diff 발췌 ${chars.toLocaleString('ko-KR')}자 수집, 생략 ${omitted}개 파일${toLlm === undefined ? '' : `, LLM에는 ${toLlm}개 파일 전달 (프롬프트 예산)`}`,
+  headline: '한 줄 요약',
   summary: '변경 요약',
   knownIssues: '알려진 이슈',
   impact: '우리 코드 영향',
   recommendation: '권장 조치',
   llmFailed: 'LLM 분석 실패',
   llmNone: 'LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.',
-  notAnalyzed: '분석하지 않은 변경',
   unsupported: '지원하지 않는 출처라 건너뜀',
+  compactNote: (path) =>
+    `댓글 길이 예산 때문에 수집된 사실과 LLM 해석을 생략했습니다. 전체 결과: \`${path}\``,
   omittedDetails: (count) => `예산을 넘어 상세 ${count}개를 생략했습니다.`,
   omittedRows: (count, path) =>
     `표에서 ${count}행을 생략했습니다. 전체 결과: \`${path}\``,
   warnings: '경고',
+  generated: '분석',
+  guideTitle: '이 리포트 읽는 법',
+  guide: [
+    '**판정**: ✅ 안전은 수집한 근거에서 위험 신호를 찾지 못했다는 뜻이며 안전을 보증하지 않습니다. 🟡 검토 필요는 사람이 확인할 항목이 있다는 뜻, 🔴 위험은 그대로 올리면 문제가 될 근거가 있다는 뜻, ⚪ 판정 없음은 판정할 근거가 없다는 뜻입니다.',
+    '**판정 규칙**: 결정론적 규칙(쓰는 export의 제거나 선언 변경, 쓰는 경로의 타입 entry 사라짐, 새로 생기거나 남는 취약점, deprecated)이 하한을 정합니다. 최종 판정은 이 하한보다 낮아지지 않습니다. 하한이 없으면 LLM 판정을 쓰고, 둘 다 없으면 판정 없음입니다. 배포물, 파일 diff, API, 사용처, 취약점 조회 중 하나라도 실패하면 안전 판정을 줄 수 없습니다.',
+    '**근거 수집**: 수집됨은 조회가 성공했다는 뜻이지 문제가 없다는 뜻이 아닙니다. 일부만은 결과 일부가 빠졌다는 뜻입니다.',
+    '**참조 지점**: git이 추적하는 JS, TS 파일에서 이 패키지를 가리키는 `import`, `export from`, `require()`, `import()` 문의 수입니다. 실제 실행 경로나 취약점 도달 가능성을 뜻하지 않습니다.',
+    '**취약점**: OSV ID 단위로 셉니다. 해소는 이번 변경으로 벗어나는 것, 남음은 두 버전 모두 해당하는 것, 신규는 대상 버전에만 해당하는 것입니다.',
+    '**이슈 후보**: 대상 버전이 언급된 upstream 이슈입니다. 그 버전의 결함으로 확인된 것이 아니고, closed가 해결을 뜻하지도 않습니다.',
+    '**LLM 해석**: 수집한 근거를 LLM이 읽고 쓴 추정입니다. 링크와 코드 위치는 bumplens가 근거 ID로 직접 만듭니다.',
+  ],
   reason: (r) => {
     switch (r.code) {
       case 'export-removed':
@@ -169,8 +368,8 @@ const ko: Messages = {
 const en: Messages = {
   title: 'bumplens dependency change analysis',
   noChanges: 'No dependency version changes.',
-  headers: ['Package', 'Version', 'Type', 'Verdict', 'Evidence'],
-  evidenceOk: 'ok',
+  headers: ['Package', 'Version', 'Type', 'Verdict', 'Reason', 'Evidence'],
+  evidenceOk: 'all collected',
   direct: 'direct',
   transitive: 'transitive',
   kind: {
@@ -185,7 +384,12 @@ const en: Messages = {
     risky: '🔴 risky',
     unknown: '⚪ unknown',
   },
-  status: {ok: 'ok', partial: 'partial', failed: 'failed', disabled: 'off'},
+  status: {
+    ok: 'collected',
+    partial: 'partial',
+    failed: 'failed',
+    disabled: 'off',
+  },
   sources: {
     tarball: 'tarball',
     files: 'file diff',
@@ -196,7 +400,117 @@ const en: Messages = {
     upstream: 'releases',
     issues: 'issues',
   },
-  evidenceStatus: 'Evidence status',
+  lead: {
+    risky: 'Some changes are risky and need a look before merging.',
+    review: 'Some changes have items a person should review.',
+    unknown: 'Some changes lack the evidence for a verdict.',
+    safe: 'No risk signal was found in the collected evidence. This is not a guarantee of safety.',
+    none: 'No package was analyzed.',
+  },
+  counts: (analyzed, byVerdict, listed) =>
+    [
+      analyzed > 0 ? `Analyzed ${analyzed}: ${byVerdict}.` : '',
+      listed > 0 ? `${listed} changes not analyzed.` : '',
+    ]
+      .filter(Boolean)
+      .join(' '),
+  moreInTable: (count) => `See the table below for the other ${count}.`,
+  guideHint:
+    'How verdicts are made is explained in "How to read this report" at the end.',
+  sourceDeterministic: 'deterministic rule',
+  leadLlm: (reason, blocked) =>
+    `${reason ? `LLM verdict; the deterministic reason is ${reason}` : 'LLM verdict (no deterministic reason)'}${blocked ? `, collection failed: ${blocked}` : ''}`,
+  leadBlocked: (sources) => `cannot be safe, collection failed: ${sources}`,
+  leadNone: (blocked) =>
+    blocked
+      ? `no verdict, collection failed: ${blocked}`
+      : 'neither the LLM nor the deterministic rules gave a verdict',
+  more: (count) => ` and ${count} more`,
+  security: (resolved, introduced, remaining) =>
+    `Security change: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
+  securityTotal: (resolved, introduced, remaining) =>
+    `Vulnerabilities overall: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
+  reasonShort: (r) => {
+    switch (r.code) {
+      case 'export-removed':
+        return `used \`${r.name}\` removed`
+      case 'export-changed':
+        return `used \`${r.name}\` changed`
+      case 'entry-removed':
+        return `\`${r.specifier}\` type entry gone`
+      case 'vuln-introduced':
+        return `${r.ids.length} new vulnerabilities`
+      case 'vuln-remaining':
+        return `${r.ids.length} remaining vulnerabilities`
+      case 'deprecated':
+        return 'target version deprecated'
+    }
+  },
+  axes: {
+    diff: '📦 What changed',
+    issues: '🛡️ Known issues',
+    code: '🎯 Our code',
+  },
+  axisHeaders: ['Area', 'Verdict signals', 'What was collected'],
+  notUsedForVerdict:
+    'not used for the verdict directly (see the LLM interpretation)',
+  noReason: 'none',
+  transitiveCode: 'transitive, so usage is not scanned',
+  filesScope: (changed, added, removed) =>
+    `${changed} files changed (${added} added, ${removed} removed)`,
+  apiScope: (specifier, condition, count) =>
+    `API ${specifier} ${condition}: ${count} changes`,
+  apiEntryRemoved: (specifier, condition) =>
+    `API ${specifier} ${condition}: type entry gone`,
+  apiNoChanges: 'no public API changes',
+  apiNoTypes: 'no type declarations, so the API was not compared',
+  manifestScope: (count) => `${count} package.json changes`,
+  excerptScope: (chars, files, toLlm) =>
+    `diff excerpts ${chars.toLocaleString('en-US')} chars (${files} files${toLlm === undefined ? '' : `, ${toLlm} given to the LLM`})`,
+  osvScope: (total, detailed, resolved) =>
+    `${total} OSV ids (${detailed} with details), ${resolved} resolved`,
+  issuesScope: (count) => `${count} upstream issue candidates (unconfirmed)`,
+  releasesScope: (count) => `${count} release notes in range`,
+  notDeprecated: 'not deprecated',
+  codeScope: (total, sample, files, hits) =>
+    sample < total
+      ? `${total} references (in the ${sample} kept: ${files} files, ${hits} use a changed declaration)`
+      : `${total} references (${files} files), ${hits} use a changed declaration`,
+  dependentsScope: (list) => `depended on by ${list}`,
+  checks: 'What to check',
+  noChecks: 'The deterministic rules found nothing to check.',
+  memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
+  checkRemoved: (name, conditions, before, where) =>
+    `${name} was removed (${conditions})${before ? `. It was declared as ${before}` : ''}. Used at ${where}. That code must change before this upgrade.`,
+  checkChanged: (name, conditions, detail, where) =>
+    `The declaration of ${name} changed (${conditions})${detail ? `: ${detail}` : ''}. Used at ${where}. Check type checking and the behavior of that path.`,
+  checkVia: (name, conditions, via, where) =>
+    `${name} is declared the same, but types it references (${via}) changed (${conditions}). Used at ${where}. Check the parts that use those types.`,
+  checkEntry: (specifier, condition, where) =>
+    `The type entry for ${specifier} (${condition}) is gone. Used at ${where}. Check the build and type checking.`,
+  checkIntroduced: (vuln) =>
+    `New vulnerability ${vuln}. Check whether our usage meets its conditions.`,
+  checkRemaining: (count, breakdown) =>
+    `${count} vulnerabilities${breakdown ? ` (${breakdown})` : ''} remain in this version; this change does not resolve them.`,
+  checkDeprecated: (message) =>
+    `The target version is deprecated: ${message}. Consider another version.`,
+  checkBlocked: (source) =>
+    `Collecting ${source} failed. Rerun or check it by hand.`,
+  checkLlm:
+    'The LLM rated this higher than the deterministic floor. Check the evidence in the LLM interpretation below.',
+  whereMore: (count) => `and ${count} more`,
+  whereUnknown: 'outside the listed references',
+  severityTitle: 'Vulnerability severity',
+  severityHeaders: ['Group', 'CRITICAL', 'HIGH', 'MODERATE', 'LOW', 'Unknown'],
+  severityUnknown: 'unknown',
+  vulnGroup: {
+    introduced: 'introduced',
+    remaining: 'remaining',
+    resolved: 'resolved',
+  },
+  severityNote: (detailed, total) =>
+    `Counted by OSV id. Details were fetched for ${detailed} of ${total}, so the rest have unknown severity.`,
+  evidenceStatus: 'Evidence collection',
   facts: 'Collected facts',
   interpretation: 'LLM interpretation',
   floor: 'Verdict floor',
@@ -205,33 +519,49 @@ const en: Messages = {
   apiChanges: 'Public API changes',
   usage: (shown, total) =>
     shown < total
-      ? `${total} usage sites (${shown} shown)`
-      : `${total} usage sites`,
-  usageNone: 'No direct usage found in our code.',
+      ? `${total} references (${shown} shown)`
+      : `${total} references`,
+  usageNone: 'No reference to this package was found in our code.',
   vulnResolved: 'Vulnerabilities this change moves out of',
   vulnRemaining: 'Vulnerabilities still present',
   vulnIntroduced: 'Vulnerabilities introduced by this change',
   releasesInRange: 'Release notes in range',
-  laterVersions: 'Later versions',
+  laterVersions: (shown, total) =>
+    shown < total
+      ? `Later versions (first ${shown} of ${total})`
+      : 'Later versions',
   issueCandidates: 'Related issue candidates',
   deprecated: 'Target version deprecated',
   published: (days) => `Target version published ${days} days ago`,
   dependents: 'Depended on by',
-  diffExcerpt: (chars, omitted) =>
-    `diff excerpts ${chars.toLocaleString('en-US')} chars, ${omitted} files omitted`,
+  diffExcerpt: (chars, omitted, toLlm) =>
+    `diff excerpts ${chars.toLocaleString('en-US')} chars collected, ${omitted} files omitted${toLlm === undefined ? '' : `, ${toLlm} files given to the LLM (prompt budget)`}`,
+  headline: 'In one line',
   summary: 'Changes',
   knownIssues: 'Known issues',
   impact: 'Impact on our code',
   recommendation: 'Recommendation',
   llmFailed: 'LLM analysis failed',
   llmNone: 'No LLM configured; the verdict uses deterministic evidence only.',
-  notAnalyzed: 'Not analyzed',
   unsupported: 'Skipped unsupported sources',
+  compactNote: (path) =>
+    `Collected facts and the LLM interpretation were left out to fit the comment. Full result: \`${path}\``,
   omittedDetails: (count) =>
     `${count} details omitted to stay within the comment budget.`,
   omittedRows: (count, path) =>
     `${count} rows omitted from the table. Full result: \`${path}\``,
   warnings: 'Warnings',
+  generated: 'analyzed',
+  guideTitle: 'How to read this report',
+  guide: [
+    '**Verdict**: ✅ safe means no risk signal was found in the collected evidence; it is not a guarantee. 🟡 review means there are items a person should check, 🔴 risky means there is evidence the upgrade will cause problems as is, and ⚪ unknown means there was nothing to base a verdict on.',
+    '**Rules**: deterministic rules (a used export removed or redeclared, the type entry of a used path gone, new or remaining vulnerabilities, deprecation) set a floor. The final verdict is never below that floor. Without a floor the LLM verdict is used, and with neither the verdict is unknown. If the tarball, file diff, API, usage or vulnerability lookup fails, the verdict cannot be safe.',
+    '**Evidence collection**: collected means the lookup succeeded, not that nothing is wrong. Partial means some results are missing.',
+    '**References**: the number of `import`, `export from`, `require()` and `import()` statements that point at this package in git-tracked JS and TS files. They do not mean the code runs or that a vulnerability is reachable.',
+    '**Vulnerabilities**: counted by OSV id. Resolved ones affect only the old version, remaining ones affect both, and introduced ones affect only the target version.',
+    '**Issue candidates**: upstream issues that mention the target version. They are not confirmed defects of that version, and closed does not mean fixed.',
+    '**LLM interpretation**: the LLM reading of the collected evidence, which includes guesses. Links and code locations are built by bumplens from evidence ids.',
+  ],
   reason: (r) => {
     switch (r.code) {
       case 'export-removed':

@@ -35,7 +35,13 @@ function truncate(text: string, max: number): string {
 export function buildPrompt(
   e: PackageEvidence,
   language: Language,
-): {system: string; user: string; refs: Map<string, EvidenceRef>} {
+): {
+  system: string
+  user: string
+  refs: Map<string, EvidenceRef>
+  /** Diff excerpts left in the prompt after shrinking to the budget. */
+  excerpts: number
+} {
   const refs = new Map<string, EvidenceRef>()
   const counters = {I: 0, V: 0, R: 0, U: 0, A: 0}
   const ref = (
@@ -305,5 +311,10 @@ export function buildPrompt(
     for (const item of items) visible.add(item.id)
   }
   for (const id of refs.keys()) if (!visible.has(id)) refs.delete(id)
-  return {system: system(language), user, refs}
+  return {
+    system: system(language),
+    user,
+    refs,
+    excerpts: payload === evidence ? evidence.diffExcerpts.length : 0,
+  }
 }

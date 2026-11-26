@@ -53,6 +53,7 @@ const disabledOsv: OsvResult = {
   fromOnly: [],
   both: [],
   toOnly: [],
+  detailed: 0,
 }
 const disabledUpstream: UpstreamResult = {
   status: 'disabled',
