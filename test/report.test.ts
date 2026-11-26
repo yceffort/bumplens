@@ -46,6 +46,9 @@ describe('escapeText', () => {
     expect(escapeText('<script>@team & co')).toBe(
       '&lt;script&gt;@​team &amp; co',
     )
+    expect(escapeText('axios@1.14.1 by @alice')).toBe(
+      'axios@1.14.1 by @\u200balice',
+    )
   })
 })
 

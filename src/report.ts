@@ -22,7 +22,7 @@ export function escapeText(value: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/@/g, '@​')
+    .replace(/(^|[^\w.])@(?=[\w-])/g, '$1@\u200b')
     .replace(/\r?\n/g, ' ')
 }
 
