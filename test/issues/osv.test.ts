@@ -98,6 +98,54 @@ describe('queryOsv', () => {
     expect(result.toOnly).toHaveLength(12)
     expect(calls.filter((c) => c.includes('/vulns/'))).toHaveLength(10)
     expect(result.toOnly.filter((v) => v.summary === undefined)).toHaveLength(2)
+    expect(result.detailed).toBe(10)
+  })
+
+  it('spends detail lookups on introduced and resolved ids before remaining ones', async () => {
+    const both = Array.from({length: 12}, (_, i) => `A${i}`)
+    const {fetch, calls} = fakeFetch((url, body) => {
+      if (url.endsWith('/querybatch')) {
+        const queries = (body as {queries: {version: string}[]}).queries
+        return {
+          json: {
+            results: queries.map((q) => ({
+              vulns: [...both, q.version === '1.0.0' ? 'Z-old' : 'Z-new'].map(
+                (id) => ({id}),
+              ),
+            })),
+          },
+        }
+      }
+      return {json: detail(url.split('/').pop()!)}
+    })
+    const result = await queryOsv('pkg', '1.0.0', '1.1.0', fetch)
+    const looked = calls
+      .filter((c) => c.includes('/vulns/'))
+      .map((c) => c.split('/').pop())
+    expect(looked).toContain('Z-new')
+    expect(looked).toContain('Z-old')
+    expect(result.toOnly[0]?.summary).toBe('Z-new summary')
+  })
+
+  it('fails rather than reading a short result list as no vulnerabilities', async () => {
+    for (const json of [{results: []}, {}, {results: [{vulns: []}]}]) {
+      const {fetch} = fakeFetch(() => ({json}))
+      const result = await queryOsv('pkg', '1.0.0', '1.1.0', fetch)
+      expect(result.status).toBe('failed')
+    }
+  })
+
+  it('gives every request a timeout', async () => {
+    const signals: (AbortSignal | null | undefined)[] = []
+    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal)
+      return String(input).endsWith('/querybatch')
+        ? Response.json({results: [{vulns: [{id: 'X'}]}]})
+        : Response.json(detail('X'))
+    }) as typeof fetch
+    await queryOsv('pkg', undefined, '1.0.0', impl)
+    expect(signals).toHaveLength(2)
+    for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal)
   })
 
   it('reports HTTP failures as failed', async () => {
