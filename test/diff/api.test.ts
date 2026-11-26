@@ -79,4 +79,40 @@ describe('diffApi', async () => {
       'entry-removed',
     ])
   })
+
+  it('tells same-named types in different files apart and follows import() types', async () => {
+    const [edge] = await diffApi({
+      name: 'edge',
+      dirA: fixture('edge-v1'),
+      dirB: fixture('edge-v2'),
+      specifiers: [],
+    })
+    const find = (name: string) => edge!.changes.find((c) => c.name === name)
+    expect(find('useA')).toBeUndefined()
+    expect(find('useB')).toMatchObject({kind: 'changed', via: ['Options']})
+    expect(find('inline')).toMatchObject({kind: 'changed', via: ['Config']})
+  })
+
+  it('does not call an export removed when it moved to an unresolved re-export', async () => {
+    const [edge] = await diffApi({
+      name: 'edge',
+      dirA: fixture('edge-v1'),
+      dirB: fixture('edge-v2'),
+      specifiers: [],
+    })
+    expect(edge!.changes.find((c) => c.name === 'Moved')?.kind).toBe('changed')
+    expect(edge!.unresolved).toEqual(['* from external-wild', 'Moved'])
+  })
+
+  it('compares the function behind export =', async () => {
+    const [cjs] = await diffApi({
+      name: 'cjs',
+      dirA: fixture('cjs-v1'),
+      dirB: fixture('cjs-v2'),
+      specifiers: [],
+    })
+    expect(cjs!.changes.map((c) => [c.name, c.kind])).toEqual([
+      ['default', 'changed'],
+    ])
+  })
 })

@@ -48,6 +48,7 @@ interface Surface {
   unresolved: string[]
 }
 
+const UNRESOLVED = '(re-exported from a module outside the package)'
 const MAX_REF_DEPTH = 3
 const MAX_REFS = 50
 
@@ -125,6 +126,7 @@ function collectRefs(
       if (ts.isTypeReferenceNode(node)) target = node.typeName
       else if (ts.isExpressionWithTypeArguments(node)) target = node.expression
       else if (ts.isTypeQueryNode(node)) target = node.exprName
+      else if (ts.isImportTypeNode(node)) target = node.qualifier
       if (target && refs.size < MAX_REFS) {
         let symbol = checker.getSymbolAtLocation(target)
         if (symbol && symbol.flags & ts.SymbolFlags.Alias)
@@ -135,7 +137,9 @@ function collectRefs(
             within(d.getSourceFile().fileName, root),
           )
           if (inside.length > 0) {
-            refs.set(symbol.name, inside.map(print).join('\n'))
+            // Same-named types in different files must not overwrite each other.
+            const file = relative(root, inside[0]!.getSourceFile().fileName)
+            refs.set(`${file}:${symbol.name}`, inside.map(print).join('\n'))
             next.push(...inside)
           }
         }
@@ -185,7 +189,31 @@ function surface(
       unresolved: [],
     }
     if (!moduleSymbol) return result
-    for (const symbol of checker.getExportsOfModule(moduleSymbol)) {
+    const exported: [string, ts.Symbol][] = checker
+      .getExportsOfModule(moduleSymbol)
+      .map((symbol) => [symbol.name, symbol])
+    // `export = fn` exposes fn itself, which getExportsOfModule leaves out; treat it as the default.
+    const exportEquals = moduleSymbol.exports?.get(
+      ts.InternalSymbolName.ExportEquals,
+    )
+    if (exportEquals && !exported.some(([name]) => name === 'default')) {
+      exported.push(['default', exportEquals])
+    }
+    for (const file of program.getSourceFiles()) {
+      if (!within(file.fileName, realRoot)) continue
+      for (const statement of file.statements) {
+        if (
+          ts.isExportDeclaration(statement) &&
+          !statement.exportClause &&
+          statement.moduleSpecifier &&
+          ts.isStringLiteral(statement.moduleSpecifier) &&
+          !checker.getSymbolAtLocation(statement.moduleSpecifier)
+        ) {
+          result.unresolved.push(`* from ${statement.moduleSpecifier.text}`)
+        }
+      }
+    }
+    for (const [name, symbol] of exported) {
       const target =
         symbol.flags & ts.SymbolFlags.Alias
           ? checker.getAliasedSymbol(symbol)
@@ -194,10 +222,10 @@ function surface(
         within(d.getSourceFile().fileName, realRoot),
       )
       if (checker.isUnknownSymbol(target) || decls.length === 0) {
-        result.unresolved.push(symbol.name)
+        result.unresolved.push(name)
         continue
       }
-      result.exports.set(symbol.name, {
+      result.exports.set(name, {
         text: decls.map(print).join('\n'),
         deprecated: decls.some(
           (d) => ts.getJSDocDeprecatedTag(d) !== undefined,
@@ -236,12 +264,22 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
   ].sort()) {
     const before = a.exports.get(name)
     const after = b.exports.get(name)
+    // A name that moved to (or from) a re-export we cannot resolve is a change we cannot verify,
+    // not a removal or an addition.
     if (!after) {
-      changes.push({name, kind: 'removed', before: before!.text})
+      changes.push(
+        b.unresolved.includes(name)
+          ? {name, kind: 'changed', before: before!.text, after: UNRESOLVED}
+          : {name, kind: 'removed', before: before!.text},
+      )
       continue
     }
     if (!before) {
-      changes.push({name, kind: 'added', after: after.text})
+      changes.push(
+        a.unresolved.includes(name)
+          ? {name, kind: 'changed', before: UNRESOLVED, after: after.text}
+          : {name, kind: 'added', after: after.text},
+      )
       continue
     }
     if (before.text !== after.text) {
@@ -259,6 +297,8 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
     } else {
       const via = [...new Set([...before.refs.keys(), ...after.refs.keys()])]
         .filter((ref) => before.refs.get(ref) !== after.refs.get(ref))
+        .map((ref) => ref.slice(ref.lastIndexOf(':') + 1))
+        .filter((ref, index, all) => all.indexOf(ref) === index)
         .sort()
       if (via.length > 0)
         changes.push({

@@ -1,4 +1,4 @@
-import {mkdirSync, readdirSync} from 'node:fs'
+import {mkdirSync, readdirSync, unlinkSync} from 'node:fs'
 import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -121,6 +121,13 @@ export async function extractPackage(
     target,
     '--no-same-owner',
   ])
+  // A tarball may carry symlinks that point outside the package; no later step should follow them.
+  for (const entry of readdirSync(target, {
+    withFileTypes: true,
+    recursive: true,
+  })) {
+    if (entry.isSymbolicLink()) unlinkSync(join(entry.parentPath, entry.name))
+  }
   const entries = readdirSync(target, {withFileTypes: true})
   const only = entries.length === 1 ? entries[0] : undefined
   return only?.isDirectory() ? join(target, only.name) : target

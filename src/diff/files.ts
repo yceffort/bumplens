@@ -10,6 +10,8 @@ export interface FileChange {
   binary: boolean
   sizeBefore: number
   sizeAfter: number
+  /** Lines present on only one side, a cheap stand-in for the size of the change. */
+  changedLines: number
 }
 
 export interface FileDiff {
@@ -33,6 +35,20 @@ function walk(root: string): Map<string, string> {
   }
   visit(root)
   return files
+}
+
+function changedLines(a: Buffer | undefined, b: Buffer | undefined): number {
+  const counts = new Map<string, number>()
+  for (const line of a?.toString('utf8').split('\n') ?? [])
+    counts.set(line, (counts.get(line) ?? 0) + 1)
+  let changed = 0
+  for (const line of b?.toString('utf8').split('\n') ?? []) {
+    const left = counts.get(line) ?? 0
+    if (left > 0) counts.set(line, left - 1)
+    else changed++
+  }
+  for (const left of counts.values()) changed += left
+  return changed
 }
 
 function isBinary(buffer: Buffer): boolean {
@@ -108,7 +124,8 @@ export async function diffFiles(
     files.push({
       path,
       change: !a ? 'added' : !b ? 'removed' : 'modified',
-      binary: isBinary(bufB ?? bufA!),
+      binary: [bufA, bufB].some((buf) => buf !== undefined && isBinary(buf)),
+      changedLines: changedLines(bufA, bufB),
       sizeBefore,
       sizeAfter,
     })
@@ -119,8 +136,7 @@ export async function diffFiles(
     .sort(
       (x, y) =>
         priority(x, opts.hints) - priority(y, opts.hints) ||
-        Math.abs(x.sizeAfter - x.sizeBefore) -
-          Math.abs(y.sizeAfter - y.sizeBefore) ||
+        x.changedLines - y.changedLines ||
         x.path.localeCompare(y.path),
     )
   const excerpts: FileDiff['excerpts'] = []

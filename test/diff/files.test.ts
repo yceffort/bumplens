@@ -57,10 +57,27 @@ describe('diffFiles', () => {
       'index.d.ts',
       'CHANGELOG.md',
       'lib/client.js',
-      'lib/other.js',
       'lib/gone.js',
       'lib/new.js',
+      'lib/other.js',
     ])
+  })
+
+  it('ranks by changed lines rather than size, and skips files binary on either side', async () => {
+    const lines = (n: number, c: string) =>
+      Array.from({length: n}, () => c).join('\n')
+    const x = tree({
+      'big.js': lines(100, 'a'),
+      'small.js': `${lines(99, 'a')}\nb`,
+      'was-bin.txt': Buffer.from([0, 1]),
+    })
+    const y = tree({
+      'big.js': lines(100, 'z'),
+      'small.js': `${lines(99, 'a')}\nbc`,
+      'was-bin.txt': 'text now\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts.map((e) => e.path)).toEqual(['small.js', 'big.js'])
   })
 
   it('keeps only added lines for changelogs and hides temp paths', async () => {

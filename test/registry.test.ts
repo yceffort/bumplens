@@ -105,6 +105,25 @@ describe('extractPackage', () => {
     )
   })
 
+  it('removes symlinks from the extracted package', async () => {
+    const src = mkdtempSync(join(tmpdir(), 'bumplens-src-'))
+    mkdirSync(join(src, 'package'))
+    writeFileSync(join(src, 'package/index.d.ts'), 'export {}\n')
+    await runOk('ln', ['-s', '/etc/hosts', join(src, 'package/evil.d.ts')])
+    await runOk('tar', ['-czf', join(src, 'x-1.0.0.tgz'), '-C', src, 'package'])
+    const dest = mkdtempSync(join(tmpdir(), 'bumplens-dest-'))
+    const {deps} = fakeNpm((args) => {
+      const target = args[args.indexOf('--pack-destination') + 1]!
+      writeFileSync(
+        join(target, 'x-1.0.0.tgz'),
+        readFileSync(join(src, 'x-1.0.0.tgz')),
+      )
+      return JSON.stringify([{filename: 'x-1.0.0.tgz', unpackedSize: 20}])
+    })
+    const dir = await extractPackage('x', '1.0.0', dest, deps)
+    expect(readdirSync(dir).sort()).toEqual(['index.d.ts'])
+  })
+
   it('refuses packages over the unpacked size limit', async () => {
     const dest = mkdtempSync(join(tmpdir(), 'bumplens-dest-'))
     const {deps} = fakeNpm(() =>
