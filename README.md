@@ -115,6 +115,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 
 - yarn, bun, npm lockfile v1 and pnpm lockfile v8 or older are not supported. Git, file and URL dependencies are listed as skipped.
 - pnpm `patchedDependencies` are not taken into account.
+- Dependency paths of transitive packages are computed per `name@version` in the lockfile. When one version is installed in several places with different dependencies (nested npm installs, pnpm peer variants), a path that does not exist can appear.
 - Packages from pnpm named registries (`foo@work:1.0.0`) are listed as skipped, because the npm CLI cannot be pointed at that registry safely.
 - Packages without bundled types get no API diff; the LLM falls back to the file diff.
 - Issue search results are candidates. A mention of the version does not prove the defect.
