@@ -152,16 +152,6 @@ export async function runAction(deps: ActionDeps): Promise<number> {
 
   const github = githubClient(env, token, fetchImpl)
   const repo = env.GITHUB_REPOSITORY ?? pr.base.repo.full_name
-  const current = (await github(
-    'GET',
-    `/repos/${repo}/pulls/${pr.number}`,
-  )) as {head: {sha: string}}
-  if (current.head.sha !== pr.head.sha) {
-    log(
-      'bumplens: the pull request head moved since this run started; not posting',
-    )
-    return 0
-  }
   let existing: Comment | undefined
   for (let page = 1; !existing; page++) {
     const comments = (await github(
@@ -177,18 +167,31 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     report.packages.length > 0 ||
     report.listed.length > 0 ||
     report.skipped.length > 0
+  if (!existing && !hasChanges) {
+    log('bumplens: no dependency version changes')
+    return 0
+  }
+  // Checked right before writing: a newer push makes this analysis stale.
+  const current = (await github(
+    'GET',
+    `/repos/${repo}/pulls/${pr.number}`,
+  )) as {head: {sha: string}}
+  if (current.head.sha !== pr.head.sha) {
+    log(
+      'bumplens: the pull request head moved since this run started; not posting',
+    )
+    return 0
+  }
   if (existing) {
     await github('PATCH', `/repos/${repo}/issues/comments/${existing.id}`, {
       body: markdown,
     })
     log(`bumplens: updated comment ${existing.id}`)
-  } else if (hasChanges) {
+  } else {
     await github('POST', `/repos/${repo}/issues/${pr.number}/comments`, {
       body: markdown,
     })
     log('bumplens: posted a new comment')
-  } else {
-    log('bumplens: no dependency version changes')
   }
   return 0
 }

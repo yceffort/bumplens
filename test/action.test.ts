@@ -28,6 +28,7 @@ let api = ''
 let calls: Call[] = []
 let comments: {id: number; body: string; user: {type: string}}[] = []
 let headSha = ''
+let moveHeadOnComments = false
 let repo = ''
 let base = ''
 let npm: ReturnType<typeof fakeNpm>
@@ -47,6 +48,7 @@ beforeAll(async () => {
       if (url.startsWith('/repos/o/r/pulls/7'))
         return res.end(JSON.stringify({head: {sha: headSha}}))
       if (url.startsWith('/repos/o/r/issues/7/comments?')) {
+        if (moveHeadOnComments) headSha = 'f'.repeat(40)
         const page = Number(new URL(url, 'http://x').searchParams.get('page'))
         return res.end(
           JSON.stringify(comments.slice((page - 1) * 100, page * 100)),
@@ -83,6 +85,7 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())))
 beforeEach(() => {
   calls = []
   comments = []
+  moveHeadOnComments = false
 })
 
 function env(
@@ -161,6 +164,19 @@ describe('runAction', () => {
     expect(calls.some((c) => c.method === 'POST' || c.method === 'PATCH')).toBe(
       false,
     )
+  })
+
+  it('does not post when the head moves while comments are read', async () => {
+    const original = headSha
+    moveHeadOnComments = true
+    try {
+      await runAction(deps(env({eventHead: original})))
+      expect(
+        calls.some((c) => c.method === 'POST' || c.method === 'PATCH'),
+      ).toBe(false)
+    } finally {
+      headSha = original
+    }
   })
 
   it('skips pull requests from forks', async () => {
