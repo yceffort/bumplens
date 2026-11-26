@@ -19,6 +19,12 @@ const files: Record<string, string> = {
   'src/dyn.mjs': "const {lazy} = await import('pkg/sub')\n",
   'src/reexport.ts': "export {thing} from 'pkg'\n",
   'src/other.ts': "import x from 'pkg-extra'\nimport y from 'not-pkg'\n",
+  'src/called.cjs': "const f = require('pkg')\nf()\n",
+  'src/shadow.ts':
+    "import * as q from 'pkg'\nq.real()\nfunction g(q: any) {\n  q.fake()\n}\n",
+  'src/destructure.ts':
+    "import * as r from 'pkg'\nconst {fromNs} = r\nfromNs()\n",
+  'src/alias.ts': "import {create as make} from 'pkg'\nmake()\n",
   'apps/web/page.tsx': "import {web} from 'pkg'\n",
   'apps/api/handler.ts': "import {api} from 'pkg'\n",
 }
@@ -74,6 +80,10 @@ describe('scanUsage', () => {
     })
     expect(usage.sites.some((s) => s.file === 'src/other.ts')).toBe(false)
     expect(usage.specifiers).toEqual(['pkg', 'pkg/sub'])
+    expect(byFile['src/called.cjs:1']?.imported).toEqual(['default'])
+    expect(byFile['src/shadow.ts:1']?.members).toEqual(['real'])
+    expect(byFile['src/destructure.ts:1']?.members).toEqual(['fromNs'])
+    expect(byFile['src/alias.ts:1']?.snippet).toEqual(['2: make()'])
     expect(usage.usedNames).toEqual([
       'Config',
       'alpha',
@@ -83,8 +93,10 @@ describe('scanUsage', () => {
       'default',
       'delta',
       'foo',
+      'fromNs',
       'gamma',
       'lazy',
+      'real',
       'thing',
     ])
   })
@@ -104,8 +116,9 @@ describe('scanUsage', () => {
 
   it('caps displayed sites but counts all of them', async () => {
     const big = mkdtempSync(join(tmpdir(), 'bumplens-usage-big-'))
-    for (let i = 0; i < 31; i++)
+    for (let i = 0; i < 30; i++)
       writeFileSync(join(big, `f${i}.ts`), "import 'pkg'\n")
+    writeFileSync(join(big, 'z-last.ts'), "import {onlyHere} from 'pkg/deep'\n")
     await runOk('git', ['init', '-q'], {cwd: big})
     await runOk('git', ['add', '.'], {cwd: big})
     const usage = await scanUsage({
@@ -116,6 +129,8 @@ describe('scanUsage', () => {
     })
     expect(usage.sites).toHaveLength(30)
     expect(usage.total).toBe(31)
+    expect(usage.usedNames).toEqual(['onlyHere'])
+    expect(usage.specifiers).toEqual(['pkg', 'pkg/deep'])
   })
 
   it('is disabled outside a git repository', async () => {
@@ -127,5 +142,39 @@ describe('scanUsage', () => {
       allImporters: ['.'],
     })
     expect(usage.status).toBe('disabled')
+  })
+
+  it('skips tracked symlinks', async () => {
+    const linked = mkdtempSync(join(tmpdir(), 'bumplens-usage-link-'))
+    writeFileSync(join(linked, 'real.ts'), "import {a} from 'pkg'\n")
+    await runOk('ln', ['-s', 'real.ts', join(linked, 'link.ts')], {cwd: linked})
+    await runOk('git', ['init', '-q'], {cwd: linked})
+    await runOk('git', ['add', '.'], {cwd: linked})
+    const usage = await scanUsage({
+      cwd: linked,
+      importNames: ['pkg'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites.map((s) => s.file)).toEqual(['real.ts'])
+  })
+
+  it('reports unreadable files as failed', async () => {
+    const locked = mkdtempSync(join(tmpdir(), 'bumplens-usage-locked-'))
+    writeFileSync(join(locked, 'a.ts'), "import {a} from 'pkg'\n")
+    await runOk('git', ['init', '-q'], {cwd: locked})
+    await runOk('git', ['add', '.'], {cwd: locked})
+    await runOk('chmod', ['000', join(locked, 'a.ts')])
+    try {
+      const usage = await scanUsage({
+        cwd: locked,
+        importNames: ['pkg'],
+        importers: ['.'],
+        allImporters: ['.'],
+      })
+      expect(usage.status).toBe('failed')
+    } finally {
+      await runOk('chmod', ['644', join(locked, 'a.ts')])
+    }
   })
 })

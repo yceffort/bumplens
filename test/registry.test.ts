@@ -224,4 +224,32 @@ describe('collectRegistry', () => {
       (await collectRegistry('pkg', undefined, '1.0.0', failing)).status,
     ).toBe('failed')
   })
+
+  it('is partial when the from version cannot be read, and sees a repository being added', async () => {
+    const missingFrom = fakeNpm((args) => {
+      if (args[1] === 'pkg') return JSON.stringify(meta)
+      if (args[1] === 'pkg@1.1.0') return JSON.stringify({version: '1.1.0'})
+      throw new Error('E404')
+    })
+    const partial = await collectRegistry('pkg', '1.0.0', '1.1.0', {
+      run: async (cmd, args, opts) => {
+        try {
+          return await missingFrom.deps.run(cmd, args, opts)
+        } catch {
+          return {stdout: '', stderr: 'E404', code: 1}
+        }
+      },
+    })
+    expect(partial.status).toBe('partial')
+    const added = fakeNpm((args) => {
+      if (args[1] === 'pkg') return JSON.stringify(meta)
+      if (args[1] === 'pkg@1.1.0')
+        return JSON.stringify({version: '1.1.0', repository: 'github:o/r'})
+      return JSON.stringify({version: '1.0.0'})
+    })
+    expect(
+      (await collectRegistry('pkg', '1.0.0', '1.1.0', added.deps))
+        .repositoryChanged,
+    ).toBe(true)
+  })
 })

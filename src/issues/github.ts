@@ -43,11 +43,22 @@ export function parseGithubRepo(
 ): {owner: string; repo: string} | null {
   if (!repository) return null
   const value = repository.trim()
-  const match =
-    /github\.com[/:]([^/]+)\/([^/#?]+?)(?:\.git)?(?:[/#?].*)?$/.exec(value) ??
-    /^github:([^/]+)\/([^/#?]+?)(?:\.git)?$/.exec(value) ??
+  const short =
+    /^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value) ??
+    /^github:([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value) ??
     /^([\w.-]+)\/([\w.-]+)$/.exec(value)
-  return match ? {owner: match[1]!, repo: match[2]!} : null
+  if (short) return {owner: short[1]!, repo: short[2]!}
+  let url: URL
+  try {
+    url = new URL(value.replace(/^git\+/, ''))
+  } catch {
+    return null
+  }
+  if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com')
+    return null
+  const [owner, repo] = url.pathname.replace(/^\/+/, '').split('/')
+  if (!owner || !repo) return null
+  return {owner, repo: repo.replace(/\.git$/, '')}
 }
 
 interface RawRelease {

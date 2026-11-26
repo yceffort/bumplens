@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs'
+import {lstatSync, readFileSync} from 'node:fs'
 import {join} from 'node:path'
 
 import ts from 'typescript'
@@ -29,8 +29,19 @@ export interface Usage {
 }
 
 export const MAX_SITES = 30
-const MAX_SNIPPET_LINES = 5
+/** Lines where a binding appears, plus the lines right after it for context. */
+const MAX_SNIPPET_LINES = 12
+const SNIPPET_CONTEXT = 2
 const SOURCE_EXTENSIONS = /\.(?:[cm]?[jt]s|[jt]sx)$/
+
+const BIND_OPTIONS: ts.CompilerOptions = {
+  allowJs: true,
+  noLib: true,
+  noResolve: true,
+  types: [],
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+}
 
 function under(file: string, dir: string): boolean {
   return file === dir || file.startsWith(`${dir}/`)
@@ -48,15 +59,22 @@ function inScope(
   )
 }
 
-interface PendingSite extends UsageSite {
-  locals: string[]
+function scriptKind(file: string): ts.ScriptKind {
+  if (file.endsWith('.tsx')) return ts.ScriptKind.TSX
+  if (file.endsWith('.jsx')) return ts.ScriptKind.JSX
+  if (/\.[cm]?ts$/.test(file)) return ts.ScriptKind.TS
+  return ts.ScriptKind.JS
 }
 
-function scanFile(
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Parses and binds one file on its own, so identifiers resolve to their declarations with scopes. */
+function bind(
   file: string,
   text: string,
-  matches: (spec: string) => boolean,
-): UsageSite[] {
+): {source: ts.SourceFile; checker: ts.TypeChecker} {
   const source = ts.createSourceFile(
     file,
     text,
@@ -64,6 +82,31 @@ function scanFile(
     true,
     scriptKind(file),
   )
+  const host = ts.createCompilerHost(BIND_OPTIONS)
+  host.getSourceFile = (name) => (name === file ? source : undefined)
+  host.fileExists = (name) => name === file
+  host.readFile = (name) => (name === file ? text : undefined)
+  const program = ts.createProgram({
+    rootNames: [file],
+    options: BIND_OPTIONS,
+    host,
+  })
+  return {source, checker: program.getTypeChecker()}
+}
+
+interface PendingSite extends UsageSite {
+  /** Namespace, default and `require()` bindings: member accesses and calls on them count as usage. */
+  owners: ts.Identifier[]
+  /** Every local binding, including named imports, used to pick snippet lines. */
+  bindings: string[]
+}
+
+function scanFile(
+  file: string,
+  text: string,
+  matches: (spec: string) => boolean,
+): UsageSite[] {
+  const {source, checker} = bind(file, text)
   const sites: PendingSite[] = []
   const lineOf = (node: ts.Node) =>
     source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
@@ -80,10 +123,18 @@ function scanFile(
       imported: [],
       members: [],
       snippet: [],
-      locals: [],
+      owners: [],
+      bindings: [],
     }
     sites.push(site)
     return site
+  }
+  const destructure = (pattern: ts.ObjectBindingPattern, site: PendingSite) => {
+    for (const element of pattern.elements) {
+      const key = element.propertyName ?? element.name
+      if (ts.isIdentifier(key)) site.members.push(key.text)
+      if (ts.isIdentifier(element.name)) site.bindings.push(element.name.text)
+    }
   }
 
   const bindRequireResult = (call: ts.Expression, site: PendingSite) => {
@@ -91,13 +142,10 @@ function scanFile(
     if (ts.isAwaitExpression(node.parent)) node = node.parent
     const parent = node.parent
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) {
-      if (ts.isObjectBindingPattern(parent.name)) {
-        for (const element of parent.name.elements) {
-          const key = element.propertyName ?? element.name
-          if (ts.isIdentifier(key)) site.members.push(key.text)
-        }
-      } else if (ts.isIdentifier(parent.name)) {
-        site.locals.push(parent.name.text)
+      if (ts.isObjectBindingPattern(parent.name)) destructure(parent.name, site)
+      else if (ts.isIdentifier(parent.name)) {
+        site.owners.push(parent.name)
+        site.bindings.push(parent.name.text)
       }
     } else if (
       ts.isPropertyAccessExpression(parent) &&
@@ -119,15 +167,19 @@ function scanFile(
       const clause = node.importClause
       if (clause?.name) {
         site.imported.push('default')
-        site.locals.push(clause.name.text)
+        site.owners.push(clause.name)
+        site.bindings.push(clause.name.text)
       }
-      const bindings = clause?.namedBindings
-      if (bindings && ts.isNamespaceImport(bindings)) {
+      const named = clause?.namedBindings
+      if (named && ts.isNamespaceImport(named)) {
         site.imported.push('*')
-        site.locals.push(bindings.name.text)
-      } else if (bindings) {
-        for (const element of bindings.elements)
+        site.owners.push(named.name)
+        site.bindings.push(named.name.text)
+      } else if (named) {
+        for (const element of named.elements) {
           site.imported.push((element.propertyName ?? element.name).text)
+          site.bindings.push(element.name.text)
+        }
       }
     } else if (
       ts.isExportDeclaration(node) &&
@@ -164,37 +216,67 @@ function scanFile(
   }
   visit(source)
 
-  const owner = new Map<string, PendingSite>()
-  for (const site of sites)
-    for (const local of site.locals) owner.set(local, site)
-  if (owner.size > 0) {
-    const collectMembers = (node: ts.Node) => {
-      if (
-        ts.isPropertyAccessExpression(node) &&
-        ts.isIdentifier(node.expression)
-      ) {
-        owner.get(node.expression.text)?.members.push(node.name.text)
-      }
-      ts.forEachChild(node, collectMembers)
+  // Resolve every later reference through the checker, so a parameter or local variable that
+  // shadows the binding is not mistaken for the package.
+  const owner = new Map<ts.Symbol, PendingSite>()
+  for (const site of sites) {
+    for (const id of site.owners) {
+      const symbol = checker.getSymbolAtLocation(id)
+      if (symbol) owner.set(symbol, site)
     }
-    collectMembers(source)
+  }
+  if (owner.size > 0) {
+    const siteOf = (node: ts.Expression) => {
+      if (!ts.isIdentifier(node)) return undefined
+      const symbol = checker.getSymbolAtLocation(node)
+      return symbol && owner.get(symbol)
+    }
+    const collect = (node: ts.Node) => {
+      if (ts.isPropertyAccessExpression(node))
+        siteOf(node.expression)?.members.push(node.name.text)
+      else if (
+        ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression)
+      ) {
+        siteOf(node.expression)?.members.push(node.argumentExpression.text)
+      } else if (ts.isCallExpression(node))
+        siteOf(node.expression)?.imported.push('default')
+      else if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        ts.isObjectBindingPattern(node.name)
+      ) {
+        const site = siteOf(node.initializer)
+        if (site) destructure(node.name, site)
+      }
+      ts.forEachChild(node, collect)
+    }
+    collect(source)
   }
 
   const lines = text.split('\n')
-  return sites.map(({locals, ...site}) => {
+  return sites.map(({owners: _owners, bindings, ...site}) => {
     const pattern =
-      locals.length > 0
-        ? new RegExp(`\\b(?:${locals.map(escapeRegExp).join('|')})\\b`)
+      bindings.length > 0
+        ? new RegExp(`\\b(?:${bindings.map(escapeRegExp).join('|')})\\b`)
         : null
-    const snippet = pattern
-      ? lines
-          .map((line, index) => ({line, number: index + 1}))
-          .filter(
-            ({line, number}) => number !== site.line && pattern.test(line),
-          )
-          .slice(0, MAX_SNIPPET_LINES)
-          .map(({line, number}) => `${number}: ${line.trim().slice(0, 200)}`)
-      : []
+    const picked = new Set<number>()
+    if (pattern) {
+      lines.forEach((line, index) => {
+        if (index + 1 === site.line || !pattern.test(line)) return
+        for (
+          let i = index;
+          i <= index + SNIPPET_CONTEXT && i < lines.length;
+          i++
+        ) {
+          if ((lines[i] ?? '').trim()) picked.add(i)
+        }
+      })
+    }
+    const snippet = [...picked]
+      .sort((a, b) => a - b)
+      .slice(0, MAX_SNIPPET_LINES)
+      .map((i) => `${i + 1}: ${(lines[i] ?? '').trim().slice(0, 200)}`)
     return {
       ...site,
       imported: [...new Set(site.imported)],
@@ -209,32 +291,32 @@ function scanFile(
   })
 }
 
-function scriptKind(file: string): ts.ScriptKind {
-  if (file.endsWith('.tsx')) return ts.ScriptKind.TSX
-  if (file.endsWith('.jsx')) return ts.ScriptKind.JSX
-  if (/\.[cm]?ts$/.test(file)) return ts.ScriptKind.TS
-  return ts.ScriptKind.JS
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 export async function scanUsage(opts: {
   cwd: string
   importNames: string[]
   importers: string[]
   allImporters: string[]
 }): Promise<Usage> {
-  const empty: Usage = {
-    status: 'disabled',
-    sites: [],
-    total: 0,
-    specifiers: [],
-    usedNames: [],
+  const result = (status: EvidenceStatus, all: UsageSite[] = []): Usage => {
+    const used = new Set<string>()
+    for (const site of all) {
+      for (const name of site.imported) if (name !== '*') used.add(name)
+      for (const member of site.members) used.add(member)
+    }
+    return {
+      status,
+      sites: all.slice(0, MAX_SITES),
+      total: all.length,
+      specifiers: [...new Set(all.map((s) => s.specifier))].sort(),
+      usedNames: [...used].sort(),
+    }
   }
   const listed = await run('git', ['ls-files', '-z'], {cwd: opts.cwd})
-  if (listed.code !== 0) return empty
+  if (listed.code !== 0) {
+    return result(
+      /not a git repository/i.test(listed.stderr) ? 'disabled' : 'failed',
+    )
+  }
   const matches = (spec: string) =>
     opts.importNames.some(
       (name) => spec === name || spec.startsWith(`${name}/`),
@@ -246,26 +328,19 @@ export async function scanUsage(opts: {
       !inScope(file, opts.importers, opts.allImporters)
     )
       continue
+    const path = join(opts.cwd, file)
     let text: string
     try {
-      text = readFileSync(join(opts.cwd, file), 'utf8')
-    } catch {
-      continue
+      // Tracked symlinks may point into another importer or outside the repository.
+      if (!lstatSync(path).isFile()) continue
+      text = readFileSync(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      return result('failed', all)
     }
     if (!opts.importNames.some((name) => text.includes(name))) continue
     all.push(...scanFile(file, text, matches))
   }
   all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-  const used = new Set<string>()
-  for (const site of all) {
-    for (const name of site.imported) if (name !== '*') used.add(name)
-    for (const member of site.members) used.add(member)
-  }
-  return {
-    status: 'ok',
-    sites: all.slice(0, MAX_SITES),
-    total: all.length,
-    specifiers: [...new Set(all.map((s) => s.specifier))].sort(),
-    usedNames: [...used].sort(),
-  }
+  return result('ok', all)
 }

@@ -55,6 +55,10 @@ describe('parseGithubRepo', () => {
   })
 
   it('ignores other hosts', () => {
+    expect(parseGithubRepo('https://notgithub.com/o/r')).toBeNull()
+    expect(
+      parseGithubRepo('https://mirror.example.com/mirrors/github.com/o/r'),
+    ).toBeNull()
     expect(parseGithubRepo('https://gitlab.com/a/b')).toBeNull()
     expect(parseGithubRepo(undefined)).toBeNull()
   })
@@ -214,5 +218,31 @@ describe('fetchUpstream', () => {
   it('is disabled without a GitHub repository', async () => {
     const result = await fetchUpstream({name: 'pkg', to: '1.0.0', versions})
     expect(result.status).toBe('disabled')
+  })
+
+  it('reads up to three pages of releases', async () => {
+    clearReleaseCache()
+    const pages: number[] = []
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/releases')) {
+        const page = Number(url.searchParams.get('page'))
+        pages.push(page)
+        const tags = Array.from({length: 100}, (_, i) => `v0.${page}.${i}`)
+        if (page === 3) tags[0] = 'v1.1.0'
+        return Response.json(tags.map((t) => release(t)))
+      }
+      return Response.json({items: [], incomplete_results: false})
+    }) as typeof fetch
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions: [...versions],
+      fetchImpl,
+    })
+    expect(pages).toEqual([1, 2, 3])
+    expect(result.range.map((r) => r.version)).toEqual(['1.1.0'])
   })
 })

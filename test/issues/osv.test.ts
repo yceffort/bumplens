@@ -106,4 +106,25 @@ describe('queryOsv', () => {
       'failed',
     )
   })
+
+  it('prefers database_specific.severity and marks failed details as partial', async () => {
+    const {fetch} = fakeFetch((url) => {
+      if (url.endsWith('/querybatch'))
+        return {json: {results: [{vulns: [{id: 'A'}, {id: 'B'}]}]}}
+      if (url.endsWith('/A'))
+        return {
+          json: detail('A', {
+            database_specific: {severity: 'HIGH'},
+            severity: [{score: 'CVSS:3.1/X'}],
+          }),
+        }
+      return {status: 500, json: {}}
+    })
+    const result = await queryOsv('pkg', undefined, '1.0.0', fetch)
+    expect(result.status).toBe('partial')
+    expect(result.toOnly.map((v) => [v.id, v.severity])).toEqual([
+      ['A', 'HIGH'],
+      ['B', undefined],
+    ])
+  })
 })

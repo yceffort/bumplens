@@ -167,10 +167,9 @@ export async function collectRegistry(
     const [meta, target, previous] = await Promise.all([
       fetchPackageMeta(name, deps),
       fetchVersionMeta(name, to, deps),
-      from
-        ? fetchVersionMeta(name, from, deps).catch(() => undefined)
-        : undefined,
+      from ? fetchVersionMeta(name, from, deps).catch(() => null) : undefined,
     ])
+    // null: the from version could not be read, so a repository change cannot be ruled out.
     const toPublishedAt = meta.time[to]
     const later = meta.versions
       .filter(
@@ -186,13 +185,11 @@ export async function collectRegistry(
         ...(meta.time[version] ? {publishedAt: meta.time[version]} : {}),
       }))
     return {
-      status: 'ok',
+      status: previous === null ? 'partial' : 'ok',
       ...(target.deprecated ? {deprecated: target.deprecated} : {}),
       ...(target.repository ? {repository: target.repository} : {}),
       repositoryChanged: Boolean(
-        previous?.repository &&
-        target.repository &&
-        previous.repository !== target.repository,
+        previous && previous.repository !== target.repository,
       ),
       ...(toPublishedAt
         ? {

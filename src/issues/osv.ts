@@ -77,9 +77,9 @@ async function idsFor(
 async function detail(
   fetchImpl: typeof fetch,
   id: string,
-): Promise<Partial<Vuln>> {
+): Promise<Partial<Vuln> | null> {
   const response = await fetchImpl(`${OSV_API}/vulns/${encodeURIComponent(id)}`)
-  if (!response.ok) return {}
+  if (!response.ok) return null
   const data = (await response.json()) as {
     summary?: string
     aliases?: string[]
@@ -107,10 +107,13 @@ export async function queryOsv(
     const toIds = to ? sets[from ? 1 : 0]! : new Set<string>()
     const all = [...new Set([...fromIds, ...toIds])].sort()
     const details = new Map<string, Partial<Vuln>>()
+    let detailFailed = false
     await Promise.all(
-      all
-        .slice(0, MAX_DETAILS)
-        .map(async (id) => details.set(id, await detail(fetchImpl, id))),
+      all.slice(0, MAX_DETAILS).map(async (id) => {
+        const found = await detail(fetchImpl, id)
+        if (found) details.set(id, found)
+        else detailFailed = true
+      }),
     )
     const vuln = (id: string): Vuln => ({
       id,
@@ -119,7 +122,8 @@ export async function queryOsv(
       url: `https://osv.dev/vulnerability/${id}`,
     })
     return {
-      status: 'ok',
+      // The id sets decide the classification; a missing detail only loses the summary.
+      status: detailFailed ? 'partial' : 'ok',
       fromOnly: all.filter((id) => fromIds.has(id) && !toIds.has(id)).map(vuln),
       both: all.filter((id) => fromIds.has(id) && toIds.has(id)).map(vuln),
       toOnly: all.filter((id) => !fromIds.has(id) && toIds.has(id)).map(vuln),
