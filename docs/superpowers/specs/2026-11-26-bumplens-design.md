@@ -288,3 +288,11 @@ dist/                 esbuild 번들 (cli.js, action.js)
 - 25: 댓글 전체 예산은 60,000자(GitHub 댓글 한도 65,536자보다 작게)다. 요약 표와 근거 상태는 항상 넣고, 패키지 상세는 판정이 나쁜 순서로 넣다가 예산을 넘으면 생략 수를 표시한다. 전체 결과 JSON은 `$RUNNER_TEMP/bumplens-report.json`에 쓰고 Action 출력 `report-path`로 알린다. 사내 GHES의 실제 한도는 확인하지 못했다.
 - 27: `git diff --no-index`는 종료 코드 0과 1을 정상으로 보고, `--numstat -z`로 파싱하며 바이너리(`-`)를 처리한다.
 - 29: 지원 lockfile 표기를 lockfileVersion 기준으로 통일했다.
+
+### CodeRabbit 리뷰 반영 (PR #1)
+
+- 다른 부모가 base 버전을 계속 쓰는 상태에서 일부만 새 버전으로 옮겨 간 transitive 변경: head에만 있는 버전의 짝이 될 제거 버전이 없지만 같은 이름의 다른 버전이 base에 남아 있으면, 남아 있는 버전 중 그보다 낮은 가장 높은 버전(없으면 가장 높은 버전)과 `heuristic`으로 짝짓는다. 남아 있는 버전은 여러 번 짝지어질 수 있다.
+- 우리가 쓰는 specifier의 타입 entry가 `entry-removed`면 판정 하한 `review`.
+- default import(`import f from 'pkg'`)와 `require('pkg')` 결과를 직접 호출하는 경우는 사용 이름에 `default`를 넣는다. 그래서 default export가 removed면 `risky` 하한이 적용된다.
+- OSV 조회가 `failed`면 `safe`를 줄 수 없다(상한 `review`). 사용자가 끈 `disabled`는 제한하지 않고 상태만 보여준다.
+- 요약 표는 최대 100행이고, 넘으면 생략한 행 수와 `report-path`를 표시한다.
