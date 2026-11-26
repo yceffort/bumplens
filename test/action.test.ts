@@ -198,7 +198,9 @@ describe('runAction', () => {
       event.pull_request.base.sha = gitBase
       writeFileSync(e.GITHUB_EVENT_PATH!, JSON.stringify(event))
       await runAction(deps(e))
-      expect(calls.find((c) => c.method === 'POST')?.body?.body).toContain('g@git+ssh://git@github.com/o/g.git#bbb')
+      expect(calls.find((c) => c.method === 'POST')?.body?.body).toContain(
+        'g@git+ssh://git@github.com/o/g.git#bbb',
+      )
     } finally {
       headSha = previousHead
     }
