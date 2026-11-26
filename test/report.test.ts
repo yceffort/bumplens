@@ -75,7 +75,7 @@ describe('renderMarkdown', () => {
     const md = renderMarkdown(report([pkg('p', 'review')], {language: 'en'}))
     expect(md).toContain('## bumplens dependency change analysis')
     expect(md).toContain('| Package | Version | Type | Verdict |')
-    expect(md).toContain('#### Collected facts')
+    expect(md).toContain('### Collected facts')
   })
 
   it('builds LLM links only from evidence refs and escapes LLM text', () => {

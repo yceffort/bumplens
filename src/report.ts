@@ -62,7 +62,7 @@ function code(value: string): string {
 }
 
 function link(label: string, url?: string): string {
-  const text = escapeText(label).replace(/[[\]]/g, '')
+  const text = escapeText(label).replace(/[[\]]/g, '').trim()
   return url?.startsWith('https://') ? `[${text}](${url})` : text
 }
 
@@ -241,13 +241,15 @@ function interpretation(p: PackageReport, m: Messages): string[] {
     return ref.location ? code(ref.location) : link(ref.label, ref.url)
   }
   const out = [
-    `**${m.summary}**`,
+    `#### ${m.summary}`,
+    '',
     ...p.llm.diffSummary.map((s) => `- ${prose(s, p.refs)}`),
   ]
   if (p.llm.knownIssues.length > 0) {
     out.push(
       '',
-      `**${m.knownIssues}**`,
+      `#### ${m.knownIssues}`,
+      '',
       ...p.llm.knownIssues.map(
         (k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs)}`,
       ),
@@ -256,13 +258,14 @@ function interpretation(p: PackageReport, m: Messages): string[] {
   if (p.llm.impact.length > 0) {
     out.push(
       '',
-      `**${m.impact}**`,
+      `#### ${m.impact}`,
+      '',
       ...p.llm.impact.map((k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs)}`),
     )
   }
   out.push(
     '',
-    `**${m.recommendation}**`,
+    `#### ${m.recommendation}`,
     '',
     prose(p.llm.recommendation, p.refs),
   )
@@ -277,17 +280,18 @@ function details(p: PackageReport, m: Messages): string {
     statusLine(p, m),
   ]
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
-    lines.push('', `#### ${m.floor}`, '')
+    lines.push('', `### ${m.floor}`, '')
     lines.push(...p.reasons.map((r) => `- ${m.reason(safeReason(r))}`))
     lines.push(...p.safeBlocked.map((s) => `- ${m.blocked(s)}`))
     if (p.raised) lines.push(`- ${m.raised}`)
   }
-  lines.push('', `#### ${m.facts}`, '', ...facts(p, m))
-  lines.push('', `#### ${m.interpretation}`, '', ...interpretation(p, m))
+  lines.push('', `### ${m.facts}`, '', ...facts(p, m))
+  lines.push('', `### ${m.interpretation}`, '', ...interpretation(p, m))
   if (p.evidence.warnings.length > 0) {
     lines.push(
       '',
-      `**${m.warnings}**`,
+      `#### ${m.warnings}`,
+      '',
       ...p.evidence.warnings
         .slice(0, MAX_LIST)
         .map((w) => `- ${escapeText(w)}`),
