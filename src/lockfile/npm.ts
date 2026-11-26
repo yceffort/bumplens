@@ -1,0 +1,108 @@
+import {
+  type LockfileSnapshot,
+  type ResolvedDep,
+  UnsupportedLockfileError,
+} from '../types.ts'
+import {
+  addDependent,
+  addVersion,
+  DEP_FIELDS,
+  emptySnapshot,
+  isRegistryVersion,
+  setImporterDep,
+} from './shared.ts'
+
+interface NpmEntry {
+  name?: string
+  version?: string
+  resolved?: string
+  link?: boolean
+  dependencies?: Record<string, string>
+  devDependencies?: Record<string, string>
+  optionalDependencies?: Record<string, string>
+}
+
+const NODE_MODULES = 'node_modules/'
+
+function installName(key: string): string {
+  return key.slice(key.lastIndexOf(NODE_MODULES) + NODE_MODULES.length)
+}
+
+function isRegistryEntry(entry: NpmEntry): boolean {
+  if (entry.link || !entry.version || !isRegistryVersion(entry.version)) {
+    return false
+  }
+  const resolved = entry.resolved ?? ''
+  return !resolved.startsWith('git+') && !resolved.startsWith('file:')
+}
+
+/** Finds the install path `dep` resolves to from `from`, walking up like Node does. */
+function resolveInstall(
+  packages: Record<string, NpmEntry>,
+  from: string,
+  dep: string,
+): string | null {
+  let dir = from
+  for (;;) {
+    const candidate = dir ? `${dir}/${NODE_MODULES}${dep}` : NODE_MODULES + dep
+    if (packages[candidate]) return candidate
+    if (!dir) return null
+    const nested = dir.lastIndexOf(`/${NODE_MODULES}`)
+    dir = nested === -1 ? '' : dir.slice(0, nested)
+  }
+}
+
+function depNames(entry: NpmEntry, fields: readonly string[]): string[] {
+  return fields.flatMap((field) =>
+    Object.keys((entry as Record<string, unknown>)[field] ?? {}),
+  )
+}
+
+export function parseNpmLock(text: string): LockfileSnapshot {
+  const lock = JSON.parse(text) as {
+    lockfileVersion?: number
+    packages?: Record<string, NpmEntry>
+  }
+  if (lock.lockfileVersion !== 2 && lock.lockfileVersion !== 3) {
+    throw new UnsupportedLockfileError(
+      `npm lockfileVersion ${lock.lockfileVersion ?? '(missing)'} is not supported, only 2 and 3`,
+    )
+  }
+  const packages = lock.packages ?? {}
+  const snap = emptySnapshot()
+
+  const resolvedDep = (path: string | null): ResolvedDep | null => {
+    const entry = path ? packages[path] : undefined
+    if (!path || !entry || !isRegistryEntry(entry)) return null
+    return {name: entry.name ?? installName(path), version: entry.version!}
+  }
+
+  for (const [key, entry] of Object.entries(packages)) {
+    if (!key.includes(NODE_MODULES)) {
+      const importer = key === '' ? '.' : key
+      for (const importName of depNames(entry, DEP_FIELDS)) {
+        const dep = resolvedDep(resolveInstall(packages, key, importName))
+        if (dep) setImporterDep(snap, importer, importName, dep)
+      }
+      continue
+    }
+    if (entry.link) continue
+    const self = resolvedDep(key)
+    if (!self) {
+      snap.unsupported.add(
+        `${entry.name ?? installName(key)}@${entry.resolved ?? entry.version ?? ''}`,
+      )
+      continue
+    }
+    addVersion(snap, self.name, self.version)
+    for (const dep of depNames(entry, [
+      'dependencies',
+      'optionalDependencies',
+    ])) {
+      const child = resolvedDep(resolveInstall(packages, key, dep))
+      if (child) addDependent(snap, child, self)
+    }
+  }
+
+  return snap
+}
