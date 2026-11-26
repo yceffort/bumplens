@@ -134,17 +134,20 @@ function scanFile(
   ): ts.Identifier[] => {
     const rests: ts.Identifier[] = []
     for (const element of pattern.elements) {
-      if (!ts.isIdentifier(element.name)) continue
-      site.bindings.push(element.name)
       if (element.dotDotDotToken) {
         // `...rest` holds the remaining exports: accesses on it are usage, its own name is not.
-        site.owners.push(element.name)
-        rests.push(element.name)
+        if (ts.isIdentifier(element.name)) {
+          site.bindings.push(element.name)
+          site.owners.push(element.name)
+          rests.push(element.name)
+        }
         continue
       }
+      // `{config: {timeout}}` uses the export `config`; the nested name is not a package export.
       const key = element.propertyName ?? element.name
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
         site.members.push(key.text)
+      if (ts.isIdentifier(element.name)) site.bindings.push(element.name)
     }
     return rests
   }
@@ -289,16 +292,51 @@ function scanFile(
     for (const id of site.owners) register(owner, id, site)
     for (const id of site.bindings) register(binding, id, site)
   }
+  const siteOf = (node: ts.Expression) => {
+    if (!ts.isIdentifier(node)) return undefined
+    const symbol = checker.getSymbolAtLocation(node)
+    return symbol && owner.get(symbol)
+  }
+  // Phase 1: destructuring of an owner (`const {a, ...rest} = p`) creates more owners. Register
+  // them all before collecting, so a reference that appears earlier in the file still counts.
+  const destructured = new Set<ts.Node>()
+  for (let changed = owner.size > 0; changed;) {
+    changed = false
+    const visitDeclarations = (node: ts.Node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        ts.isObjectBindingPattern(node.name) &&
+        !destructured.has(node)
+      ) {
+        const site = siteOf(node.initializer)
+        if (site) {
+          destructured.add(node)
+          changed = true
+          for (const rest of destructure(node.name, site))
+            register(owner, rest, site)
+          for (const element of node.name.elements) {
+            if (ts.isIdentifier(element.name))
+              register(binding, element.name, site)
+          }
+        }
+      }
+      ts.forEachChild(node, visitDeclarations)
+    }
+    visitDeclarations(source)
+  }
+
+  // Phase 2: collect member accesses, calls and the lines where bindings are referenced.
   const usedLines = new Map<PendingSite, Set<number>>()
   if (binding.size > 0) {
-    const siteOf = (node: ts.Expression) => {
-      if (!ts.isIdentifier(node)) return undefined
-      const symbol = checker.getSymbolAtLocation(node)
-      return symbol && owner.get(symbol)
-    }
     const collect = (node: ts.Node) => {
       if (ts.isIdentifier(node) && !declared.has(node)) {
-        const symbol = checker.getSymbolAtLocation(node)
+        // In `{create}` the identifier resolves to the property; the value is the import binding.
+        const symbol =
+          ts.isShorthandPropertyAssignment(node.parent) &&
+          node.parent.name === node
+            ? checker.getShorthandAssignmentValueSymbol(node.parent)
+            : checker.getSymbolAtLocation(node)
         const site = symbol && binding.get(symbol)
         if (site) {
           let set = usedLines.get(site)
@@ -315,21 +353,6 @@ function scanFile(
         siteOf(node.expression)?.members.push(node.argumentExpression.text)
       } else if (ts.isCallExpression(node))
         siteOf(node.expression)?.imported.push('default')
-      else if (
-        ts.isVariableDeclaration(node) &&
-        node.initializer &&
-        ts.isObjectBindingPattern(node.name)
-      ) {
-        const site = siteOf(node.initializer)
-        if (site) {
-          for (const rest of destructure(node.name, site))
-            register(owner, rest, site)
-          for (const element of node.name.elements) {
-            if (ts.isIdentifier(element.name))
-              register(binding, element.name, site)
-          }
-        }
-      }
       ts.forEachChild(node, collect)
     }
     collect(source)

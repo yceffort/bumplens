@@ -37,6 +37,10 @@ const files: Record<string, string> = {
     "const data = await import('pkg/data.json', {with: {type: 'json'}})\n",
   'src/later-rest.ts':
     "import * as lr from 'pkg'\nconst {first, ...more} = lr\nmore.viaLaterRest()\n",
+  'src/nested.cjs': "const {config: {timeout}} = require('pkg')\n",
+  'src/shorthand.ts': "import {shared} from 'pkg'\nconst deps = {shared}\n",
+  'src/early-rest.ts':
+    "import * as er from 'pkg'\nfunction go() {\n  late.viaEarly()\n}\nconst {...late} = er\ngo()\n",
   'src/shadow-snip.ts':
     "import * as sp from 'pkg'\nfunction h(sp: any) {\n  sp.notPkg()\n}\nsp.realCall()\n",
   'apps/web/page.tsx': "import {web} from 'pkg'\n",
@@ -120,12 +124,18 @@ describe('scanUsage', () => {
     expect(byFile['src/shadow-snip.ts:1']?.snippet).toEqual([
       '5: sp.realCall()',
     ])
+    expect(byFile['src/nested.cjs:1']?.members).toEqual(['config'])
+    expect(byFile['src/shorthand.ts:1']?.snippet).toEqual([
+      '2: const deps = {shared}',
+    ])
+    expect(byFile['src/early-rest.ts:1']?.members).toEqual(['viaEarly'])
     expect(usage.usedBySpecifier['pkg/sub']).toEqual(['lazy'])
     expect(usage.usedNames).toEqual([
       'Config',
       'alpha',
       'bar',
       'beta',
+      'config',
       'create',
       'default',
       'delta',
@@ -138,8 +148,10 @@ describe('scanUsage', () => {
       'quoted',
       'real',
       'realCall',
+      'shared',
       'thing',
       'viaAssert',
+      'viaEarly',
       'viaElement',
       'viaEquals',
       'viaLaterRest',

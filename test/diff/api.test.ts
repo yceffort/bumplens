@@ -187,4 +187,15 @@ describe('diffApi', async () => {
     })
     expect(d!.unresolved).toEqual(['* from missing'])
   })
+
+  it('walks both a re-exported file and its module augmentation', async () => {
+    const [d] = await diffApi({
+      name: 'edge8',
+      dirA: fixture('edge8-v1'),
+      dirB: fixture('edge8-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual(['* from missing'])
+    expect(d!.changes.find((c) => c.name === 'c')).toBeUndefined()
+  })
 })

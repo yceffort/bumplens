@@ -261,17 +261,15 @@ function surface(
           if (!result.unresolved.includes(label)) result.unresolved.push(label)
           continue
         }
-        // Merged `declare module` blocks keep every body in declarations; walk them all.
+        // Merged `declare module` blocks (and augmentations of a real file) keep every body in
+        // declarations; walk them all, plus the file itself when there is one.
         const ambient = (target.declarations ?? []).filter(
           (d): d is ts.ModuleDeclaration =>
             ts.isModuleDeclaration(d) &&
             within(d.getSourceFile().fileName, realRoot),
         )
-        if (ambient.length > 0) {
-          for (const declaration of ambient)
-            walk(declaration, typeOnly || statement.isTypeOnly)
-          continue
-        }
+        for (const declaration of ambient)
+          walk(declaration, typeOnly || statement.isTypeOnly)
         if (!next || !ts.isSourceFile(next)) continue
         if (within(next.fileName, realRoot)) {
           walk(next, typeOnly || statement.isTypeOnly)
