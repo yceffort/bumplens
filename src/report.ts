@@ -23,6 +23,7 @@ const MAX_WHERE = 3
 const MAX_MEMBERS = 3
 const MAX_DECLARATION = 100
 const MAX_NAME = 100
+const WORD_BACKTRACK = 20
 
 const SEVERITY: Record<Verdict, number> = {
   risky: 0,
@@ -252,7 +253,13 @@ function leadOf(p: PackageReport): Lead | null {
   if (p.verdict === 'unknown') return {source: 'none', ...base}
   if (reason && levelOf(reason) === p.verdict)
     return {source: 'deterministic', ...base}
-  if (!reason && p.verdict === 'review' && p.safeBlocked.length > 0)
+  // Failed collection is the source only when it is what lifted the LLM's safe to review.
+  if (
+    !reason &&
+    p.verdict === 'review' &&
+    p.safeBlocked.length > 0 &&
+    p.llm?.verdict === 'safe'
+  )
     return {source: 'blocked', ...base}
   return {source: 'llm', ...base}
 }
@@ -270,7 +277,7 @@ function leadText(lead: Lead, m: Messages, short: boolean): string {
     case 'deterministic':
       return short ? (reason as string) : `${reason} (${m.sourceDeterministic})`
     case 'llm':
-      return m.leadLlm(reason)
+      return m.leadLlm(reason, blocked)
     case 'blocked':
       return m.leadBlocked(blocked as string)
     case 'none':
@@ -480,8 +487,10 @@ function beforeAfter(before: string, after: string): string {
   let same = 0
   while (same < a.length && same < b.length && a[same] === b[same]) same++
   let start = Math.max(0, same - Math.floor(MAX_DECLARATION / 3))
-  // Begin at a word so the cut reads as code, not as a fragment.
-  if (start > 0) start = a.lastIndexOf(' ', start) + 1
+  // Begin at a word so the cut reads as code, but never move back so far that the difference falls
+  // outside the excerpt: a long token without spaces keeps the plain cut.
+  const space = start > 0 ? a.lastIndexOf(' ', start) : -1
+  if (space >= start - WORD_BACKTRACK) start = space + 1
   const cut = (chars: string[]) =>
     code(
       `${start > 0 ? '…' : ''}${clip(chars.slice(start).join(''), MAX_DECLARATION)}`,
@@ -885,9 +894,23 @@ function summaryBox(
     })
     .filter(Boolean)
     .join(', ')
+  // Across all analyzed packages, safe ones included: a clean security fix is the news there.
+  const total = (pick: (o: PackageReport['evidence']['osv']) => number) =>
+    packages.reduce(
+      (n, p) =>
+        n + (p.evidence.osv.status === 'disabled' ? 0 : pick(p.evidence.osv)),
+      0,
+    )
+  const resolved = total((o) => o.fromOnly.length)
+  const introduced = total((o) => o.toOnly.length)
+  const remaining = total((o) => o.both.length)
+  const overall =
+    resolved + introduced + remaining > 0
+      ? ` ${m.securityTotal(resolved, introduced, remaining)}`
+      : ''
   const lines = [
     `> [!${ALERT[worst]}]`,
-    `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}`,
+    `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}${overall}`,
   ]
   const flagged = packages.filter((p) => p.verdict !== 'safe')
   if (flagged.length > 0) lines.push('>')

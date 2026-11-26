@@ -52,11 +52,16 @@ export interface Messages {
   moreInTable: (count: number) => string
   guideHint: string
   sourceDeterministic: string
-  leadLlm: (reason: string | null) => string
+  leadLlm: (reason: string | null, blocked: string | null) => string
   leadBlocked: (sources: string) => string
   leadNone: (blocked: string | null) => string
   more: (count: number) => string
   security: (resolved: number, introduced: number, remaining: number) => string
+  securityTotal: (
+    resolved: number,
+    introduced: number,
+    remaining: number,
+  ) => string
   reasonShort: (reason: FloorReason) => string
   axes: {diff: string; issues: string; code: string}
   axisHeaders: [string, string, string]
@@ -200,10 +205,8 @@ const ko: Messages = {
   moreInTable: (count) => `나머지 ${count}개는 아래 표를 보세요.`,
   guideHint: '판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.',
   sourceDeterministic: '결정론적 규칙',
-  leadLlm: (reason) =>
-    reason
-      ? `LLM 판정, 결정론적 사유는 ${reason}`
-      : 'LLM 판정 (결정론적 사유 없음)',
+  leadLlm: (reason, blocked) =>
+    `${reason ? `LLM 판정, 결정론적 사유는 ${reason}` : 'LLM 판정 (결정론적 사유 없음)'}${blocked ? `, 수집 실패: ${blocked}` : ''}`,
   leadBlocked: (sources) => `수집 실패로 안전 판정 불가: ${sources}`,
   leadNone: (blocked) =>
     blocked
@@ -212,6 +215,8 @@ const ko: Messages = {
   more: (count) => ` 외 ${count}건`,
   security: (resolved, introduced, remaining) =>
     `보안 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
+  securityTotal: (resolved, introduced, remaining) =>
+    `전체 취약점 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
   reasonShort: (r) => {
     switch (r.code) {
       case 'export-removed':
@@ -413,10 +418,8 @@ const en: Messages = {
   guideHint:
     'How verdicts are made is explained in "How to read this report" at the end.',
   sourceDeterministic: 'deterministic rule',
-  leadLlm: (reason) =>
-    reason
-      ? `LLM verdict; the deterministic reason is ${reason}`
-      : 'LLM verdict (no deterministic reason)',
+  leadLlm: (reason, blocked) =>
+    `${reason ? `LLM verdict; the deterministic reason is ${reason}` : 'LLM verdict (no deterministic reason)'}${blocked ? `, collection failed: ${blocked}` : ''}`,
   leadBlocked: (sources) => `cannot be safe, collection failed: ${sources}`,
   leadNone: (blocked) =>
     blocked
@@ -425,6 +428,8 @@ const en: Messages = {
   more: (count) => ` and ${count} more`,
   security: (resolved, introduced, remaining) =>
     `Security change: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
+  securityTotal: (resolved, introduced, remaining) =>
+    `Vulnerabilities overall: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
   reasonShort: (r) => {
     switch (r.code) {
       case 'export-removed':

@@ -347,11 +347,46 @@ describe('summary box', () => {
   })
 
   it('says when failed collection is what ruled out safe', () => {
-    const p = pkg('p', 'review', {safeBlocked: ['osv', 'api']})
-    const md = renderMarkdown(report([p]))
+    const llm = (verdict: 'safe' | 'review') => ({
+      verdict,
+      headline: 'h',
+      diffSummary: [],
+      knownIssues: [],
+      impact: [],
+      recommendation: 'r',
+    })
+    const lifted = pkg('p', 'review', {
+      safeBlocked: ['osv', 'api'],
+      raised: true,
+      llm: llm('safe'),
+    })
+    const md = renderMarkdown(report([lifted]))
     expect(md).toContain('> [!WARNING]')
-    expect(md).toContain('수집 실패로 안전 판정 불가: 취약점, API')
+    expect(md).toContain(
+      '🟡 검토 필요: 수집 실패로 안전 판정 불가: 취약점, API.',
+    )
     expect(md).toContain('- 취약점 수집이 실패했습니다.')
+    // The LLM said review on its own: it is the source, and the failure is still named.
+    const own = pkg('p', 'review', {safeBlocked: ['osv'], llm: llm('review')})
+    expect(renderMarkdown(report([own]))).toContain(
+      '🟡 검토 필요: LLM 판정 (결정론적 사유 없음), 수집 실패: 취약점.',
+    )
+  })
+
+  it('counts the security change of safe packages too', () => {
+    const fixed = pkg('fixed', 'safe')
+    fixed.evidence.osv = {
+      status: 'ok',
+      fromOnly: [vuln('A', 'HIGH'), vuln('B')],
+      both: [],
+      toOnly: [],
+      detailed: 2,
+    }
+    const md = renderMarkdown(report([fixed]))
+    expect(md).toContain('> [!TIP]')
+    expect(md).toContain(
+      '분석 1개: ✅ 안전 1. 전체 취약점 변화: 해소 2, 신규 0, 남음 0.',
+    )
   })
 
   it('uses a tip box when every package is safe and a note when none was analyzed', () => {
@@ -488,6 +523,36 @@ describe('package details', () => {
     expect(md).toContain(
       '`…type A = string; type A = string; type Gone = any; interface E {}` → `…type A = string; type A = string; interface E {}`',
     )
+  })
+
+  it('keeps the difference in view when a long token has no space to start at', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'Big'}],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      sites: [site('src/a.ts', 1, ['Big'])],
+      usedBySpecifier: {p: ['Big']},
+    }
+    const token = 'x'.repeat(400)
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'Big',
+            kind: 'changed',
+            before: `type Big = ${token}OLD`,
+            after: `type Big = ${token}NEW`,
+          },
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toMatch(/x+OLD` → `…x+NEW`/)
   })
 
   it('counts severities it knows and leaves the rest unknown', () => {
