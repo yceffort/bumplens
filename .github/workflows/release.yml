@@ -25,7 +25,10 @@ jobs:
         run: |
           v="v$(node -p 'require("./package.json").version')"
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/$v" > /dev/null 2>&1; then
+          if [ "$v" = "v0.0.0" ]; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "0.0.0 은 아직 릴리즈하지 않은 버전이다."
+          elif git ls-remote --exit-code --tags origin "refs/tags/$v" > /dev/null 2>&1; then
             echo "new=false" >> "$GITHUB_OUTPUT"
             echo "태그 $v 가 이미 있다. 릴리즈하지 않는다."
           else
