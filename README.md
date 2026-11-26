@@ -29,6 +29,17 @@ The LLM cites evidence by id only. bumplens builds every link and code location 
 
 Diagrams use only flowchart syntax, which github.com (Mermaid 12.3.0) renders; turn them off with `diagrams: false` if your GitHub Enterprise Server shows them as code. When the comment would exceed its budget, the summary box and the table stay; package details shrink to the area table and what to check before any is dropped.
 
+## Supported package managers
+
+The same change (axios 1.16.0 to 1.21.1), locked by each version below, must give the same result; `test/lockfile/matrix.test.ts` checks it.
+
+| Package manager | Versions checked | Lockfile |
+|---|---|---|
+| npm | 7.24.2, 8.19.4, 9.9.4, 10.9.11, 11.21.3, 12.2.3 | `package-lock.json` lockfileVersion 2 and 3 |
+| pnpm | 9.15.9, 10.34.9, 11.29.0, 12.23.0 | `pnpm-lock.yaml` lockfileVersion 9 (including the package manager document pnpm 12 writes first) |
+
+npm 6 and older (lockfileVersion 1), pnpm 8 and older (lockfileVersion 6 and older), yarn and bun are not supported.
+
 ## LLM backends
 
 Pick one:

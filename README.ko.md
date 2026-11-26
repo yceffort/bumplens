@@ -29,6 +29,17 @@ LLM은 근거를 ID로만 인용합니다. 링크와 코드 위치는 bumplens�
 
 다이어그램은 github.com(Mermaid 12.3.0)이 그리는 flowchart 문법만 씁니다. 사내 GHES에서 코드로 보이면 `diagrams: false`로 끄세요. 댓글이 예산을 넘으면 요약 상자와 표는 남기고, 패키지 상세는 세 축 표와 확인할 것만 남긴 축약형으로 먼저 줄인 뒤에야 생략합니다.
 
+## 지원하는 패키지 매니저
+
+같은 변경(axios 1.16.0 → 1.21.1)을 각 버전으로 lockfile에 담아 bumplens가 같은 결과를 내는지 테스트로 확인합니다(`test/lockfile/matrix.test.ts`).
+
+| 패키지 매니저 | 확인한 버전 | lockfile |
+|---|---|---|
+| npm | 7.24.2, 8.19.4, 9.9.4, 10.9.11, 11.21.3, 12.2.3 | `package-lock.json` lockfileVersion 2, 3 |
+| pnpm | 9.15.9, 10.34.9, 11.29.0, 12.23.0 | `pnpm-lock.yaml` lockfileVersion 9 (pnpm 12가 앞에 붙이는 패키지 매니저 문서 포함) |
+
+npm 6 이하(lockfileVersion 1), pnpm 8 이하(lockfileVersion 6 이하), yarn, bun은 지원하지 않습니다.
+
 ## LLM 연동
 
 둘 중 하나를 고릅니다.
