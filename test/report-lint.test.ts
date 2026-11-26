@@ -28,6 +28,7 @@ function rich(): Report {
         },
       ],
       toOnly: [],
+      detailed: 1,
     },
     upstream: {
       status: 'ok',
@@ -79,6 +80,7 @@ function rich(): Report {
       impact: [],
       recommendation: 'r',
     },
+    promptExcerpts: 0,
   }
   return {
     lockfile: 'pnpm-lock.yaml',

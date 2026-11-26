@@ -1,6 +1,6 @@
 import {appendFileSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
+import {isAbsolute, join, relative, resolve, sep} from 'node:path'
 
 import {analyzeRepo} from './analyze.ts'
 import {run} from './exec.ts'
@@ -14,6 +14,27 @@ export interface ActionDeps {
   fetchImpl?: typeof fetch
   npm?: NpmDeps
   log?: (s: string) => void
+}
+
+/**
+ * Blob URL prefix for files in the analyzed commit, so usage sites link to the code that was read.
+ * Paths in the report are relative to the working directory, which may be a subfolder of the checkout.
+ */
+export function codeUrlFor(opts: {
+  serverUrl: string | undefined
+  repo: string
+  sha: string
+  workspace: string
+  cwd: string
+}): string | undefined {
+  const server = (opts.serverUrl ?? 'https://github.com').replace(/\/+$/, '')
+  if (!/^https?:\/\//.test(server)) return undefined
+  const prefix = relative(resolve(opts.workspace), opts.cwd)
+  if (prefix.startsWith('..') || isAbsolute(prefix)) return undefined
+  const folder = prefix
+    ? `${prefix.split(sep).map(encodeURIComponent).join('/')}/`
+    : ''
+  return `${server}/${opts.repo}/blob/${opts.sha}/${folder}`
 }
 
 interface PullRequestEvent {
@@ -146,7 +167,18 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`)
   if (env.GITHUB_OUTPUT)
     appendFileSync(env.GITHUB_OUTPUT, `report-path=${reportPath}\n`)
-  const markdown = renderMarkdown(report, {reportPath})
+  const repo = env.GITHUB_REPOSITORY ?? pr.base.repo.full_name
+  const codeUrl = codeUrlFor({
+    serverUrl: env.GITHUB_SERVER_URL,
+    repo,
+    sha: report.head,
+    workspace: env.GITHUB_WORKSPACE ?? '.',
+    cwd,
+  })
+  const markdown = renderMarkdown(report, {
+    reportPath,
+    ...(codeUrl ? {codeUrl} : {}),
+  })
   if (env.GITHUB_STEP_SUMMARY)
     appendFileSync(env.GITHUB_STEP_SUMMARY, `${markdown}\n`)
   log(
@@ -154,7 +186,6 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   )
 
   const github = githubClient(env, token, fetchImpl)
-  const repo = env.GITHUB_REPOSITORY ?? pr.base.repo.full_name
   let existing: Comment | undefined
   for (let page = 1; !existing; page++) {
     const comments = (await github(

@@ -6,7 +6,7 @@ import {join} from 'node:path'
 
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest'
 
-import {runAction} from '../src/action.ts'
+import {codeUrlFor, runAction} from '../src/action.ts'
 import {runOk} from '../src/exec.ts'
 import {MARKER} from '../src/report.ts'
 import {
@@ -73,7 +73,10 @@ beforeAll(async () => {
         'node_modules/fixture-api': {version: v},
       },
     })
-  repo = await gitRepo({'package-lock.json': lock('1.0.0')})
+  repo = await gitRepo({
+    'package-lock.json': lock('1.0.0'),
+    'src/use.ts': "import {hello} from 'fixture-api'\nhello()\n",
+  })
   base = (await runOk('git', ['rev-parse', 'HEAD'], {cwd: repo})).trim()
   writeFileSync(join(repo, 'package-lock.json'), lock('2.0.0'))
   await runOk('git', ['commit', '-qam', 'bump'], {cwd: repo})
@@ -110,6 +113,7 @@ function env(
     GITHUB_STEP_SUMMARY: join(dir, 'summary'),
     GITHUB_API_URL: api,
     GITHUB_REPOSITORY: 'o/r',
+    GITHUB_SERVER_URL: 'https://github.example.com',
     GITHUB_WORKSPACE: repo,
     RUNNER_TEMP: dir,
     'INPUT_GITHUB-TOKEN': 'ghes-token',
@@ -140,6 +144,28 @@ describe('runAction', () => {
     expect(readFileSync(e.GITHUB_STEP_SUMMARY!, 'utf8')).toContain(
       'bumplens dependency change analysis',
     )
+    expect(post?.body?.body).toContain(
+      `[\`src/use.ts:1\`](https://github.example.com/o/r/blob/${headSha}/src/use.ts#L1)`,
+    )
+  })
+
+  it('builds code links under the working directory of the analyzed commit', () => {
+    const base = {
+      serverUrl: 'https://ghe.example.com/',
+      repo: 'o/r',
+      sha: 'abc',
+      workspace: '/w',
+    }
+    expect(codeUrlFor({...base, cwd: '/w'})).toBe(
+      'https://ghe.example.com/o/r/blob/abc/',
+    )
+    expect(codeUrlFor({...base, cwd: '/w/apps/my web'})).toBe(
+      'https://ghe.example.com/o/r/blob/abc/apps/my%20web/',
+    )
+    expect(codeUrlFor({...base, cwd: '/elsewhere'})).toBeUndefined()
+    expect(
+      codeUrlFor({...base, serverUrl: 'javascript:alert(1)', cwd: '/w'}),
+    ).toBeUndefined()
   })
 
   it('writes each run to its own report path', async () => {
