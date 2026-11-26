@@ -900,7 +900,12 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     )
   }
   for (const diff of e.api.diffs) {
-    if (diff.changes.length === 0 && diff.status === 'bundled') continue
+    // Nothing to list: no changes, and either both sides have types or neither does.
+    if (
+      diff.changes.length === 0 &&
+      (diff.status === 'bundled' || diff.status === 'none')
+    )
+      continue
     const used = usedFor(e, diff.specifier) ?? new Set<string>()
     out.push(
       `- **${m.apiChanges}** (${code(diff.specifier)}, ${diff.condition}, ${diff.status})`,

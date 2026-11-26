@@ -1327,3 +1327,21 @@ describe('later versions', () => {
     expect(failed).not.toContain('매칭 없는 가장 낮은')
   })
 })
+
+describe('collected facts', () => {
+  it('leaves out an API section with nothing to list', () => {
+    const p = pkg('p', 'safe')
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'none',
+        changes: [],
+        unresolved: [],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toContain('**공개 API 변화**')
+    expect(md).toContain('타입 선언이 없어 API 비교 안 함')
+  })
+})

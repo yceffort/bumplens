@@ -18,6 +18,11 @@ function ids(list: string[]): string {
   return list.length > MAX_IDS ? `${shown} +${list.length - MAX_IDS}` : shown
 }
 
+/** English count with a noun: `1 file`, `2 files`. */
+function n(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`
+}
+
 export const LANGUAGE_NAME: Record<Language, string> = {
   ko: 'Korean',
   en: 'English',
@@ -500,25 +505,26 @@ const en: Messages = {
   noReason: 'none',
   transitiveCode: 'transitive, so usage is not scanned',
   filesScope: (changed, added, removed) =>
-    `${changed} files changed (${added} added, ${removed} removed)`,
+    `${n(changed, 'file')} changed (${added} added, ${removed} removed)`,
   apiScope: (specifier, condition, count) =>
-    `API ${specifier} ${condition}: ${count} changes`,
+    `API ${specifier} ${condition}: ${n(count, 'change')}`,
   apiEntryRemoved: (specifier, condition) =>
     `API ${specifier} ${condition}: type entry gone`,
   apiNoChanges: 'no public API changes',
   apiNoTypes: 'no type declarations, so the API was not compared',
-  manifestScope: (count) => `${count} package.json changes`,
+  manifestScope: (count) => n(count, 'package.json change'),
   excerptScope: (chars, files, toLlm) =>
-    `diff excerpts ${chars.toLocaleString('en-US')} chars (${files} files${toLlm === undefined ? '' : `, ${toLlm} given to the LLM`})`,
+    `diff excerpts ${chars.toLocaleString('en-US')} chars (${n(files, 'file')}${toLlm === undefined ? '' : `, ${toLlm} given to the LLM`})`,
   osvScope: (total, detailed, resolved) =>
-    `${total} OSV ids (${detailed} with details), ${resolved} resolved`,
-  issuesScope: (count) => `${count} upstream issue candidates (unconfirmed)`,
-  releasesScope: (count) => `${count} release notes in range`,
+    `${n(total, 'OSV id')} (${detailed} with details), ${resolved} resolved`,
+  issuesScope: (count) =>
+    `${n(count, 'upstream issue candidate')} (unconfirmed)`,
+  releasesScope: (count) => `${n(count, 'release note')} in range`,
   notDeprecated: 'not deprecated',
   codeScope: (total, sample, files, hits) =>
     sample < total
-      ? `${total} references (in the ${sample} kept: ${files} files, ${hits} use a changed declaration)`
-      : `${total} references (${files} files), ${hits} use a changed declaration`,
+      ? `${n(total, 'reference')} (in the ${sample} kept: ${n(files, 'file')}, ${hits} use a changed declaration)`
+      : `${n(total, 'reference')} (${n(files, 'file')}), ${hits} use a changed declaration`,
   dependentsScope: (list) => `depended on by ${list}`,
   shortestPath: (path) => `shortest dependency path: ${path}`,
   rootImporter: 'root (.)',
@@ -588,8 +594,8 @@ const en: Messages = {
   apiChanges: 'Public API changes',
   usage: (shown, total) =>
     shown < total
-      ? `${total} references (${shown} shown)`
-      : `${total} references`,
+      ? `${n(total, 'reference')} (${shown} shown)`
+      : n(total, 'reference'),
   usageNone: 'No reference to this package was found in our code.',
   vulnResolved: 'Vulnerabilities this change moves out of',
   vulnRemaining: 'Vulnerabilities still present',
@@ -604,7 +610,7 @@ const en: Messages = {
   published: (days) => `Target version published ${days} days ago`,
   dependents: 'Depended on by',
   diffExcerpt: (chars, omitted, toLlm) =>
-    `diff excerpts ${chars.toLocaleString('en-US')} chars collected, ${omitted} files omitted${toLlm === undefined ? '' : `, ${toLlm} files given to the LLM (prompt budget)`}`,
+    `diff excerpts ${chars.toLocaleString('en-US')} chars collected, ${n(omitted, 'file')} omitted${toLlm === undefined ? '' : `, ${n(toLlm, 'file')} given to the LLM (prompt budget)`}`,
   headline: 'In one line',
   summary: 'Changes',
   knownIssues: 'Known issues',
