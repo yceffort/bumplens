@@ -1,12 +1,26 @@
+import {writeFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {parseArgs} from 'node:util'
 
-import {runOk} from './exec.ts'
-import {collectBumps} from './lockfile/index.ts'
+import semver from 'semver'
+
+import {analyzeBumps, analyzeRepo, type Report} from './analyze.ts'
+import {run, runOk} from './exec.ts'
+import {LANGUAGES, type Language, parseLanguage} from './i18n.ts'
+import {selectProvider} from './llm/provider.ts'
+import {makeBump} from './lockfile/index.ts'
+import {defaultNpmDeps, type NpmDeps} from './registry.ts'
+import {renderMarkdown} from './report.ts'
 
 export interface Io {
   stdout: (s: string) => void
   stderr: (s: string) => void
+}
+
+export interface CliDeps {
+  npm?: NpmDeps
+  fetchImpl?: typeof fetch
+  env?: NodeJS.ProcessEnv
 }
 
 const defaultIo: Io = {
@@ -15,10 +29,104 @@ const defaultIo: Io = {
 }
 
 const USAGE = `Usage:
-  bumplens analyze --base <ref> [--head <ref>] [--lockfile <path>] [--cwd <dir>]
+  bumplens analyze --base <ref> [--head <ref>] [--lockfile <path>] [options]
+  bumplens pkg <name> <from> <to> [options]
+
+Options:
+  --cwd <dir>             Repository directory (default: current directory)
+  --format md|json        Output format (default: md)
+  --out <file>            Write the report to a file instead of stdout
+  --language ${LANGUAGES.join('|')}        Report language (default: ko)
+  --max-packages <n>      Analyze at most n bumps (default: 20)
+  --llm-base-url <url>    OpenAI-compatible endpoint, for example a LiteLLM proxy
+  --llm-model <model>     Model name for the endpoint
+  --llm-command <cmd>     Command that reads the prompt on stdin, for example "claude -p --tools ''"
+  --no-osv                Skip the OSV vulnerability lookup
+  --no-github             Skip upstream GitHub releases and issues
+
+Environment:
+  BUMPLENS_LLM_API_KEY             API key for --llm-base-url
+  BUMPLENS_LLM_BASE_URL, BUMPLENS_LLM_MODEL, BUMPLENS_LLM_COMMAND
+  BUMPLENS_UPSTREAM_GITHUB_TOKEN   Token for api.github.com
 `
 
 class UsageError extends Error {}
+
+const COMMON = {
+  cwd: {type: 'string'},
+  format: {type: 'string', default: 'md'},
+  out: {type: 'string'},
+  language: {type: 'string', default: 'ko'},
+  'max-packages': {type: 'string', default: '20'},
+  'llm-base-url': {type: 'string'},
+  'llm-model': {type: 'string'},
+  'llm-command': {type: 'string'},
+  'no-osv': {type: 'boolean', default: false},
+  'no-github': {type: 'boolean', default: false},
+} as const
+
+type CommonValues = {
+  cwd?: string
+  format?: string
+  out?: string
+  language?: string
+  'max-packages'?: string
+  'llm-base-url'?: string
+  'llm-model'?: string
+  'llm-command'?: string
+  'no-osv'?: boolean
+  'no-github'?: boolean
+}
+
+function common(values: CommonValues, env: NodeJS.ProcessEnv) {
+  const format = values.format ?? 'md'
+  if (format !== 'md' && format !== 'json')
+    throw new UsageError(`--format must be md or json`)
+  let language: Language
+  try {
+    language = parseLanguage(values.language ?? 'ko')
+  } catch (error) {
+    throw new UsageError((error as Error).message)
+  }
+  const maxPackages = Number(values['max-packages'] ?? '20')
+  if (!Number.isInteger(maxPackages) || maxPackages < 0)
+    throw new UsageError('--max-packages must be a whole number')
+  const baseUrl = values['llm-base-url'] ?? env.BUMPLENS_LLM_BASE_URL
+  const model = values['llm-model'] ?? env.BUMPLENS_LLM_MODEL
+  const command = values['llm-command'] ?? env.BUMPLENS_LLM_COMMAND
+  const apiKey = env.BUMPLENS_LLM_API_KEY
+  return {
+    cwd: resolve(values.cwd ?? '.'),
+    format,
+    language,
+    maxPackages,
+    provider: selectProvider({
+      ...(baseUrl ? {baseUrl} : {}),
+      ...(model ? {model} : {}),
+      ...(apiKey ? {apiKey} : {}),
+      ...(command ? {command} : {}),
+    }),
+    osv: !values['no-osv'],
+    github: !values['no-github'],
+    ...(env.BUMPLENS_UPSTREAM_GITHUB_TOKEN
+      ? {upstreamToken: env.BUMPLENS_UPSTREAM_GITHUB_TOKEN}
+      : {}),
+  }
+}
+
+function emit(
+  report: Report,
+  format: string,
+  out: string | undefined,
+  io: Io,
+): void {
+  const text =
+    format === 'json'
+      ? `${JSON.stringify(report, null, 2)}\n`
+      : renderMarkdown(report)
+  if (out) writeFileSync(out, text)
+  else io.stdout(text)
+}
 
 async function revParse(cwd: string, ref: string): Promise<string> {
   return (
@@ -26,14 +134,14 @@ async function revParse(cwd: string, ref: string): Promise<string> {
   ).trim()
 }
 
-async function analyze(args: string[], io: Io): Promise<number> {
+async function analyze(args: string[], io: Io, deps: CliDeps): Promise<number> {
   const {values} = parseArgs({
     args,
     options: {
+      ...COMMON,
       base: {type: 'string'},
       head: {type: 'string'},
       lockfile: {type: 'string'},
-      cwd: {type: 'string'},
     },
     strict: true,
     allowPositionals: false,
@@ -42,11 +150,11 @@ async function analyze(args: string[], io: Io): Promise<number> {
   for (const [name, value] of Object.entries(values)) {
     if (value === '') throw new UsageError(`--${name} needs a value`)
   }
-  const cwd = resolve(values.cwd ?? '.')
+  const opts = common(values, deps.env ?? process.env)
   if (values.head) {
     const [head, current] = await Promise.all([
-      revParse(cwd, values.head),
-      revParse(cwd, 'HEAD'),
+      revParse(opts.cwd, values.head),
+      revParse(opts.cwd, 'HEAD'),
     ])
     if (head !== current) {
       throw new UsageError(
@@ -54,22 +162,79 @@ async function analyze(args: string[], io: Io): Promise<number> {
       )
     }
   }
-  const result = await collectBumps({
-    cwd,
+  const report = await analyzeRepo({
+    ...opts,
     base: values.base,
     ...(values.lockfile ? {lockfile: values.lockfile} : {}),
+    npm: deps.npm ?? defaultNpmDeps,
+    ...(deps.fetchImpl ? {fetchImpl: deps.fetchImpl} : {}),
   })
-  io.stdout(`${JSON.stringify(result, null, 2)}\n`)
+  emit(report, opts.format, values.out, io)
+  return 0
+}
+
+async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
+  const {values, positionals} = parseArgs({
+    args,
+    options: COMMON,
+    strict: true,
+    allowPositionals: true,
+  })
+  const [name, from, to] = positionals
+  if (!name || !from || !to || positionals.length !== 3)
+    throw new UsageError('pkg needs <name> <from> <to>')
+  if (!semver.valid(from) || !semver.valid(to))
+    throw new UsageError('pkg needs exact versions, for example 1.2.3')
+  const opts = common(values, deps.env ?? process.env)
+  const inGit =
+    (await run('git', ['rev-parse', '--git-dir'], {cwd: opts.cwd})).code === 0
+  const report = await analyzeBumps(
+    {
+      bumps: [
+        {
+          ...makeBump(name, from, to, inGit),
+          importNames: [name],
+          importers: ['.'],
+        },
+      ],
+      skipped: [],
+      lockfile: '-',
+      base: from,
+      head: to,
+    },
+    {
+      ctx: {
+        cwd: opts.cwd,
+        allImporters: ['.'],
+        osv: opts.osv,
+        github: opts.github,
+        ...(opts.upstreamToken ? {upstreamToken: opts.upstreamToken} : {}),
+        npm: deps.npm ?? defaultNpmDeps,
+        ...(deps.fetchImpl ? {fetchImpl: deps.fetchImpl} : {}),
+        diffBudget: 60_000,
+      },
+      provider: opts.provider,
+      language: opts.language,
+      maxPackages: 1,
+    },
+  )
+  emit(report, opts.format, values.out, io)
   return 0
 }
 
 export async function main(
   argv: string[],
   io: Io = defaultIo,
+  deps: CliDeps = {},
 ): Promise<number> {
   const [command, ...rest] = argv
   try {
-    if (command === 'analyze') return await analyze(rest, io)
+    if (command === 'analyze') return await analyze(rest, io, deps)
+    if (command === 'pkg') return await pkg(rest, io, deps)
+    if (command === '--help' || command === '-h' || command === 'help') {
+      io.stdout(USAGE)
+      return 0
+    }
     throw new UsageError(
       command ? `Unknown command ${command}` : 'Missing command',
     )
