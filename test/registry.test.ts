@@ -44,7 +44,13 @@ describe('fetchVersionMeta', () => {
       })
     })
     const meta = await fetchVersionMeta('axios', '1.12.0', deps)
-    expect(calls[0]?.args).toEqual(['view', 'axios@1.12.0', '--json'])
+    expect(calls[0]?.args.slice(0, 4)).toEqual([
+      'view',
+      'axios@1.12.0',
+      '--json',
+      '--cache',
+    ])
+    expect(calls[0]?.args[4]).toContain('bumplens-npm-cache-')
     expect(calls[0]?.cwd).not.toBe(process.cwd())
     expect(meta).toEqual({
       version: '1.12.0',
@@ -78,7 +84,13 @@ describe('fetchPackageMeta', () => {
       versions: ['1.0.0'],
       time: {'1.0.0': '2024-01-01T00:00:00.000Z'},
     })
-    expect(calls[0]?.args).toEqual(['view', 'x', 'time', 'versions', '--json'])
+    expect(calls[0]?.args.slice(0, 5)).toEqual([
+      'view',
+      'x',
+      'time',
+      'versions',
+      '--json',
+    ])
   })
 })
 
@@ -134,5 +146,30 @@ describe('extractPackage', () => {
     await expect(extractPackage('x', '1.0.0', dest, deps, 100)).rejects.toThrow(
       /unpacked size/,
     )
+  })
+
+  it('resolves a relative destination before npm runs elsewhere', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'bumplens-rel-'))
+    const src = mkdtempSync(join(tmpdir(), 'bumplens-src-'))
+    mkdirSync(join(src, 'package'))
+    writeFileSync(join(src, 'package/index.js'), '1\n')
+    await runOk('tar', ['-czf', join(src, 'x-1.0.0.tgz'), '-C', src, 'package'])
+    const {deps} = fakeNpm((args) => {
+      const target = args[args.indexOf('--pack-destination') + 1]!
+      expect(target.startsWith('/')).toBe(true)
+      writeFileSync(
+        join(target, 'x-1.0.0.tgz'),
+        readFileSync(join(src, 'x-1.0.0.tgz')),
+      )
+      return JSON.stringify([{filename: 'x-1.0.0.tgz', unpackedSize: 2}])
+    })
+    const previous = process.cwd()
+    process.chdir(base)
+    try {
+      const dir = await extractPackage('x', '1.0.0', '.', deps)
+      expect(readdirSync(dir)).toEqual(['index.js'])
+    } finally {
+      process.chdir(previous)
+    }
   })
 })

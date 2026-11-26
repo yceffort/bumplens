@@ -51,19 +51,19 @@ describe('diffManifest', () => {
     ])
   })
 
-  it('compares whole values with sorted keys', () => {
+  it('ignores key order except in exports conditions, where order picks the entry', () => {
     expect(
       diffManifest(
-        {
-          exports: {'.': {import: './a.mjs', require: './a.cjs'}},
-          main: 'a.cjs',
-        },
-        {
-          exports: {'.': {require: './a.cjs', import: './a.mjs'}},
-          main: 'a.cjs',
-        },
+        {bin: {a: 'a.js', b: 'b.js'}},
+        {bin: {b: 'b.js', a: 'a.js'}},
       ),
     ).toEqual([])
+    expect(
+      diffManifest(
+        {exports: {'.': {node: './node.js', default: './fallback.js'}}},
+        {exports: {'.': {default: './fallback.js', node: './node.js'}}},
+      ).map((c) => [c.field, c.key, c.kind]),
+    ).toEqual([['exports', '.', 'changed']])
     expect(diffManifest({type: 'commonjs'}, {type: 'module'})).toEqual([
       {field: 'type', kind: 'changed', before: 'commonjs', after: 'module'},
     ])
@@ -81,6 +81,17 @@ describe('diffManifest', () => {
     ).toEqual([
       {field: 'exports', key: './new', kind: 'added', after: './new.js'},
       {field: 'exports', key: './old', kind: 'removed', before: './old.js'},
+    ])
+  })
+
+  it('reads only own keys of dependency maps', () => {
+    expect(diffManifest({}, {dependencies: {constructor: '^1.0.0'}})).toEqual([
+      {
+        field: 'dependencies',
+        key: 'constructor',
+        kind: 'added',
+        after: '^1.0.0',
+      },
     ])
   })
 })

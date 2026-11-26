@@ -88,6 +88,10 @@ async function patchFor(
     '--no-index',
     '--no-color',
     '--no-renames',
+    '--no-ext-diff',
+    // Fixed context, so a user's diff.context setting cannot change what fits the budget.
+    '--unified=3',
+    '--inter-hunk-context=0',
     '--',
     before,
     after,
@@ -121,14 +125,17 @@ export async function diffFiles(
     const bufA = a ? readFileSync(a) : undefined
     const bufB = b ? readFileSync(b) : undefined
     if (bufA && bufB && bufA.equals(bufB)) continue
-    files.push({
+    const change: FileChange = {
       path,
       change: !a ? 'added' : !b ? 'removed' : 'modified',
       binary: [bufA, bufB].some((buf) => buf !== undefined && isBinary(buf)),
-      changedLines: changedLines(bufA, bufB),
+      changedLines: 0,
       sizeBefore,
       sizeAfter,
-    })
+    }
+    // Only files that can become excerpts need a line count; a huge excluded file must not be split.
+    if (!excluded(change)) change.changedLines = changedLines(bufA, bufB)
+    files.push(change)
   }
 
   const candidates = files
@@ -137,7 +144,7 @@ export async function diffFiles(
       (x, y) =>
         priority(x, opts.hints) - priority(y, opts.hints) ||
         x.changedLines - y.changedLines ||
-        x.path.localeCompare(y.path),
+        (x.path < y.path ? -1 : x.path > y.path ? 1 : 0),
     )
   const excerpts: FileDiff['excerpts'] = []
   const omitted: string[] = []

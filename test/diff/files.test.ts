@@ -102,4 +102,23 @@ describe('diffFiles', () => {
     const total = diff.excerpts.reduce((n, e) => n + e.patch.length, 0)
     expect(total).toBeLessThanOrEqual(200)
   })
+
+  it('ignores the user diff.context setting', async () => {
+    const lines = Array.from({length: 40}, (_, i) => `line ${i}`)
+    const x = tree({'a.js': lines.join('\n')})
+    const changed = [...lines]
+    changed[20] = 'changed'
+    const y = tree({'a.js': changed.join('\n')})
+    const previous = process.env.GIT_CONFIG_PARAMETERS
+    process.env.GIT_CONFIG_PARAMETERS = "'diff.context=20'"
+    try {
+      const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+      expect(
+        diff.excerpts[0]?.patch.split('\n').filter((l) => l.startsWith(' ')),
+      ).toHaveLength(6)
+    } finally {
+      if (previous === undefined) delete process.env.GIT_CONFIG_PARAMETERS
+      else process.env.GIT_CONFIG_PARAMETERS = previous
+    }
+  })
 })

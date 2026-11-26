@@ -1,7 +1,7 @@
 import {mkdirSync, readdirSync, unlinkSync} from 'node:fs'
 import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, resolve} from 'node:path'
 
 import {run, runOk} from './exec.ts'
 
@@ -22,8 +22,10 @@ export async function makeWorkdir(
 /** Runs npm from an empty directory so a project `.npmrc` changed by the PR is never read. */
 async function npm(args: string[], deps: NpmDeps): Promise<unknown> {
   const work = await makeWorkdir('npm')
+  // npm's own cache is shared across runs; give every call a private one that is removed after.
+  const cache = await makeWorkdir('npm-cache')
   try {
-    const result = await deps.run('npm', args, {
+    const result = await deps.run('npm', [...args, '--cache', cache.dir], {
       cwd: work.dir,
       ...(deps.env ? {env: deps.env} : {}),
       timeoutMs: 120_000,
@@ -36,6 +38,7 @@ async function npm(args: string[], deps: NpmDeps): Promise<unknown> {
     return JSON.parse(result.stdout)
   } finally {
     await work.cleanup()
+    await cache.cleanup()
   }
 }
 
@@ -101,6 +104,8 @@ export async function extractPackage(
   deps: NpmDeps,
   maxUnpackedBytes = MAX_UNPACKED_BYTES,
 ): Promise<string> {
+  // npm runs in its own temporary cwd, so a relative destination would point inside it.
+  dest = resolve(dest)
   const packed = (await npm(
     ['pack', `${name}@${version}`, '--json', '--pack-destination', dest],
     deps,

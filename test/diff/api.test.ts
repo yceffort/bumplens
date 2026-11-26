@@ -130,4 +130,16 @@ describe('diffApi', async () => {
     expect(find('mod')?.kind).toBe('changed')
     expect(find('Keyed')?.kind).toBe('changed')
   })
+
+  it('keeps only public wildcards, sees export type *, and does not shield default', async () => {
+    const [d] = await diffApi({
+      name: 'edge3',
+      dirA: fixture('edge3-v1'),
+      dirB: fixture('edge3-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual(['* from missing-wild'])
+    expect(d!.changes.find((c) => c.name === 'C')?.kind).toBe('changed')
+    expect(d!.changes.find((c) => c.name === 'default')?.kind).toBe('removed')
+  })
 })

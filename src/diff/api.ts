@@ -212,20 +212,35 @@ function surface(
     if (exportEquals && !exported.some(([name]) => name === 'default')) {
       exported.push(['default', exportEquals])
     }
-    for (const file of program.getSourceFiles()) {
-      if (!within(file.fileName, realRoot)) continue
+    // Walk the public `export *` graph from the entry: a wildcard is public only if the entry reaches
+    // it, and a file reached only through `export type *` exports types, not values.
+    const valueFiles = new Set<string>()
+    const typeFiles = new Set<string>()
+    const walk = (file: ts.SourceFile, typeOnly: boolean) => {
+      const seen = typeOnly ? typeFiles : valueFiles
+      if (seen.has(file.fileName)) return
+      seen.add(file.fileName)
       for (const statement of file.statements) {
         if (
-          ts.isExportDeclaration(statement) &&
-          !statement.exportClause &&
-          statement.moduleSpecifier &&
-          ts.isStringLiteral(statement.moduleSpecifier) &&
-          !checker.getSymbolAtLocation(statement.moduleSpecifier)
+          !ts.isExportDeclaration(statement) ||
+          statement.exportClause ||
+          !statement.moduleSpecifier ||
+          !ts.isStringLiteral(statement.moduleSpecifier)
         ) {
-          result.unresolved.push(`* from ${statement.moduleSpecifier.text}`)
+          continue
         }
+        const target = checker.getSymbolAtLocation(statement.moduleSpecifier)
+        const next = target?.valueDeclaration
+        if (!next || !ts.isSourceFile(next)) {
+          const label = `* from ${statement.moduleSpecifier.text}`
+          if (!result.unresolved.includes(label)) result.unresolved.push(label)
+          continue
+        }
+        if (within(next.fileName, realRoot))
+          walk(next, typeOnly || statement.isTypeOnly)
       }
     }
+    walk(source, false)
     for (const [name, symbol] of exported) {
       const target =
         symbol.flags & ts.SymbolFlags.Alias
@@ -240,15 +255,21 @@ function surface(
       }
       result.exports.set(name, {
         text: decls.map(print).join('\n'),
-        typeOnly: Boolean(
-          symbol.flags & ts.SymbolFlags.Alias &&
-          symbol.declarations?.some(
-            (d) =>
-              (ts.isExportSpecifier(d) &&
-                (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
-              (ts.isExportDeclaration(d) && d.isTypeOnly),
-          ),
-        ),
+        typeOnly:
+          symbol.flags & ts.SymbolFlags.Alias
+            ? Boolean(
+                symbol.declarations?.some(
+                  (d) =>
+                    (ts.isExportSpecifier(d) &&
+                      (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
+                    (ts.isExportDeclaration(d) && d.isTypeOnly),
+                ),
+              )
+            : // Reached through `export *`: type-only when its file is reachable only via `export type *`.
+              decls.every((d) => {
+                const file = d.getSourceFile().fileName
+                return typeFiles.has(file) && !valueFiles.has(file)
+              }),
         deprecated: decls.some(
           (d) => ts.getJSDocDeprecatedTag(d) !== undefined,
         ),
@@ -291,7 +312,8 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
     if (!after) {
       changes.push(
         b.unresolved.includes(name) ||
-          b.unresolved.some((u) => u.startsWith('* from '))
+          (name !== 'default' &&
+            b.unresolved.some((u) => u.startsWith('* from ')))
           ? {name, kind: 'changed', before: before!.text, after: UNRESOLVED}
           : {name, kind: 'removed', before: before!.text},
       )
@@ -300,7 +322,8 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
     if (!before) {
       changes.push(
         a.unresolved.includes(name) ||
-          a.unresolved.some((u) => u.startsWith('* from '))
+          (name !== 'default' &&
+            a.unresolved.some((u) => u.startsWith('* from ')))
           ? {name, kind: 'changed', before: UNRESOLVED, after: after.text}
           : {name, kind: 'added', after: after.text},
       )

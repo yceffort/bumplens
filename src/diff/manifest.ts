@@ -24,15 +24,23 @@ const WHOLE_FIELDS = [
   'sideEffects',
 ]
 
-function canonical(value: unknown): string {
+/**
+ * Key-order-insensitive JSON, except for `exports`: Node picks the first matching condition, so
+ * the order of condition keys is part of the meaning there.
+ */
+function canonical(value: unknown, field: string): string {
+  if (field === 'exports') return JSON.stringify(value)
   return JSON.stringify(value, (_key, v: unknown) =>
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
+          Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
         )
       : v,
   )
 }
+
+const own = (map: Record<string, unknown>, key: string): unknown =>
+  Object.hasOwn(map, key) ? map[key] : undefined
 
 function compare(
   field: string,
@@ -44,7 +52,7 @@ function compare(
   if (before === undefined && after === undefined) return null
   if (before === undefined) return {...base, kind: 'added', after}
   if (after === undefined) return {...base, kind: 'removed', before}
-  return canonical(before) === canonical(after)
+  return canonical(before, field) === canonical(after, field)
     ? null
     : {...base, kind: 'changed', before, after}
 }
@@ -73,7 +81,7 @@ export function diffManifest(
       keys ??
       [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
     for (const key of names) {
-      const change = compare(field, key, before[key], after[key])
+      const change = compare(field, key, own(before, key), own(after, key))
       if (change) changes.push(change)
     }
   }
