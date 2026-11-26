@@ -22,3 +22,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: dist is up to date
+        run: pnpm build && git diff --exit-code -- dist
+      - run: pnpm smoke
