@@ -15,6 +15,8 @@ import {parsePnpmLock} from './pnpm.ts'
 import {emptySnapshot} from './shared.ts'
 
 const LOCKFILES = ['pnpm-lock.yaml', 'package-lock.json']
+const MAX_PATHS = 3
+const MAX_DEPTH = 12
 
 export async function detectLockfile(cwd: string): Promise<string> {
   const found = LOCKFILES.find((file) => existsSync(join(cwd, file)))
@@ -335,6 +337,47 @@ function compareBumps(a: Bump, b: Bump): number {
   )
 }
 
+/**
+ * Shortest chains from an importer through a direct dependency to `key` (`name@version`), walking
+ * the lockfile's parent edges breadth first. Each package is visited once, so cycles end and the
+ * chains found first are the shortest; at most `MAX_PATHS` are kept.
+ */
+export function dependencyPaths(
+  snap: LockfileSnapshot,
+  key: string,
+): string[][] {
+  const roots = new Map<string, string[]>()
+  for (const [importer, deps] of snap.importers) {
+    for (const dep of deps.values()) {
+      const root = `${dep.name}@${dep.version}`
+      roots.set(root, [...(roots.get(root) ?? []), importer])
+    }
+  }
+  const paths: string[][] = []
+  const seen = new Set([key])
+  let frontier = [[key]]
+  for (
+    let depth = 0;
+    depth <= MAX_DEPTH && frontier.length > 0 && paths.length < MAX_PATHS;
+    depth++
+  ) {
+    const next: string[][] = []
+    for (const chain of frontier) {
+      const top = chain[0] as string
+      // A direct dependency of one importer can still be reached from another through its parents.
+      for (const importer of (roots.get(top) ?? []).sort())
+        if (paths.length < MAX_PATHS) paths.push([importer, ...chain])
+      for (const parent of [...(snap.dependents.get(top) ?? [])].sort()) {
+        if (seen.has(parent)) continue
+        seen.add(parent)
+        next.push([parent, ...chain])
+      }
+    }
+    frontier = next
+  }
+  return paths
+}
+
 export function diffSnapshots(
   base: LockfileSnapshot,
   head: LockfileSnapshot,
@@ -348,6 +391,13 @@ export function diffSnapshots(
       bump.dependents = [
         ...(head.dependents.get(`${bump.name}@${bump.to}`) ?? []),
       ].sort()
+    }
+    if (!bump.direct) {
+      const version = bump.to ?? bump.from
+      const paths = version
+        ? dependencyPaths(bump.to ? head : base, `${bump.name}@${version}`)
+        : []
+      if (paths.length > 0) bump.paths = paths
     }
   }
   const skipped = [...head.unsupported]

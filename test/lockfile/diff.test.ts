@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 
-import {diffSnapshots} from '../../src/lockfile/index.ts'
+import {dependencyPaths, diffSnapshots} from '../../src/lockfile/index.ts'
 import {emptySnapshot} from '../../src/lockfile/shared.ts'
 import type {LockfileSnapshot} from '../../src/types.ts'
 
@@ -249,5 +249,48 @@ describe('diffSnapshots', () => {
     const base = snap({unsupported: ['old@git+ssh://x']})
     const head = snap({unsupported: ['old@git+ssh://x', 'new@file:../new']})
     expect(diffSnapshots(base, head).skipped).toEqual(['new@file:../new'])
+  })
+})
+
+describe('dependencyPaths', () => {
+  it('finds the shortest chains from importers, stops at cycles and caps the count', () => {
+    const s = snap({
+      importers: {
+        '.': {a: 'a@1.0.0', d: 'd@1.0.0'},
+        'apps/web': {b: 'b@2.0.0'},
+      },
+      dependents: {
+        'c@3.0.0': ['b@2.0.0', 'x@1.0.0'],
+        'b@2.0.0': ['a@1.0.0'],
+        'x@1.0.0': ['y@1.0.0'],
+        'y@1.0.0': ['x@1.0.0', 'd@1.0.0'],
+      },
+    })
+    expect(dependencyPaths(s, 'c@3.0.0')).toEqual([
+      ['apps/web', 'b@2.0.0', 'c@3.0.0'],
+      ['.', 'a@1.0.0', 'b@2.0.0', 'c@3.0.0'],
+      ['.', 'd@1.0.0', 'y@1.0.0', 'x@1.0.0', 'c@3.0.0'],
+    ])
+    expect(dependencyPaths(s, 'z@1.0.0')).toEqual([])
+  })
+
+  it('records paths for transitive changes, from the base lockfile for removals', () => {
+    const base = snap({
+      versions: {a: ['1.0.0'], c: ['1.0.0'], old: ['1.0.0']},
+      importers: {'.': {a: 'a@1.0.0'}},
+      dependents: {'c@1.0.0': ['a@1.0.0'], 'old@1.0.0': ['a@1.0.0']},
+    })
+    const head = snap({
+      versions: {a: ['1.0.0'], c: ['1.0.1']},
+      importers: {'.': {a: 'a@1.0.0'}},
+      dependents: {'c@1.0.1': ['a@1.0.0']},
+    })
+    const {bumps} = diffSnapshots(base, head)
+    expect(bumps.find((b) => b.name === 'c')?.paths).toEqual([
+      ['.', 'a@1.0.0', 'c@1.0.1'],
+    ])
+    expect(bumps.find((b) => b.name === 'old')?.paths).toEqual([
+      ['.', 'a@1.0.0', 'old@1.0.0'],
+    ])
   })
 })
