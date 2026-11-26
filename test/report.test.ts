@@ -235,4 +235,16 @@ describe('renderMarkdown', () => {
     expect(md).not.toContain('](https://example.invalid')
     expect(md).not.toContain('https://example.invalid')
   })
+
+  it('caps skipped entries so they cannot blow the budget', () => {
+    const md = renderMarkdown(
+      report([pkg('p', 'review')], {
+        skipped: Array.from(
+          {length: 10},
+          (_, i) => `g${i}@git+ssh://${'x'.repeat(10_000)}`,
+        ),
+      }),
+    )
+    expect(md.length).toBeLessThanOrEqual(60_000)
+  })
 })
