@@ -1,0 +1,192 @@
+import {readFileSync} from 'node:fs'
+import {join} from 'node:path'
+
+import {type ApiDiff, diffApi} from './diff/api.ts'
+import {type FileDiff, diffFiles} from './diff/files.ts'
+import {type ManifestChange, diffManifest} from './diff/manifest.ts'
+import {type UpstreamResult, fetchUpstream} from './issues/github.ts'
+import {type OsvResult, queryOsv} from './issues/osv.ts'
+import {
+  type NpmDeps,
+  type RegistryEvidence,
+  collectRegistry,
+  extractPackage,
+  makeWorkdir,
+} from './registry.ts'
+import type {Bump, EvidenceStatus} from './types.ts'
+import {type Usage, scanUsage} from './usage.ts'
+
+export interface PackageEvidence {
+  bump: Bump
+  registry: RegistryEvidence
+  tarball: {status: EvidenceStatus; error?: string}
+  manifest: ManifestChange[]
+  files: FileDiff
+  api: {status: EvidenceStatus; diffs: ApiDiff[]}
+  usage: Usage
+  osv: OsvResult
+  upstream: UpstreamResult
+  warnings: string[]
+}
+
+export interface CollectContext {
+  cwd: string
+  allImporters: string[]
+  osv: boolean
+  github: boolean
+  upstreamToken?: string
+  npm: NpmDeps
+  fetchImpl?: typeof fetch
+  diffBudget: number
+}
+
+const disabledUsage: Usage = {
+  status: 'disabled',
+  sites: [],
+  total: 0,
+  specifiers: [],
+  usedNames: [],
+}
+const disabledOsv: OsvResult = {
+  status: 'disabled',
+  fromOnly: [],
+  both: [],
+  toOnly: [],
+}
+const disabledUpstream: UpstreamResult = {
+  status: 'disabled',
+  range: [],
+  later: [],
+  issues: [],
+  issuesStatus: 'disabled',
+}
+const failedFiles: FileDiff = {
+  status: 'failed',
+  files: [],
+  excerpts: [],
+  omitted: [],
+}
+
+/** Rewrites a specifier written with an import name (`string-width-cjs/x`) to the real package name. */
+export function realSpecifier(
+  spec: string,
+  importNames: string[],
+  name: string,
+): string {
+  for (const importName of importNames) {
+    if (spec === importName) return name
+    if (spec.startsWith(`${importName}/`))
+      return name + spec.slice(importName.length)
+  }
+  return spec
+}
+
+function readManifest(dir: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Record<
+    string,
+    unknown
+  >
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export async function collectEvidence(
+  bump: Bump,
+  ctx: CollectContext,
+): Promise<PackageEvidence> {
+  const {name, from, to} = bump
+  if (!from || !to)
+    throw new Error(`collectEvidence needs both versions for ${name}`)
+  const warnings: string[] = []
+  const work = await makeWorkdir('pkg')
+  try {
+    const usagePromise = bump.direct
+      ? scanUsage({
+          cwd: ctx.cwd,
+          importNames: bump.importNames,
+          importers: bump.importers,
+          allImporters: ctx.allImporters,
+        })
+      : Promise.resolve(disabledUsage)
+    const registryPromise = collectRegistry(name, from, to, ctx.npm)
+    const osvPromise = ctx.osv
+      ? queryOsv(name, from, to, ctx.fetchImpl)
+      : Promise.resolve(disabledOsv)
+
+    const usage = await usagePromise
+    const specifiers = [
+      ...new Set(
+        usage.specifiers.map((s) => realSpecifier(s, bump.importNames, name)),
+      ),
+    ]
+    const hints = [
+      ...usage.usedNames,
+      ...specifiers
+        .filter((s) => s !== name)
+        .map((s) => s.slice(name.length + 1)),
+    ]
+
+    let tarball: PackageEvidence['tarball'] = {status: 'ok'}
+    let manifest: ManifestChange[] = []
+    let files = failedFiles
+    let api: PackageEvidence['api'] = {status: 'failed', diffs: []}
+    try {
+      const [dirA, dirB] = await Promise.all([
+        extractPackage(name, from, work.dir, ctx.npm),
+        extractPackage(name, to, work.dir, ctx.npm),
+      ])
+      manifest = diffManifest(readManifest(dirA), readManifest(dirB))
+      try {
+        files = await diffFiles(dirA, dirB, {
+          budgetChars: ctx.diffBudget,
+          hints,
+        })
+      } catch (error) {
+        warnings.push(`file diff failed: ${message(error)}`)
+      }
+      try {
+        api = {
+          status: 'ok',
+          diffs: await diffApi({name, dirA, dirB, specifiers}),
+        }
+      } catch (error) {
+        warnings.push(`API diff failed: ${message(error)}`)
+      }
+    } catch (error) {
+      tarball = {status: 'failed', error: message(error)}
+      warnings.push(`tarball failed: ${message(error)}`)
+    }
+
+    const registry = await registryPromise
+    if (registry.status === 'failed') warnings.push('registry metadata failed')
+    if (registry.repositoryChanged)
+      warnings.push('repository URL differs between the two versions')
+    const upstream = ctx.github
+      ? await fetchUpstream({
+          ...(registry.repository ? {repository: registry.repository} : {}),
+          name,
+          from,
+          to,
+          versions: registry.versions,
+          ...(ctx.upstreamToken ? {token: ctx.upstreamToken} : {}),
+          ...(ctx.fetchImpl ? {fetchImpl: ctx.fetchImpl} : {}),
+        })
+      : disabledUpstream
+    return {
+      bump,
+      registry,
+      tarball,
+      manifest,
+      files,
+      api,
+      usage,
+      osv: await osvPromise,
+      upstream,
+      warnings,
+    }
+  } finally {
+    await work.cleanup()
+  }
+}
