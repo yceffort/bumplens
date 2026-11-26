@@ -37,6 +37,9 @@ inputs:
   upstream-github:
     description: Read upstream GitHub releases and issues
     default: 'true'
+  diagrams:
+    description: Draw Mermaid diagrams in package details (the same facts stay in text when false)
+    default: 'true'
   npm-registry:
     description: npm registry URL passed to npm as npm_config_registry
     default: ''

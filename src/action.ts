@@ -175,6 +175,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   })
   const markdown = renderMarkdown(report, {
     reportPath,
+    diagrams: input(env, 'diagrams') !== 'false',
     ...(codeUrl ? {codeUrl} : {}),
   })
   if (env.GITHUB_STEP_SUMMARY)
