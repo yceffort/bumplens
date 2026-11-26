@@ -34,7 +34,7 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 > [!CAUTION]
 > **Some changes are risky and need a look before merging.** Analyzed 1: 🔴 risky 1.
 >
-> - `axios` 1.11.0 → 1.12.0, 🔴 risky: introduces GHSA-4hqw-qxg8-jxx2 and 3 more (deterministic rule). Security change: 1 resolved, 1 introduced, 31 remaining. Lowest later version with no OSV match: `1.20.0`.
+> - `axios` 1.11.0 → 1.12.0, 🔴 risky: introduces GHSA-4hqw-qxg8-jxx2 and 3 more (deterministic rule). Security change: 1 resolved, 1 introduced, 31 remaining. Lowest later version with no OSV match: `1.20.0` (22 of 22 later stable versions looked up, compatibility not checked).
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
