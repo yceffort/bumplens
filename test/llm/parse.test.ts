@@ -68,6 +68,7 @@ describe('parseLlmResponse', () => {
     }
     const {result} = parseLlmResponse(JSON.stringify(long), refs)
     expect(result?.headline).toHaveLength(500)
+    expect(result?.headline.endsWith('…')).toBe(true)
     expect(result?.diffSummary).toHaveLength(10)
   })
 })
