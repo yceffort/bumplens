@@ -1,0 +1,139 @@
+import {readdirSync, readFileSync, statSync} from 'node:fs'
+import {basename, join, relative} from 'node:path'
+
+import {run} from '../exec.ts'
+import type {EvidenceStatus} from '../types.ts'
+
+export interface FileChange {
+  path: string
+  change: 'added' | 'removed' | 'modified'
+  binary: boolean
+  sizeBefore: number
+  sizeAfter: number
+}
+
+export interface FileDiff {
+  status: EvidenceStatus
+  files: FileChange[]
+  excerpts: {path: string; patch: string}[]
+  omitted: string[]
+}
+
+const MAX_EXCERPT_FILE_BYTES = 300 * 1024
+
+function walk(root: string): Map<string, string> {
+  const files = new Map<string, string>()
+  const visit = (dir: string) => {
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
+      const abs = join(dir, entry.name)
+      if (entry.isSymbolicLink()) continue
+      if (entry.isDirectory()) visit(abs)
+      else if (entry.isFile()) files.set(relative(root, abs), abs)
+    }
+  }
+  visit(root)
+  return files
+}
+
+function isBinary(buffer: Buffer): boolean {
+  return buffer.subarray(0, 8000).includes(0)
+}
+
+function excluded(change: FileChange): boolean {
+  const name = basename(change.path)
+  return (
+    change.binary ||
+    change.path === 'package.json' ||
+    name.endsWith('.map') ||
+    name.includes('.min.') ||
+    Math.max(change.sizeBefore, change.sizeAfter) > MAX_EXCERPT_FILE_BYTES
+  )
+}
+
+function priority(change: FileChange, hints: string[]): number {
+  const dts = /\.d\.[cm]?ts$/.test(change.path)
+  const hinted = hints.some((hint) => hint && change.path.includes(hint))
+  if (dts) return hinted ? 0 : 1
+  if (/^(changelog|history)/i.test(basename(change.path))) return 2
+  return hinted ? 3 : 4
+}
+
+async function patchFor(
+  change: FileChange,
+  dirA: string,
+  dirB: string,
+): Promise<string> {
+  const before =
+    change.change === 'added' ? '/dev/null' : join(dirA, change.path)
+  const after =
+    change.change === 'removed' ? '/dev/null' : join(dirB, change.path)
+  const result = await run('git', [
+    'diff',
+    '--no-index',
+    '--no-color',
+    '--no-renames',
+    '--',
+    before,
+    after,
+  ])
+  if (result.code !== 0 && result.code !== 1) {
+    throw new Error(
+      `git diff failed for ${change.path}: ${result.stderr.trim()}`,
+    )
+  }
+  const lines = result.stdout.split('\n')
+  const hunks = lines.slice(lines.findIndex((line) => line.startsWith('@@')))
+  const body = /^(changelog|history)/i.test(basename(change.path))
+    ? hunks.filter((line) => line.startsWith('+'))
+    : hunks
+  return `--- a/${change.path}\n+++ b/${change.path}\n${body.join('\n').replace(/\n+$/, '')}\n`
+}
+
+export async function diffFiles(
+  dirA: string,
+  dirB: string,
+  opts: {budgetChars: number; hints: string[]},
+): Promise<FileDiff> {
+  const before = walk(dirA)
+  const after = walk(dirB)
+  const files: FileChange[] = []
+  for (const path of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    const a = before.get(path)
+    const b = after.get(path)
+    const sizeBefore = a ? statSync(a).size : 0
+    const sizeAfter = b ? statSync(b).size : 0
+    const bufA = a ? readFileSync(a) : undefined
+    const bufB = b ? readFileSync(b) : undefined
+    if (bufA && bufB && bufA.equals(bufB)) continue
+    files.push({
+      path,
+      change: !a ? 'added' : !b ? 'removed' : 'modified',
+      binary: isBinary(bufB ?? bufA!),
+      sizeBefore,
+      sizeAfter,
+    })
+  }
+
+  const candidates = files
+    .filter((change) => !excluded(change))
+    .sort(
+      (x, y) =>
+        priority(x, opts.hints) - priority(y, opts.hints) ||
+        Math.abs(x.sizeAfter - x.sizeBefore) -
+          Math.abs(y.sizeAfter - y.sizeBefore) ||
+        x.path.localeCompare(y.path),
+    )
+  const excerpts: FileDiff['excerpts'] = []
+  const omitted: string[] = []
+  let used = 0
+  for (const change of candidates) {
+    const patch = await patchFor(change, dirA, dirB)
+    if (used + patch.length > opts.budgetChars) {
+      omitted.push(change.path)
+      continue
+    }
+    used += patch.length
+    excerpts.push({path: change.path, patch})
+  }
+  return {status: 'ok', files, excerpts, omitted}
+}
