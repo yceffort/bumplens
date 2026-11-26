@@ -28,6 +28,8 @@ export interface PackageReport {
   llm?: LlmResult
   llmError?: string
   refs: EvidenceRef[]
+  /** Diff excerpts the LLM was given; the collected ones can be more when the prompt was trimmed. */
+  promptExcerpts: number
 }
 
 export interface Report {
@@ -76,7 +78,7 @@ async function analyzePackage(
 ): Promise<PackageReport> {
   const evidence = await collectEvidence(bump, opts.ctx)
   const floor = floorFor(evidence)
-  const {system, user, refs} = buildPrompt(evidence, opts.language)
+  const {system, user, refs, excerpts} = buildPrompt(evidence, opts.language)
   let llm: LlmResult | undefined
   let llmError: string | undefined
   if (opts.provider) {
@@ -111,6 +113,7 @@ async function analyzePackage(
     ...(llm ? {llm} : {}),
     ...(llmError ? {llmError} : {}),
     refs: [...refs.values()],
+    promptExcerpts: excerpts,
   }
 }
 

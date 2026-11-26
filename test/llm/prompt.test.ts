@@ -29,6 +29,7 @@ const evidence = makeEvidence({
     ],
     both: [],
     toOnly: [],
+    detailed: 0,
   },
   upstream: {
     status: 'ok',
@@ -79,12 +80,13 @@ describe('buildPrompt', () => {
         })),
       },
     })
-    const {user} = buildPrompt(big, 'ko')
+    const {user, excerpts} = buildPrompt(big, 'ko')
     expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
     const kept = (JSON.parse(user) as {diffExcerpts: unknown[]}).diffExcerpts
       .length
     expect(kept).toBeGreaterThan(0)
     expect(kept).toBeLessThan(10)
+    expect(excerpts).toBe(kept)
   })
 
   it('keeps valid JSON and the used API changes when evidence is far over budget', () => {
@@ -256,6 +258,7 @@ describe('buildPrompt', () => {
     })
     const small = buildPrompt(huge, 'ko')
     expect(small.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    expect(small.excerpts).toBe(0)
     expect(() => JSON.parse(small.user)).not.toThrow()
   })
 
