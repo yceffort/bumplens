@@ -50,8 +50,17 @@ jobs:
           else
             gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --generate-notes --title "$VERSION" --verify-tag
           fi
+          # Move v<major> and v<major>.<minor> only to the newest release in that line, so rerunning an
+          # older run cannot pull them back to an older version.
+          git fetch --tags --force origin
           major="${VERSION%%.*}"
           minor="${VERSION%.*}"
-          git tag -f "$major" "$VERSION"
-          git tag -f "$minor" "$VERSION"
-          git push -f origin "$major" "$minor"
+          newest() { git tag --list "$1.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1; }
+          if [ "$(newest "$major")" = "$VERSION" ]; then
+            git tag -f "$major" "$VERSION"
+            git push -f origin "$major"
+          fi
+          if [ "$(newest "$minor")" = "$VERSION" ]; then
+            git tag -f "$minor" "$VERSION"
+            git push -f origin "$minor"
+          fi
