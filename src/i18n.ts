@@ -52,9 +52,9 @@ export interface Messages {
   moreInTable: (count: number) => string
   guideHint: string
   sourceDeterministic: string
-  leadLlm: (floor: string | null) => string
+  leadLlm: (reason: string | null) => string
   leadBlocked: (sources: string) => string
-  leadNone: string
+  leadNone: (blocked: string | null) => string
   more: (count: number) => string
   security: (resolved: number, introduced: number, remaining: number) => string
   reasonShort: (reason: FloorReason) => string
@@ -74,19 +74,34 @@ export interface Messages {
   issuesScope: (count: number) => string
   releasesScope: (count: number) => string
   notDeprecated: string
-  codeScope: (points: number, files: number, hits: number) => string
+  codeScope: (
+    total: number,
+    sample: number,
+    files: number,
+    hits: number,
+  ) => string
   dependentsScope: (list: string) => string
   checks: string
   noChecks: string
   memberKind: Record<'added' | 'removed' | 'changed', string>
-  checkRemoved: (name: string, where: string) => string
+  checkRemoved: (
+    name: string,
+    conditions: string,
+    before: string,
+    where: string,
+  ) => string
   checkChanged: (
     name: string,
     conditions: string,
     detail: string,
     where: string,
   ) => string
-  checkVia: (name: string, via: string, where: string) => string
+  checkVia: (
+    name: string,
+    conditions: string,
+    via: string,
+    where: string,
+  ) => string
   checkEntry: (specifier: string, condition: string, where: string) => string
   checkIntroduced: (vuln: string) => string
   checkRemaining: (count: number, breakdown: string) => string
@@ -185,12 +200,15 @@ const ko: Messages = {
   moreInTable: (count) => `나머지 ${count}개는 아래 표를 보세요.`,
   guideHint: '판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.',
   sourceDeterministic: '결정론적 규칙',
-  leadLlm: (floor) =>
-    floor
-      ? `LLM 판정 (결정론적 하한은 ${floor})`
+  leadLlm: (reason) =>
+    reason
+      ? `LLM 판정, 결정론적 사유는 ${reason}`
       : 'LLM 판정 (결정론적 사유 없음)',
   leadBlocked: (sources) => `수집 실패로 안전 판정 불가: ${sources}`,
-  leadNone: 'LLM과 결정론적 규칙 모두 판정하지 못함',
+  leadNone: (blocked) =>
+    blocked
+      ? `판정 근거 없음, 수집 실패: ${blocked}`
+      : 'LLM과 결정론적 규칙 모두 판정하지 못함',
   more: (count) => ` 외 ${count}건`,
   security: (resolved, introduced, remaining) =>
     `보안 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
@@ -231,18 +249,20 @@ const ko: Messages = {
   issuesScope: (count) => `upstream 이슈 후보 ${count}개 (확정 아님)`,
   releasesScope: (count) => `범위 안 릴리즈 노트 ${count}개`,
   notDeprecated: 'deprecated 아님',
-  codeScope: (points, files, hits) =>
-    `참조 지점 ${points}개 (파일 ${files}개), 바뀐 선언을 쓰는 지점 ${hits}개`,
+  codeScope: (total, sample, files, hits) =>
+    sample < total
+      ? `참조 지점 ${total}개 (보관한 ${sample}개 기준으로 파일 ${files}개, 바뀐 선언을 쓰는 지점 ${hits}개)`
+      : `참조 지점 ${total}개 (파일 ${files}개), 바뀐 선언을 쓰는 지점 ${hits}개`,
   dependentsScope: (list) => `이 버전에 의존하는 패키지: ${list}`,
   checks: '확인할 것',
   noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
-  checkRemoved: (name, where) =>
-    `${name}이(가) 제거됐습니다. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
+  checkRemoved: (name, conditions, before, where) =>
+    `${name}이(가) 제거됐습니다 (${conditions})${before ? `. 이전 선언: ${before}` : ''}. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
   checkChanged: (name, conditions, detail, where) =>
     `${name} 선언이 바뀌었습니다 (${conditions})${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 타입 검사와 이 경로의 동작을 확인하세요.`,
-  checkVia: (name, via, where) =>
-    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다. 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
+  checkVia: (name, conditions, via, where) =>
+    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다 (${conditions}). 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
   checkEntry: (specifier, condition, where) =>
     `${specifier}(${condition}) 타입 entry가 사라졌습니다. 쓰는 곳: ${where}. 빌드와 타입 검사를 확인하세요.`,
   checkIntroduced: (vuln) =>
@@ -393,12 +413,15 @@ const en: Messages = {
   guideHint:
     'How verdicts are made is explained in "How to read this report" at the end.',
   sourceDeterministic: 'deterministic rule',
-  leadLlm: (floor) =>
-    floor
-      ? `LLM verdict (the deterministic floor is ${floor})`
+  leadLlm: (reason) =>
+    reason
+      ? `LLM verdict; the deterministic reason is ${reason}`
       : 'LLM verdict (no deterministic reason)',
   leadBlocked: (sources) => `cannot be safe, collection failed: ${sources}`,
-  leadNone: 'neither the LLM nor the deterministic rules gave a verdict',
+  leadNone: (blocked) =>
+    blocked
+      ? `no verdict, collection failed: ${blocked}`
+      : 'neither the LLM nor the deterministic rules gave a verdict',
   more: (count) => ` and ${count} more`,
   security: (resolved, introduced, remaining) =>
     `Security change: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
@@ -444,18 +467,20 @@ const en: Messages = {
   issuesScope: (count) => `${count} upstream issue candidates (unconfirmed)`,
   releasesScope: (count) => `${count} release notes in range`,
   notDeprecated: 'not deprecated',
-  codeScope: (points, files, hits) =>
-    `${points} references (${files} files), ${hits} use a changed declaration`,
+  codeScope: (total, sample, files, hits) =>
+    sample < total
+      ? `${total} references (in the ${sample} kept: ${files} files, ${hits} use a changed declaration)`
+      : `${total} references (${files} files), ${hits} use a changed declaration`,
   dependentsScope: (list) => `depended on by ${list}`,
   checks: 'What to check',
   noChecks: 'The deterministic rules found nothing to check.',
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
-  checkRemoved: (name, where) =>
-    `${name} was removed. Used at ${where}. That code must change before this upgrade.`,
+  checkRemoved: (name, conditions, before, where) =>
+    `${name} was removed (${conditions})${before ? `. It was declared as ${before}` : ''}. Used at ${where}. That code must change before this upgrade.`,
   checkChanged: (name, conditions, detail, where) =>
     `The declaration of ${name} changed (${conditions})${detail ? `: ${detail}` : ''}. Used at ${where}. Check type checking and the behavior of that path.`,
-  checkVia: (name, via, where) =>
-    `${name} is declared the same, but types it references (${via}) changed. Used at ${where}. Check the parts that use those types.`,
+  checkVia: (name, conditions, via, where) =>
+    `${name} is declared the same, but types it references (${via}) changed (${conditions}). Used at ${where}. Check the parts that use those types.`,
   checkEntry: (specifier, condition, where) =>
     `The type entry for ${specifier} (${condition}) is gone. Used at ${where}. Check the build and type checking.`,
   checkIntroduced: (vuln) =>

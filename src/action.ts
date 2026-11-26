@@ -7,7 +7,7 @@ import {run} from './exec.ts'
 import {parseLanguage} from './i18n.ts'
 import {selectProvider} from './llm/provider.ts'
 import {defaultNpmDeps, type NpmDeps} from './registry.ts'
-import {MARKER, renderMarkdown} from './report.ts'
+import {encodePath, MARKER, renderMarkdown} from './report.ts'
 
 export interface ActionDeps {
   env: NodeJS.ProcessEnv
@@ -31,9 +31,7 @@ export function codeUrlFor(opts: {
   if (!/^https?:\/\//.test(server)) return undefined
   const prefix = relative(resolve(opts.workspace), opts.cwd)
   if (prefix.startsWith('..') || isAbsolute(prefix)) return undefined
-  const folder = prefix
-    ? `${prefix.split(sep).map(encodeURIComponent).join('/')}/`
-    : ''
+  const folder = prefix ? `${encodePath(prefix.split(sep).join('/'))}/` : ''
   return `${server}/${opts.repo}/blob/${opts.sha}/${folder}`
 }
 

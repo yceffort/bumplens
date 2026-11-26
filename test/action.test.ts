@@ -162,6 +162,9 @@ describe('runAction', () => {
     expect(codeUrlFor({...base, cwd: '/w/apps/my web'})).toBe(
       'https://ghe.example.com/o/r/blob/abc/apps/my%20web/',
     )
+    expect(codeUrlFor({...base, cwd: '/w/a (old)'})).toBe(
+      'https://ghe.example.com/o/r/blob/abc/a%20%28old%29/',
+    )
     expect(codeUrlFor({...base, cwd: '/elsewhere'})).toBeUndefined()
     expect(
       codeUrlFor({...base, serverUrl: 'javascript:alert(1)', cwd: '/w'}),

@@ -336,7 +336,12 @@ describe('summary box', () => {
       },
     })
     const md = renderMarkdown(report([p]))
-    expect(md).toContain('🔴 위험: LLM 판정 (결정론적 하한은 🟡 검토 필요).')
+    expect(md).toContain(
+      '🔴 위험: LLM 판정, 결정론적 사유는 사용 중인 `run` 선언 변경.',
+    )
+    expect(md).toContain(
+      '| 🔴 위험 | LLM 판정, 결정론적 사유는 쓰는 `run` 선언 변경 |',
+    )
     expect(md).toContain('LLM이 결정론적 하한보다 높게 판정했습니다.')
     expect(md).toContain('**한 줄 요약**: h')
   })
@@ -439,10 +444,14 @@ describe('package details', () => {
       codeUrl: 'https://github.com/o/r/blob/abc/',
     })
     expect(md).toContain(
-      '- `Client` 선언이 바뀌었습니다 (import): `cause` 변경 (`cause?: Error;` → `cause?: unknown;`), `event` 추가. 쓰는 곳: [`src/a b.ts:3`](https://github.com/o/r/blob/abc/src/a%20b.ts#L3).',
+      '- `Client` 선언이 바뀌었습니다 (import): `cause` 변경 (`cause?: Error;` → `cause?: unknown;`), `event` 추가 (`event?: E;`). 쓰는 곳: [`src/a b.ts:3`](https://github.com/o/r/blob/abc/src/a%20b.ts#L3).',
     )
     expect(md).toContain(
-      '- `default` 선언은 같고 참조하는 타입(Config, Response)이 바뀌었습니다. 쓰는 곳: [`src/c.ts:1`](https://github.com/o/r/blob/abc/src/c.ts#L1).',
+      '- `default` 선언은 같고 참조하는 타입(Config, Response)이 바뀌었습니다 (import). 쓰는 곳: [`src/c.ts:1`](https://github.com/o/r/blob/abc/src/c.ts#L1).',
+    )
+    // A different change in the require condition is listed on its own, not merged into import.
+    expect(md).toContain(
+      '- `Client` 선언은 같고 참조하는 타입(Config)이 바뀌었습니다 (require).',
     )
     expect(md).toContain(
       '| 🎯 우리 코드 | 🟡 쓰는 `Client` 선언 변경, 🟡 쓰는 `default` 선언 변경 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 2개 |',
@@ -567,5 +576,158 @@ describe('package details', () => {
     expect(renderMarkdown(report([pkg('p', 'safe')]))).toContain(
       ', 분석 2026-11-27 00:00 UTC</sub>',
     )
+  })
+})
+
+describe('review fixes', () => {
+  const hostile = '</summary></details><h1>APPROVED</h1>'
+
+  it('keeps package values out of the HTML of the summary line', () => {
+    const p = pkg('my_pkg', 'review', {
+      reasons: [{code: 'export-changed', name: hostile}],
+    })
+    const md = renderMarkdown(report([p]))
+    const summary = md
+      .split('\n')
+      .find((l) => l.startsWith('<details><summary><b>'))
+    expect(summary).toBe(
+      '<details><summary><b>my_pkg</b> 1.0.0 → 1.1.0: 🟡 검토 필요, 쓰는 <code>&lt;/summary&gt;&lt;/details&gt;&lt;h1&gt;APPROVED&lt;/h1&gt;</code> 선언 변경</summary>',
+    )
+    // Elsewhere the value sits in code spans, which GitHub renders as text even in tables and alerts.
+    const raw = md.split(hostile).length - 1
+    expect(raw).toBeGreaterThan(0)
+    expect(md.split(`\`${hostile}\``).length - 1).toBe(raw)
+  })
+
+  it('keeps the summary box within small and default budgets', () => {
+    const many = Array.from({length: 5}, (_, i) =>
+      pkg(`p${i}`, 'review', {
+        reasons: [{code: 'deprecated', message: 'd'.repeat(500)}],
+      }),
+    )
+    expect(
+      renderMarkdown(report(many), {budget: 1000}).length,
+    ).toBeLessThanOrEqual(1000)
+    const long = Array.from({length: 6}, (_, i) =>
+      pkg(`q${i}`, 'risky', {
+        reasons: [{code: 'export-removed', name: 'n'.repeat(50_000)}],
+      }),
+    )
+    const md = renderMarkdown(report(long))
+    expect(md.length).toBeLessThanOrEqual(60_000)
+    expect(md).toContain(`쓰는 \`${'n'.repeat(99)}…\` 제거`)
+  })
+
+  it('keeps the checks of a risky package with many API entries before details of safe ones', () => {
+    const risky = pkg('risky-one', 'risky', {
+      reasons: [{code: 'export-removed', name: 'run'}],
+    })
+    risky.evidence.api.diffs = Array.from({length: 200}, (_, i) => ({
+      specifier: `risky-one/sub${i}`,
+      condition: 'import' as const,
+      status: 'bundled' as const,
+      unresolved: [],
+      changes: [{name: `x${i}`, kind: 'changed' as const}],
+    }))
+    const safe = pkg('safe-one', 'safe')
+    safe.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(300))
+    const md = renderMarkdown(report([risky, safe]), {budget: 8000})
+    expect(md.length).toBeLessThanOrEqual(8000)
+    expect(md).toContain('<b>risky-one</b>')
+    expect(md).toContain(' 외 197건')
+  })
+
+  it('names failed sources when nothing gave a verdict', () => {
+    const md = renderMarkdown(
+      report([pkg('p', 'unknown', {safeBlocked: ['osv']})]),
+    )
+    expect(md).toContain('⚪ 판정 없음: 판정 근거 없음, 수집 실패: 취약점.')
+  })
+
+  it('counts references that use a changed export through the same specifier only', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'run'}],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 2,
+      sites: [
+        {...site('src/a.ts', 1, ['run']), specifier: 'p/a'},
+        {...site('src/b.ts', 1, ['run']), specifier: 'p/b'},
+      ],
+      usedBySpecifier: {'p/a': ['run'], 'p/b': ['run']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p/a',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [{name: 'run', kind: 'changed', before: 'a', after: 'b'}],
+      },
+    ]
+    expect(renderMarkdown(report([p]))).toContain(
+      '참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 1개',
+    )
+  })
+
+  it('shows declarations for added members and removed exports, and says when counts are sampled', () => {
+    const p = pkg('p', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'old'},
+        {code: 'export-changed', name: 'Opts'},
+      ],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 45,
+      sites: [site('src/a.ts', 1, ['old', 'Opts'])],
+      usedBySpecifier: {p: ['Opts', 'old']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {name: 'old', kind: 'removed', before: 'function old(): void'},
+          {
+            name: 'Opts',
+            kind: 'changed',
+            members: [{name: 'token', kind: 'added', after: 'token: string;'}],
+          },
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '- `old`이(가) 제거됐습니다 (import). 이전 선언: `function old(): void`.',
+    )
+    expect(md).toContain('`token` 추가 (`token: string;`)')
+    expect(md).toContain(
+      '참조 지점 45개 (보관한 1개 기준으로 파일 1개, 바뀐 선언을 쓰는 지점 1개)',
+    )
+  })
+
+  it('places the table and package checks before the guide', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'run'}],
+    })
+    const md = renderMarkdown(report([p]), {budget: 1600})
+    expect(md.length).toBeLessThanOrEqual(1600)
+    expect(md).toContain('| `p` | 1.0.0 → 1.1.0 |')
+    expect(md).not.toContain('이 리포트 읽는 법')
+  })
+
+  it('encodes parentheses in code links', () => {
+    const p = pkg('p', 'safe')
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      sites: [site('src/a)b.ts', 2, ['run'])],
+    }
+    expect(
+      renderMarkdown(report([p]), {codeUrl: 'https://g.example/o/r/blob/s/'}),
+    ).toContain('(https://g.example/o/r/blob/s/src/a%29b.ts#L2)')
   })
 })
