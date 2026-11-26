@@ -9,6 +9,7 @@ const evidence = makeEvidence({
     total: 1,
     specifiers: ['p'],
     usedNames: ['run'],
+    usedBySpecifier: {p: ['run']},
     sites: [
       {
         file: 'src/a.ts',
@@ -120,5 +121,52 @@ describe('buildPrompt', () => {
       apiChanges: {changes: {name: string}[]}[]
     }
     expect(parsed.apiChanges[0]?.changes.map((c) => c.name)).toContain('run')
+  })
+
+  it('stays valid JSON within budget with many long snippets and leaves the evidence untouched', () => {
+    const sites = Array.from({length: 30}, (_, i) => ({
+      file: `src/f${i}.ts`,
+      line: 1,
+      specifier: 'p',
+      kind: 'import' as const,
+      imported: ['run'],
+      members: [],
+      snippet: Array.from({length: 12}, (_, j) => `${j}: ${'x'.repeat(190)}`),
+    }))
+    const members = [
+      {
+        name: 'm',
+        kind: 'changed' as const,
+        before: 'b'.repeat(2000),
+        after: 'a'.repeat(2000),
+      },
+    ]
+    const e = makeEvidence({
+      usage: {
+        status: 'ok',
+        total: 30,
+        specifiers: ['p'],
+        usedNames: ['run'],
+        usedBySpecifier: {p: ['run']},
+        sites,
+      },
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p',
+            condition: 'both',
+            status: 'bundled',
+            unresolved: [],
+            changes: [{name: 'run', kind: 'changed', members}],
+          },
+        ],
+      },
+    })
+    const before = JSON.stringify(e)
+    const {user} = buildPrompt(e, 'ko')
+    expect(() => JSON.parse(user)).not.toThrow()
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    expect(JSON.stringify(e)).toBe(before)
   })
 })

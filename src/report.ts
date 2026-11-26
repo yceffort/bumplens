@@ -2,7 +2,7 @@ import type {PackageReport, Report} from './analyze.ts'
 import {MESSAGES, type Messages} from './i18n.ts'
 import type {EvidenceRef} from './llm/prompt.ts'
 import type {Bump} from './types.ts'
-import type {Verdict} from './verdict.ts'
+import {type FloorReason, usedFor, type Verdict} from './verdict.ts'
 
 export const MARKER = '<!-- bumplens -->'
 export const COMMENT_BUDGET = 60_000
@@ -29,10 +29,31 @@ export function escapeText(value: string): string {
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text).replace(/\b[AIRUV]\d+\b/g, (id) => {
+  // Links come only from evidence refs: break markdown link syntax and URL autolinks in LLM text.
+  const text2 = escapeText(text)
+    .replace(/[[\]]/g, (ch) => `\\${ch}`)
+    .replace(/(https?|ftp):\/\//gi, '$1:\u200b//')
+    .replace(/\bwww\./gi, 'www\u200b.')
+  return text2.replace(/\b[AIRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
+}
+
+/** Escapes the package-controlled values a floor reason carries before they go into a sentence. */
+function safeReason(reason: FloorReason): FloorReason {
+  switch (reason.code) {
+    case 'export-removed':
+    case 'export-changed':
+      return {...reason, name: escapeText(reason.name)}
+    case 'entry-removed':
+      return {...reason, specifier: escapeText(reason.specifier)}
+    case 'vuln-introduced':
+    case 'vuln-remaining':
+      return {...reason, ids: reason.ids.map(escapeText)}
+    case 'deprecated':
+      return {...reason, message: escapeText(reason.message)}
+  }
 }
 
 function code(value: string): string {
@@ -60,10 +81,11 @@ function capped<T>(items: T[], render: (item: T) => string): string[] {
   return lines
 }
 
-function statusLine(p: PackageReport, m: Messages): string {
+function sourceStatuses(p: PackageReport, m: Messages): [string, string][] {
   const e = p.evidence
-  const parts: [string, string][] = [
+  return [
     [m.sources.tarball, e.tarball.status],
+    [m.sources.files, e.files.status],
     [m.sources.api, e.api.status],
     [m.sources.usage, e.usage.status],
     [m.sources.osv, e.osv.status],
@@ -71,7 +93,25 @@ function statusLine(p: PackageReport, m: Messages): string {
     [m.sources.upstream, e.upstream.status],
     [m.sources.issues, e.upstream.issuesStatus],
   ]
-  return `**${m.evidenceStatus}**: ${parts
+}
+
+/** The table cell lists only failed or partial sources, so it stays visible even when details are cut. */
+function evidenceCell(p: PackageReport, m: Messages): string {
+  const problems = sourceStatuses(p, m).filter(
+    ([, status]) => status === 'failed' || status === 'partial',
+  )
+  return problems.length === 0
+    ? m.evidenceOk
+    : problems
+        .map(
+          ([name, status]) =>
+            `${name} ${m.status[status as keyof Messages['status']]}`,
+        )
+        .join(', ')
+}
+
+function statusLine(p: PackageReport, m: Messages): string {
+  return `**${m.evidenceStatus}**: ${sourceStatuses(p, m)
     .map(
       ([name, status]) =>
         `${name} ${m.status[status as keyof Messages['status']]}`,
@@ -99,9 +139,9 @@ function facts(p: PackageReport, m: Messages): string[] {
       }),
     )
   }
-  const used = new Set(e.usage.usedNames)
   for (const diff of e.api.diffs) {
     if (diff.changes.length === 0 && diff.status === 'bundled') continue
+    const used = usedFor(e, diff.specifier) ?? new Set<string>()
     out.push(
       `- **${m.apiChanges}** (${code(diff.specifier)}, ${diff.condition}, ${diff.status})`,
     )
@@ -234,7 +274,7 @@ function details(p: PackageReport, m: Messages): string {
   ]
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
     lines.push('', `#### ${m.floor}`, '')
-    lines.push(...p.reasons.map((r) => `- ${m.reason(r)}`))
+    lines.push(...p.reasons.map((r) => `- ${m.reason(safeReason(r))}`))
     lines.push(...p.safeBlocked.map((s) => `- ${m.blocked(s)}`))
     if (p.raised) lines.push(`- ${m.raised}`)
   }
@@ -264,22 +304,26 @@ export function renderMarkdown(
     (a, b) => SEVERITY[a.verdict] - SEVERITY[b.verdict],
   )
   const header = [MARKER, `## ${m.title}`, '']
-  if (packages.length === 0 && report.listed.length === 0) {
+  if (
+    packages.length === 0 &&
+    report.listed.length === 0 &&
+    report.skipped.length === 0
+  ) {
     return [...header, m.noChanges, ''].join('\n')
   }
 
   const rows = [
     ...packages.map(
       (p) =>
-        `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${m.verdict[p.verdict]} |`,
+        `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${m.verdict[p.verdict]} | ${evidenceCell(p, m)} |`,
     ),
     ...report.listed.map(
-      (b) => `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - |`,
+      (b) => `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - |`,
     ),
   ]
   const table = [
     `| ${m.headers.join(' | ')} |`,
-    '|---|---|---|---|',
+    '|---|---|---|---|---|',
     ...rows.slice(0, maxRows),
   ]
   if (rows.length > maxRows)

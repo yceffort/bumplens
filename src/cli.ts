@@ -5,7 +5,7 @@ import {parseArgs} from 'node:util'
 import semver from 'semver'
 
 import {analyzeBumps, analyzeRepo, type Report} from './analyze.ts'
-import {run, runOk} from './exec.ts'
+import {runOk} from './exec.ts'
 import {LANGUAGES, type Language, parseLanguage} from './i18n.ts'
 import {selectProvider} from './llm/provider.ts'
 import {makeBump} from './lockfile/index.ts'
@@ -186,13 +186,11 @@ async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
   if (!semver.valid(from) || !semver.valid(to))
     throw new UsageError('pkg needs exact versions, for example 1.2.3')
   const opts = common(values, deps.env ?? process.env)
-  const inGit =
-    (await run('git', ['rev-parse', '--git-dir'], {cwd: opts.cwd})).code === 0
   const report = await analyzeBumps(
     {
       bumps: [
         {
-          ...makeBump(name, from, to, inGit),
+          ...makeBump(name, from, to, true),
           importNames: [name],
           importers: ['.'],
         },

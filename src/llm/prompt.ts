@@ -1,6 +1,6 @@
 import type {PackageEvidence} from '../evidence.ts'
 import {LANGUAGE_NAME, type Language} from '../i18n.ts'
-import {floorFor} from '../verdict.ts'
+import {floorFor, usedFor} from '../verdict.ts'
 
 export interface EvidenceRef {
   id: string
@@ -46,7 +46,6 @@ export function buildPrompt(
     refs.set(id, {id, ...value})
     return id
   }
-  const used = new Set(e.usage.usedNames)
   const vulns = (list: PackageEvidence['osv']['both']) =>
     list.map((v) => ({
       id: ref('V', {kind: 'vuln', label: v.id, short: v.id, url: v.url}),
@@ -57,7 +56,8 @@ export function buildPrompt(
     }))
   const floor = floorFor(e)
 
-  const evidence = {
+  // A deep copy: shrinking it below must never touch the collected evidence the report keeps.
+  const evidence = structuredClone({
     package: {
       name: e.bump.name,
       from: e.bump.from,
@@ -92,7 +92,7 @@ export function buildPrompt(
           short: c.name,
         }),
         ...c,
-        usedByUs: used.has(c.name),
+        usedByUs: usedFor(e, d.specifier)?.has(c.name) ?? false,
       })),
     })),
     usage: {
@@ -150,7 +150,7 @@ export function buildPrompt(
       sample: e.files.files.slice(0, 100).map((f) => `${f.change} ${f.path}`),
     },
     diffExcerpts: e.files.excerpts.map((x) => ({path: x.path, patch: x.patch})),
-  }
+  })
 
   const size = () => JSON.stringify(evidence).length
   // Shrink step by step so the JSON stays valid: excerpts first, then long texts, then detail on
@@ -197,11 +197,32 @@ export function buildPrompt(
       for (const d of evidence.apiChanges)
         d.changes = d.changes.filter((c) => c.usedByUs)
     },
+    () => {
+      for (const site of evidence.usage.sites)
+        site.snippet = site.snippet.slice(0, 3)
+      for (const r of evidence.releases.later) r.body = ''
+    },
+    () => {
+      evidence.usage.sites = evidence.usage.sites.slice(0, 10)
+      evidence.issueCandidates = evidence.issueCandidates
+        .slice(0, 5)
+        .map((i) => ({...i, body: ''}))
+      for (const r of evidence.releases.inRange) r.body = truncate(r.body, 200)
+      for (const key of ['resolved', 'remaining', 'introduced'] as const) {
+        evidence.vulnerabilities[key] = evidence.vulnerabilities[key].slice(
+          0,
+          5,
+        )
+      }
+      evidence.changedFiles.sample = []
+      evidence.manifestChanges = evidence.manifestChanges.slice(0, 20)
+    },
   ]
   for (const step of steps) {
     if (size() <= PROMPT_BUDGET) break
     step()
   }
   const user = JSON.stringify(evidence)
-  return {system: system(language), user: truncate(user, PROMPT_BUDGET), refs}
+  // Never cut the serialized JSON: a broken object is worse than a slightly long prompt.
+  return {system: system(language), user, refs}
 }

@@ -147,4 +147,43 @@ describe('renderMarkdown', () => {
   it('says when there are no changes', () => {
     expect(renderMarkdown(report([]))).toContain('의존성 버전 변경이 없습니다.')
   })
+
+  it('neutralizes links the LLM writes and escapes floor reasons', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'deprecated', message: '<b>old</b> ask @team'}],
+      llm: {
+        verdict: 'review',
+        headline:
+          'see [check](https://evil.example/x) and https://evil.example/y',
+        diffSummary: ['![img](https://evil.example/i.png)'],
+        knownIssues: [],
+        impact: [],
+        recommendation: 'r',
+      },
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toContain('](https://evil.example')
+    expect(md).not.toContain('https://evil.example/y')
+    expect(md).toContain('&lt;b&gt;old&lt;/b&gt; ask @\u200bteam')
+  })
+
+  it('keeps evidence problems in the table when details are omitted', () => {
+    const failing = pkg('big', 'review')
+    failing.evidence.osv = {
+      status: 'failed',
+      fromOnly: [],
+      both: [],
+      toOnly: [],
+    }
+    failing.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(400))
+    const md = renderMarkdown(report([failing]), {budget: 600})
+    expect(md).not.toContain('<details>')
+    expect(md).toContain('취약점 실패')
+  })
+
+  it('reports skipped sources even when nothing else changed', () => {
+    const md = renderMarkdown(report([], {skipped: ['gitdep@git+ssh://x']}))
+    expect(md).not.toContain('의존성 버전 변경이 없습니다.')
+    expect(md).toContain('gitdep@git+ssh://x')
+  })
 })

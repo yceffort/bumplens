@@ -1,4 +1,5 @@
-import {writeFileSync} from 'node:fs'
+import {mkdtempSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
 import {beforeAll, describe, expect, it} from 'vitest'
@@ -126,6 +127,29 @@ describe('main', () => {
       change: 'major',
       direct: true,
     })
+  })
+
+  it('treats pkg as a direct dependency outside a git repository', async () => {
+    const {out, io} = capture()
+    const outside = mkdtempSync(join(tmpdir(), 'bumplens-nogit-'))
+    await main(
+      [
+        'pkg',
+        'fixture-api',
+        '1.0.0',
+        '2.0.0',
+        '--cwd',
+        outside,
+        '--format',
+        'json',
+        '--no-github',
+      ],
+      io,
+      deps,
+    )
+    const [p] = JSON.parse(out.stdout).packages
+    expect(p.bump.direct).toBe(true)
+    expect(p.evidence.usage.status).toBe('disabled')
   })
 
   it('rejects bad arguments with exit code 2', async () => {

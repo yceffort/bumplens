@@ -120,3 +120,38 @@ describe('combine', () => {
     expect(combine(undefined, none).verdict).toBe('unknown')
   })
 })
+
+describe('floorFor per specifier', () => {
+  it('blocks safe when the file diff failed', () => {
+    const e = evidence({
+      files: {status: 'failed', files: [], excerpts: [], omitted: []},
+    })
+    expect(floorFor(e).safeBlocked).toEqual(['files'])
+  })
+
+  it('only compares the names used through the same specifier', () => {
+    const e = evidence({
+      usage: {
+        status: 'ok',
+        sites: [],
+        total: 2,
+        specifiers: ['p/a', 'p/b'],
+        usedNames: ['other', 'run'],
+        usedBySpecifier: {'p/a': ['run'], 'p/b': ['other']},
+      },
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p/b',
+            condition: 'both',
+            status: 'bundled',
+            unresolved: [],
+            changes: [{name: 'run', kind: 'removed'}],
+          },
+        ],
+      },
+    })
+    expect(floorFor(e).floor).toBeNull()
+  })
+})

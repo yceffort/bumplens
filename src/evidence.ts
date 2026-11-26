@@ -46,6 +46,7 @@ const disabledUsage: Usage = {
   total: 0,
   specifiers: [],
   usedNames: [],
+  usedBySpecifier: {},
 }
 const disabledOsv: OsvResult = {
   status: 'disabled',

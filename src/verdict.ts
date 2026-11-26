@@ -1,4 +1,4 @@
-import type {PackageEvidence} from './evidence.ts'
+import {type PackageEvidence, realSpecifier} from './evidence.ts'
 
 export type Verdict = 'safe' | 'review' | 'risky' | 'unknown'
 
@@ -22,6 +22,25 @@ export interface Floor {
   safeBlocked: BlockedSource[]
 }
 
+/**
+ * Names our code uses through `specifier` (a real package specifier such as `pkg/sub`), or null when
+ * no usage goes through it. Usage is keyed by import specifier, which differs for npm aliases.
+ */
+export function usedFor(
+  e: PackageEvidence,
+  specifier: string,
+): Set<string> | null {
+  const names = new Set<string>()
+  let found = false
+  for (const [spec, used] of Object.entries(e.usage.usedBySpecifier)) {
+    if (realSpecifier(spec, e.bump.importNames, e.bump.name) !== specifier)
+      continue
+    found = true
+    for (const name of used) names.add(name)
+  }
+  return found ? names : null
+}
+
 export function floorFor(e: PackageEvidence): Floor {
   let floor: Floor['floor'] = null
   const reasons: FloorReason[] = []
@@ -32,8 +51,9 @@ export function floorFor(e: PackageEvidence): Floor {
   }
 
   if (e.bump.direct && e.usage.status === 'ok') {
-    const used = new Set(e.usage.usedNames)
     for (const diff of e.api.diffs) {
+      const used = usedFor(e, diff.specifier)
+      if (used === null) continue
       if (diff.status === 'entry-removed') {
         raise('review', {
           code: 'entry-removed',
