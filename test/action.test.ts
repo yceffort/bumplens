@@ -1,0 +1,170 @@
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {createServer, type Server} from 'node:http'
+import type {AddressInfo} from 'node:net'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest'
+
+import {runAction} from '../src/action.ts'
+import {runOk} from '../src/exec.ts'
+import {MARKER} from '../src/report.ts'
+import {
+  fakeNpm,
+  fixturePath,
+  gitRepo,
+  packFixtures,
+  quietFetch,
+} from './helpers.ts'
+
+interface Call {
+  method: string
+  url: string
+  body?: {body: string}
+}
+
+let server: Server
+let api = ''
+let calls: Call[] = []
+let comments: {id: number; body: string; user: {type: string}}[] = []
+let headSha = ''
+let repo = ''
+let base = ''
+let npm: ReturnType<typeof fakeNpm>
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c))
+    req.on('end', () => {
+      const url = req.url ?? ''
+      calls.push({
+        method: req.method ?? '',
+        url,
+        ...(raw ? {body: JSON.parse(raw)} : {}),
+      })
+      res.setHeader('content-type', 'application/json')
+      if (url.startsWith('/repos/o/r/pulls/7'))
+        return res.end(JSON.stringify({head: {sha: headSha}}))
+      if (url.startsWith('/repos/o/r/issues/7/comments?')) {
+        const page = Number(new URL(url, 'http://x').searchParams.get('page'))
+        return res.end(
+          JSON.stringify(comments.slice((page - 1) * 100, page * 100)),
+        )
+      }
+      res.end('{}')
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  api = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+
+  const tarballs = await packFixtures({
+    'fixture-api@1.0.0': fixturePath('api/v1'),
+    'fixture-api@2.0.0': fixturePath('api/v2'),
+  })
+  npm = fakeNpm({'fixture-api': {tarballs, versions: ['1.0.0', '2.0.0']}})
+  const lock = (v: string) =>
+    JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '': {dependencies: {'fixture-api': '^1'}},
+        'node_modules/fixture-api': {version: v},
+      },
+    })
+  repo = await gitRepo({'package-lock.json': lock('1.0.0')})
+  base = (await runOk('git', ['rev-parse', 'HEAD'], {cwd: repo})).trim()
+  writeFileSync(join(repo, 'package-lock.json'), lock('2.0.0'))
+  await runOk('git', ['commit', '-qam', 'bump'], {cwd: repo})
+  headSha = (await runOk('git', ['rev-parse', 'HEAD'], {cwd: repo})).trim()
+})
+
+afterAll(() => new Promise<void>((r) => server.close(() => r())))
+
+beforeEach(() => {
+  calls = []
+  comments = []
+})
+
+function env(
+  overrides: {fork?: boolean; eventHead?: string} = {},
+): NodeJS.ProcessEnv {
+  const dir = mkdtempSync(join(tmpdir(), 'bumplens-action-'))
+  const event = {
+    pull_request: {
+      number: 7,
+      base: {sha: base, repo: {full_name: 'o/r'}},
+      head: {
+        sha: overrides.eventHead ?? headSha,
+        repo: {full_name: overrides.fork ? 'fork/r' : 'o/r'},
+      },
+    },
+  }
+  writeFileSync(join(dir, 'event.json'), JSON.stringify(event))
+  writeFileSync(join(dir, 'output'), '')
+  return {
+    GITHUB_EVENT_PATH: join(dir, 'event.json'),
+    GITHUB_OUTPUT: join(dir, 'output'),
+    GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+    GITHUB_API_URL: api,
+    GITHUB_REPOSITORY: 'o/r',
+    GITHUB_WORKSPACE: repo,
+    RUNNER_TEMP: dir,
+    'INPUT_GITHUB-TOKEN': 'ghes-token',
+    'INPUT_UPSTREAM-GITHUB': 'false',
+    INPUT_LANGUAGE: 'en',
+  }
+}
+
+const deps = (e: NodeJS.ProcessEnv) => ({
+  env: e,
+  npm,
+  fetchImpl: (async (input: string | URL | Request, init?: RequestInit) =>
+    String(input).startsWith(api)
+      ? fetch(input, init)
+      : quietFetch()(input, init)) as typeof fetch,
+  log: () => {},
+})
+
+describe('runAction', () => {
+  it('posts a new comment and writes the report path', async () => {
+    const e = env()
+    expect(await runAction(deps(e))).toBe(0)
+    const post = calls.find((c) => c.method === 'POST')
+    expect(post?.url).toBe('/repos/o/r/issues/7/comments')
+    expect(post?.body?.body.startsWith(MARKER)).toBe(true)
+    const output = readFileSync(e.GITHUB_OUTPUT!, 'utf8')
+    expect(output).toMatch(/^report-path=.*bumplens-report\.json\n$/)
+    expect(readFileSync(e.GITHUB_STEP_SUMMARY!, 'utf8')).toContain(
+      'bumplens dependency change analysis',
+    )
+  })
+
+  it('updates its own comment, ignoring a human comment with the marker, across pages', async () => {
+    comments = [
+      {id: 1, body: `${MARKER}\ncopied by a person`, user: {type: 'User'}},
+      ...Array.from({length: 99}, (_, i) => ({
+        id: 100 + i,
+        body: 'chatter',
+        user: {type: 'User'},
+      })),
+      {id: 500, body: `${MARKER}\nold`, user: {type: 'Bot'}},
+    ]
+    await runAction(deps(env()))
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+    expect(calls.find((c) => c.method === 'PATCH')?.url).toBe(
+      '/repos/o/r/issues/comments/500',
+    )
+  })
+
+  it('does not post when the pull request head moved', async () => {
+    await runAction(deps(env({eventHead: 'f'.repeat(40)})))
+    expect(calls.some((c) => c.method === 'POST' || c.method === 'PATCH')).toBe(
+      false,
+    )
+  })
+
+  it('skips pull requests from forks', async () => {
+    await runAction(deps(env({fork: true})))
+    expect(calls).toHaveLength(0)
+  })
+})

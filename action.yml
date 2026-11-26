@@ -1,0 +1,48 @@
+name: bumplens
+description: Comment on dependency bump pull requests with a diff summary, known issues and the impact on your code
+inputs:
+  github-token:
+    description: Token for posting the pull request comment (the GHES token on GitHub Enterprise Server)
+    default: ${{ github.token }}
+  upstream-github-token:
+    description: Token for api.github.com, used to read upstream releases and issues. Falls back to github-token on github.com
+    default: ''
+  llm-base-url:
+    description: OpenAI-compatible endpoint, for example a LiteLLM proxy (https://litellm.example.com/v1)
+    default: ''
+  llm-api-key:
+    description: API key for llm-base-url
+    default: ''
+  llm-model:
+    description: Model name for llm-base-url
+    default: ''
+  llm-command:
+    description: Command that reads the prompt on stdin and prints the answer, used instead of llm-base-url
+    default: ''
+  language:
+    description: Report language, ko or en
+    default: ko
+  max-packages:
+    description: Analyze at most this many bumps
+    default: '20'
+  lockfile:
+    description: Lockfile path relative to working-directory (pnpm-lock.yaml or package-lock.json by default)
+    default: ''
+  working-directory:
+    description: Directory that holds the lockfile
+    default: .
+  osv:
+    description: Look up vulnerabilities on OSV
+    default: 'true'
+  upstream-github:
+    description: Read upstream GitHub releases and issues
+    default: 'true'
+  npm-registry:
+    description: npm registry URL passed to npm as npm_config_registry
+    default: ''
+outputs:
+  report-path:
+    description: Path of the full JSON report
+runs:
+  using: node24
+  main: dist/action.js
