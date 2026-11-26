@@ -92,17 +92,34 @@ describe('diffSnapshots', () => {
     expect(bumps[1]?.dependents).toEqual(['x@1.0.0'])
   })
 
-  it('pairs a new transitive version with a version other parents still use', () => {
-    const base = snap({versions: {x: ['1.0.0']}})
-    const head = snap({versions: {x: ['1.0.0', '2.0.0']}})
-    expect(
-      diffSnapshots(base, head).bumps.map((b) => [
-        b.kind,
-        b.from,
-        b.to,
-        b.pairing,
-      ]),
-    ).toEqual([['upgrade', '1.0.0', '2.0.0', 'heuristic']])
+  it('pairs a new transitive version when the same parent used another version before', () => {
+    const base = snap({
+      versions: {x: ['1.0.0'], p: ['1.0.0'], q: ['1.0.0']},
+      dependents: {'x@1.0.0': ['p@1.0.0', 'q@1.0.0']},
+    })
+    const head = snap({
+      versions: {x: ['1.0.0', '2.0.0'], p: ['1.1.0'], q: ['1.0.0']},
+      dependents: {'x@1.0.0': ['q@1.0.0'], 'x@2.0.0': ['p@1.1.0']},
+    })
+    const x = diffSnapshots(base, head).bumps.filter((b) => b.name === 'x')
+    expect(x.map((b) => [b.kind, b.from, b.to, b.pairing])).toEqual([
+      ['upgrade', '1.0.0', '2.0.0', 'heuristic'],
+    ])
+  })
+
+  it('treats a version brought in by a new parent as added, not as a transition', () => {
+    const base = snap({
+      versions: {x: ['1.0.0'], a: ['1.0.0']},
+      dependents: {'x@1.0.0': ['a@1.0.0']},
+    })
+    const head = snap({
+      versions: {x: ['1.0.0', '2.0.0'], a: ['1.0.0'], b: ['1.0.0']},
+      dependents: {'x@1.0.0': ['a@1.0.0'], 'x@2.0.0': ['b@1.0.0']},
+    })
+    const x = diffSnapshots(base, head).bumps.filter((b) => b.name === 'x')
+    expect(x.map((b) => [b.kind, b.from ?? null, b.to])).toEqual([
+      ['added', null, '2.0.0'],
+    ])
   })
 
   it('classifies downgrades, additions and removals', () => {

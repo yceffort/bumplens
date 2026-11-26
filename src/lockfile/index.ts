@@ -116,6 +116,31 @@ function directBumps(base: LockfileSnapshot, head: LockfileSnapshot): Bump[] {
   return [...bumps.values()]
 }
 
+const nameOf = (key: string) => key.slice(0, key.lastIndexOf('@'))
+
+/**
+ * Versions of `name` that the parents of `name@to` used in base, newest first.
+ * Empty when `name@to` came in through a parent that did not depend on `name` before.
+ */
+function previousVersions(
+  base: LockfileSnapshot,
+  head: LockfileSnapshot,
+  name: string,
+  to: string,
+): string[] {
+  const parents = new Set(
+    [...(head.dependents.get(`${name}@${to}`) ?? [])].map(nameOf),
+  )
+  const versions: string[] = []
+  for (const version of base.versions.get(name) ?? []) {
+    const before = base.dependents.get(`${name}@${version}`) ?? []
+    if ([...before].some((parent) => parents.has(nameOf(parent)))) {
+      versions.push(version)
+    }
+  }
+  return versions.sort(semver.rcompare)
+}
+
 function transitiveBumps(
   base: LockfileSnapshot,
   head: LockfileSnapshot,
@@ -137,16 +162,14 @@ function transitiveBumps(
     const added = [...after]
       .filter((v) => !before.has(v) && !explainedTo.has(`${name}@${v}`))
       .sort(semver.compare)
-    const retained = [...before]
-      .filter((v) => after.has(v))
-      .sort(semver.rcompare)
     for (const to of added) {
-      const pool = removed.length > 0 ? removed : retained
-      const index = pool.findIndex((v) => semver.lt(v, to))
-      const from =
-        pool === removed
-          ? removed.splice(Math.max(index, 0), 1)[0]
-          : pool[Math.max(index, 0)]
+      const pool =
+        removed.length > 0 ? removed : previousVersions(base, head, name, to)
+      const index = Math.max(
+        pool.findIndex((v) => semver.lt(v, to)),
+        0,
+      )
+      const from = pool === removed ? removed.splice(index, 1)[0] : pool[index]
       bumps.push(makeBump(name, from, to, false))
     }
     for (const from of removed)
