@@ -16,9 +16,18 @@ bumplens collects facts with code first, then asks an LLM to interpret them.
 2. **Diff**: downloads both versions with `npm pack`, compares `package.json` (dependencies, peers, engines, exports, install scripts), changed files, and the public type surface (`.d.ts` per `import` and `require` condition, including class and interface members and internal types the exports reference).
 3. **Known issues**: OSV vulnerabilities split into resolved, still present, and introduced; `deprecated` on the target version; later versions in the same major; upstream GitHub releases in range; upstream issues that mention the target version (shown as candidates).
 4. **Impact**: scans your git-tracked JS and TS files for `import`, `export from`, `require()` and `import()` of the package, including members used on namespace and default bindings.
-5. **Verdict**: deterministic rules set a floor (a used export removed or a vulnerability introduced is `risky`; a used export changed, a type entry removed, a vulnerability still present, or a deprecated target is at least `review`; a failed tarball, API, usage or OSV step forbids `safe`). The LLM verdict can only raise it. Without an LLM, the floor is the verdict.
+5. **Verdict**: deterministic rules set a floor (a used export removed or a vulnerability introduced is `risky`; a used export changed, a type entry removed, a vulnerability still present, or a deprecated target is at least `review`; a failed tarball, file diff, API, usage or OSV step forbids `safe`). The final verdict is never below the floor. Without a floor the LLM verdict is used, and with neither the verdict is `unknown`.
 
 The LLM cites evidence by id only. bumplens builds every link and code location itself, drops ids it does not know, and escapes LLM text before it goes into the comment.
+
+## Reading the comment
+
+1. **Summary box** (a GitHub alert): the overall outcome, verdict counts, and for each package that is not safe, the strongest reason with where it came from (a deterministic rule, the LLM, or failed collection) and the security change (resolved, introduced, remaining vulnerabilities).
+2. **Table**: one row per package with its verdict, its main reason and any evidence that could not be collected.
+3. **Per package** (folded): a table over the three areas (what changed, known issues, our code) that separates verdict signals from what was collected, then **what to check**: the before and after of each used export that changed, links to where we use it (in the Action, permalinks to the analyzed commit), new and remaining vulnerabilities with a severity breakdown, deprecation and failed sources. The collected facts and the LLM interpretation follow.
+4. **How to read this report** (folded, at the end): what each verdict means, how the floor and the LLM combine, and what "collected", "references" and "issue candidates" do and do not mean.
+
+When the comment would exceed its budget, the summary box and the table stay; package details shrink to the area table and what to check before any is dropped.
 
 ## LLM backends
 
