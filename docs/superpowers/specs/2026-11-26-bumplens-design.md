@@ -291,7 +291,7 @@ dist/                 esbuild 번들 (cli.js, action.js)
 
 ### CodeRabbit 리뷰 반영 (PR #1)
 
-- transitive 짝짓기는 부모 연결 비교로 한다(재리뷰 2건 반영). base와 head 양쪽에 있는 부모(이름 기준)가 같은 자식 패키지를 `x@1`에서 `x@2`로 바꿔 해석하면 그것을 전환으로 본다. 두 버전이 lockfile에 이미 함께 있던 경우도 잡힌다. 부모 연결로 설명되지 않고 나타나거나 사라진 버전만 가장 가까운 버전끼리 짝짓고, 새로 들어온 부모만 쓰는 버전은 `added`로 둔다.
+- transitive 짝짓기는 부모 연결 비교로 한다(재리뷰 반영). 먼저 base와 head에 똑같이 있는 부모 인스턴스(`name@version`)끼리, 그다음 자기 버전이 바뀐 부모끼리 이름 기준으로 자식 버전을 비교해 `x@1 → x@2` 전환을 찾는다. 두 버전이 lockfile에 이미 함께 있던 경우도 잡힌다. 부모 연결로 설명되지 않은 버전은, 부모가 반대편에도 남아 있는 버전끼리만 가장 가까운 버전으로 짝짓는다. 새 부모만 쓰는 버전은 `added`, 부모와 함께 사라진 버전은 `removed`로 둔다. 부모 인스턴스가 이미 있던 다른 버전으로 합쳐진 경우(`p@1`이 사라지고 기존 `p@2`만 남음)는 자식의 전환으로 보지 않는다. 트리에 새 코드가 들어오지 않고, 실제 변경인 `p`의 bump가 따로 분석되기 때문이다. npm은 설치된 peerDependencies도 부모 연결에 넣는다.
 - importer 사이에서 위치만 옮겨진 direct 의존성(같은 버전이 base에 있던 추가, head에 남아 있는 제거)은 버전 변경이 아니므로 제외한다. 용찬님 blog 저장소의 workspace 이동 커밋에서 이 노이즈 16건을 확인했다.
 - 우리가 쓰는 specifier의 타입 entry가 `entry-removed`면 판정 하한 `review`.
 - default import(`import f from 'pkg'`)와 `require('pkg')` 결과를 직접 호출하는 경우는 사용 이름에 `default`를 넣는다. 그래서 default export가 removed면 `risky` 하한이 적용된다.
