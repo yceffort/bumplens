@@ -11,6 +11,13 @@ export function parseLanguage(value: string): Language {
   )
 }
 
+const MAX_IDS = 5
+
+function ids(list: string[]): string {
+  const shown = list.slice(0, MAX_IDS).join(', ')
+  return list.length > MAX_IDS ? `${shown} +${list.length - MAX_IDS}` : shown
+}
+
 export const LANGUAGE_NAME: Record<Language, string> = {
   ko: 'Korean',
   en: 'English',
@@ -138,9 +145,9 @@ const ko: Messages = {
       case 'entry-removed':
         return `\`${r.specifier}\`(${r.condition}) 타입 entry 사라짐`
       case 'vuln-introduced':
-        return `새로 생기는 취약점: ${r.ids.join(', ')}`
+        return `새로 생기는 취약점: ${ids(r.ids)}`
       case 'vuln-remaining':
-        return `여전히 남는 취약점: ${r.ids.join(', ')}`
+        return `여전히 남는 취약점: ${ids(r.ids)}`
       case 'deprecated':
         return `대상 버전이 deprecated: ${r.message}`
     }
@@ -227,9 +234,9 @@ const en: Messages = {
       case 'entry-removed':
         return `the type entry for \`${r.specifier}\` (${r.condition}) is gone`
       case 'vuln-introduced':
-        return `introduces ${r.ids.join(', ')}`
+        return `introduces ${ids(r.ids)}`
       case 'vuln-remaining':
-        return `still affected by ${r.ids.join(', ')}`
+        return `still affected by ${ids(r.ids)}`
       case 'deprecated':
         return `target version is deprecated: ${r.message}`
     }

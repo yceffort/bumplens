@@ -6,6 +6,8 @@ export interface EvidenceRef {
   id: string
   kind: 'issue' | 'vuln' | 'release' | 'usage' | 'api'
   label: string
+  /** Short text that replaces the id when the LLM mentions it in prose. */
+  short: string
   url?: string
   location?: string
 }
@@ -47,7 +49,7 @@ export function buildPrompt(
   const used = new Set(e.usage.usedNames)
   const vulns = (list: PackageEvidence['osv']['both']) =>
     list.map((v) => ({
-      id: ref('V', {kind: 'vuln', label: v.id, url: v.url}),
+      id: ref('V', {kind: 'vuln', label: v.id, short: v.id, url: v.url}),
       osvId: v.id,
       aliases: v.aliases,
       summary: v.summary,
@@ -87,6 +89,7 @@ export function buildPrompt(
         id: ref('A', {
           kind: 'api',
           label: `${d.specifier}: ${c.name} ${c.kind}`,
+          short: c.name,
         }),
         ...c,
         usedByUs: used.has(c.name),
@@ -98,6 +101,7 @@ export function buildPrompt(
         id: ref('U', {
           kind: 'usage',
           label: `${s.file}:${s.line}`,
+          short: `${s.file}:${s.line}`,
           location: `${s.file}:${s.line}`,
         }),
         specifier: s.specifier,
@@ -113,12 +117,12 @@ export function buildPrompt(
     },
     releases: {
       inRange: e.upstream.range.map((r) => ({
-        id: ref('R', {kind: 'release', label: r.tag, url: r.url}),
+        id: ref('R', {kind: 'release', label: r.tag, short: r.tag, url: r.url}),
         version: r.version,
         body: r.body,
       })),
       later: e.upstream.later.map((r) => ({
-        id: ref('R', {kind: 'release', label: r.tag, url: r.url}),
+        id: ref('R', {kind: 'release', label: r.tag, short: r.tag, url: r.url}),
         version: r.version,
         body: truncate(r.body, 500),
       })),
@@ -127,6 +131,7 @@ export function buildPrompt(
       id: ref('I', {
         kind: 'issue',
         label: `#${i.number} ${i.title}`,
+        short: `#${i.number}`,
         url: i.url,
       }),
       title: i.title,
@@ -147,15 +152,56 @@ export function buildPrompt(
     diffExcerpts: e.files.excerpts.map((x) => ({path: x.path, patch: x.patch})),
   }
 
-  let user = JSON.stringify(evidence)
-  while (user.length > PROMPT_BUDGET && evidence.diffExcerpts.length > 0) {
+  const size = () => JSON.stringify(evidence).length
+  // Shrink step by step so the JSON stays valid: excerpts first, then long texts, then detail on
+  // API changes we do not use, then long lists.
+  while (size() > PROMPT_BUDGET && evidence.diffExcerpts.length > 0)
     evidence.diffExcerpts.pop()
-    user = JSON.stringify(evidence)
+  const steps: (() => void)[] = [
+    () => {
+      for (const d of evidence.apiChanges) {
+        for (const c of d.changes) {
+          if (c.before) c.before = truncate(c.before, 600)
+          if (c.after) c.after = truncate(c.after, 600)
+          for (const m of c.members ?? []) {
+            if (m.before) m.before = truncate(m.before, 300)
+            if (m.after) m.after = truncate(m.after, 300)
+          }
+        }
+      }
+    },
+    () => {
+      for (const r of evidence.releases.inRange) r.body = truncate(r.body, 500)
+      for (const r of evidence.releases.later) r.body = truncate(r.body, 200)
+      for (const i of evidence.issueCandidates) i.body = truncate(i.body, 200)
+    },
+    () => {
+      for (const d of evidence.apiChanges) {
+        d.changes = d.changes.map((c) =>
+          c.usedByUs
+            ? c
+            : {id: c.id, name: c.name, kind: c.kind, usedByUs: false},
+        )
+      }
+    },
+    () => {
+      for (const key of ['resolved', 'remaining', 'introduced'] as const) {
+        evidence.vulnerabilities[key] = evidence.vulnerabilities[key].slice(
+          0,
+          10,
+        )
+      }
+      evidence.changedFiles.sample = evidence.changedFiles.sample.slice(0, 30)
+    },
+    () => {
+      for (const d of evidence.apiChanges)
+        d.changes = d.changes.filter((c) => c.usedByUs)
+    },
+  ]
+  for (const step of steps) {
+    if (size() <= PROMPT_BUDGET) break
+    step()
   }
-  if (user.length > PROMPT_BUDGET) {
-    for (const r of evidence.releases.inRange) r.body = truncate(r.body, 500)
-    for (const i of evidence.issueCandidates) i.body = truncate(i.body, 200)
-    user = JSON.stringify(evidence)
-  }
+  const user = JSON.stringify(evidence)
   return {system: system(language), user: truncate(user, PROMPT_BUDGET), refs}
 }

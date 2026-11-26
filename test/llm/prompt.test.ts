@@ -85,4 +85,40 @@ describe('buildPrompt', () => {
     expect(kept).toBeGreaterThan(0)
     expect(kept).toBeLessThan(10)
   })
+
+  it('keeps valid JSON and the used API changes when evidence is far over budget', () => {
+    const huge = makeEvidence({
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p',
+            condition: 'both',
+            status: 'bundled',
+            unresolved: [],
+            changes: [
+              {
+                name: 'run',
+                kind: 'changed',
+                before: 'a'.repeat(20_000),
+                after: 'b'.repeat(20_000),
+              },
+              ...Array.from({length: 50}, (_, i) => ({
+                name: `unused${i}`,
+                kind: 'changed' as const,
+                before: 'c'.repeat(2000),
+                after: 'd'.repeat(2000),
+              })),
+            ],
+          },
+        ],
+      },
+    })
+    const {user} = buildPrompt(huge, 'ko')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const parsed = JSON.parse(user) as {
+      apiChanges: {changes: {name: string}[]}[]
+    }
+    expect(parsed.apiChanges[0]?.changes.map((c) => c.name)).toContain('run')
+  })
 })

@@ -10,10 +10,20 @@ const refs = new Map<string, EvidenceRef>([
       id: 'I1',
       kind: 'issue',
       label: '#1',
+      short: '#1',
       url: 'https://github.com/o/r/issues/1',
     },
   ],
-  ['U1', {id: 'U1', kind: 'usage', label: 'a.ts:1', location: 'a.ts:1'}],
+  [
+    'U1',
+    {
+      id: 'U1',
+      kind: 'usage',
+      label: 'a.ts:1',
+      short: 'a.ts:1',
+      location: 'a.ts:1',
+    },
+  ],
 ])
 
 const valid = {
