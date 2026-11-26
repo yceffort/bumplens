@@ -1,0 +1,88 @@
+import {describe, expect, it} from 'vitest'
+
+import {buildPrompt, PROMPT_BUDGET} from '../../src/llm/prompt.ts'
+import {makeEvidence} from '../helpers.ts'
+
+const evidence = makeEvidence({
+  usage: {
+    status: 'ok',
+    total: 1,
+    specifiers: ['p'],
+    usedNames: ['run'],
+    sites: [
+      {
+        file: 'src/a.ts',
+        line: 3,
+        specifier: 'p',
+        kind: 'import',
+        imported: ['run'],
+        members: [],
+        snippet: ['4: run()'],
+      },
+    ],
+  },
+  osv: {
+    status: 'ok',
+    fromOnly: [
+      {id: 'GHSA-1', aliases: [], url: 'https://osv.dev/vulnerability/GHSA-1'},
+    ],
+    both: [],
+    toOnly: [],
+  },
+  upstream: {
+    status: 'ok',
+    range: [
+      {
+        version: '1.1.0',
+        tag: 'v1.1.0',
+        url: 'https://github.com/o/r/releases/tag/v1.1.0',
+        body: 'fix',
+      },
+    ],
+    later: [],
+    issues: [
+      {
+        number: 9,
+        title: 'crash',
+        state: 'open',
+        labels: [],
+        comments: 1,
+        url: 'https://github.com/o/r/issues/9',
+        body: 'b',
+      },
+    ],
+    issuesStatus: 'ok',
+  },
+})
+
+describe('buildPrompt', () => {
+  it('assigns ids to every citable item and asks for the language', () => {
+    const {system, user, refs} = buildPrompt(evidence, 'en')
+    expect([...refs.keys()].sort()).toEqual(['I1', 'R1', 'U1', 'V1'])
+    expect(refs.get('U1')).toMatchObject({location: 'src/a.ts:3'})
+    expect(refs.get('I1')?.url).toBe('https://github.com/o/r/issues/9')
+    expect(user).toContain('"id":"U1"')
+    expect(system).toContain('English')
+    expect(buildPrompt(evidence, 'ko').system).toContain('Korean')
+  })
+
+  it('drops diff excerpts first to fit the budget', () => {
+    const big = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: Array.from({length: 10}, (_, i) => ({
+          path: `f${i}.js`,
+          patch: 'x'.repeat(6000),
+        })),
+      },
+    })
+    const {user} = buildPrompt(big, 'ko')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const kept = (JSON.parse(user) as {diffExcerpts: unknown[]}).diffExcerpts
+      .length
+    expect(kept).toBeGreaterThan(0)
+    expect(kept).toBeLessThan(10)
+  })
+})
