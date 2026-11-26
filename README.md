@@ -105,6 +105,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 
 - yarn, bun, npm lockfile v1 and pnpm lockfile v8 or older are not supported. Git, file and URL dependencies are listed as skipped.
 - pnpm `patchedDependencies` are not taken into account.
+- Packages from pnpm named registries (`foo@work:1.0.0`) are listed as skipped, because the npm CLI cannot be pointed at that registry safely.
 - Packages without bundled types get no API diff; the LLM falls back to the file diff.
 - Issue search results are candidates. A mention of the version does not prove the defect.
 - The comment is capped at 60,000 characters and 100 table rows. The GitHub comment limit is 65,536 characters; the limit on a given GHES instance was not checked.
