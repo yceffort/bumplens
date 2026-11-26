@@ -37,7 +37,7 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 ## bumplens dependency change analysis
 
 > [!WARNING]
-> **Some changes have items a person should review.** Analyzed 2: 🟡 review 1, ✅ safe 1.
+> **Some changes have items a person should review.** Analyzed 2: 🟡 review 1, ✅ safe 1. Vulnerabilities overall: 1 resolved, 0 introduced, 1 remaining.
 >
 > - `path-to-regexp` 0.1.10 → 0.1.12, 🟡 review: still affected by GHSA-37ch-88jc-xwx2 (deterministic rule). Security change: 1 resolved, 0 introduced, 1 remaining. Lowest later version with no OSV match: `0.1.13` (7 of 7 later stable versions looked up, compatibility not checked).
 >
