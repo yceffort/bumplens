@@ -110,7 +110,7 @@ export async function queryOsv(
     let detailFailed = false
     await Promise.all(
       all.slice(0, MAX_DETAILS).map(async (id) => {
-        const found = await detail(fetchImpl, id)
+        const found = await detail(fetchImpl, id).catch(() => null)
         if (found) details.set(id, found)
         else detailFailed = true
       }),

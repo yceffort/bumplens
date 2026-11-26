@@ -127,4 +127,15 @@ describe('queryOsv', () => {
       ['B', undefined],
     ])
   })
+
+  it('keeps the classification when a detail request throws', async () => {
+    const impl = (async (input: string | URL | Request) => {
+      if (String(input).endsWith('/querybatch'))
+        return Response.json({results: [{vulns: [{id: 'X'}]}]})
+      throw new TypeError('network down')
+    }) as typeof fetch
+    const result = await queryOsv('pkg', undefined, '1.0.0', impl)
+    expect(result.status).toBe('partial')
+    expect(result.toOnly.map((v) => v.id)).toEqual(['X'])
+  })
 })

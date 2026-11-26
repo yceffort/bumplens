@@ -26,6 +26,8 @@ export interface Usage {
   specifiers: string[]
   /** Every name used from the package across all sites. */
   usedNames: string[]
+  /** Names used per specifier (`pkg`, `pkg/sub`), across all sites. */
+  usedBySpecifier: Record<string, string[]>
 }
 
 export const MAX_SITES = 30
@@ -131,15 +133,45 @@ function scanFile(
   }
   const destructure = (pattern: ts.ObjectBindingPattern, site: PendingSite) => {
     for (const element of pattern.elements) {
+      if (element.dotDotDotToken) {
+        // `...rest` holds the remaining exports: accesses on it are usage, its own name is not.
+        if (ts.isIdentifier(element.name)) {
+          site.owners.push(element.name)
+          site.bindings.push(element.name.text)
+        }
+        continue
+      }
       const key = element.propertyName ?? element.name
-      if (ts.isIdentifier(key)) site.members.push(key.text)
+      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
+        site.members.push(key.text)
       if (ts.isIdentifier(element.name)) site.bindings.push(element.name.text)
     }
   }
 
-  const bindRequireResult = (call: ts.Expression, site: PendingSite) => {
-    let node: ts.Node = call
-    if (ts.isAwaitExpression(node.parent)) node = node.parent
+  /** Climbs over wrappers that do not change the value: parentheses, type assertions, `!`. */
+  const unwrap = (node: ts.Node): ts.Node => {
+    let current = node
+    while (
+      ts.isParenthesizedExpression(current.parent) ||
+      ts.isAsExpression(current.parent) ||
+      ts.isTypeAssertionExpression(current.parent) ||
+      ts.isNonNullExpression(current.parent) ||
+      ts.isSatisfiesExpression(current.parent)
+    ) {
+      current = current.parent
+    }
+    return current
+  }
+
+  const bindRequireResult = (
+    call: ts.Expression,
+    site: PendingSite,
+    dynamic: boolean,
+  ) => {
+    let node = unwrap(call)
+    if (ts.isAwaitExpression(node.parent)) node = unwrap(node.parent)
+    // A dynamic import that is not awaited is a Promise; `then` and `catch` on it are not package usage.
+    else if (dynamic) return
     const parent = node.parent
     if (ts.isVariableDeclaration(parent) && parent.initializer === node) {
       if (ts.isObjectBindingPattern(parent.name)) destructure(parent.name, site)
@@ -209,6 +241,7 @@ function scanFile(
         bindRequireResult(
           node,
           add(node, arg.text, isRequire ? 'require' : 'dynamic'),
+          isDynamic,
         )
       }
     }
@@ -258,7 +291,9 @@ function scanFile(
   return sites.map(({owners: _owners, bindings, ...site}) => {
     const pattern =
       bindings.length > 0
-        ? new RegExp(`\\b(?:${bindings.map(escapeRegExp).join('|')})\\b`)
+        ? new RegExp(
+            `(?<![\\w$])(?:${bindings.map(escapeRegExp).join('|')})(?![\\w$])`,
+          )
         : null
     const picked = new Set<number>()
     if (pattern) {
@@ -299,9 +334,17 @@ export async function scanUsage(opts: {
 }): Promise<Usage> {
   const result = (status: EvidenceStatus, all: UsageSite[] = []): Usage => {
     const used = new Set<string>()
+    const bySpecifier = new Map<string, Set<string>>()
     for (const site of all) {
-      for (const name of site.imported) if (name !== '*') used.add(name)
-      for (const member of site.members) used.add(member)
+      let names = bySpecifier.get(site.specifier)
+      if (!names) bySpecifier.set(site.specifier, (names = new Set()))
+      for (const name of [
+        ...site.imported.filter((n) => n !== '*'),
+        ...site.members,
+      ]) {
+        used.add(name)
+        names.add(name)
+      }
     }
     return {
       status,
@@ -309,6 +352,9 @@ export async function scanUsage(opts: {
       total: all.length,
       specifiers: [...new Set(all.map((s) => s.specifier))].sort(),
       usedNames: [...used].sort(),
+      usedBySpecifier: Object.fromEntries(
+        [...bySpecifier].map(([spec, names]) => [spec, [...names].sort()]),
+      ),
     }
   }
   const listed = await run('git', ['ls-files', '-z'], {cwd: opts.cwd})

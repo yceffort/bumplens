@@ -25,6 +25,12 @@ const files: Record<string, string> = {
   'src/destructure.ts':
     "import * as r from 'pkg'\nconst {fromNs} = r\nfromNs()\n",
   'src/alias.ts': "import {create as make} from 'pkg'\nmake()\n",
+  'src/asserted.ts':
+    "const asserted = require('pkg') as any\nasserted.viaAssert()\n",
+  'src/rest.cjs':
+    "const {'quoted': qq, ...rest} = require('pkg')\nrest.fromRest()\n",
+  'src/pending.mjs': "const pending = import('pkg')\npending.then(() => {})\n",
+  'src/dollar.ts': "import $ from 'pkg'\n$('button').hide()\n",
   'apps/web/page.tsx': "import {web} from 'pkg'\n",
   'apps/api/handler.ts': "import {api} from 'pkg'\n",
 }
@@ -84,6 +90,13 @@ describe('scanUsage', () => {
     expect(byFile['src/shadow.ts:1']?.members).toEqual(['real'])
     expect(byFile['src/destructure.ts:1']?.members).toEqual(['fromNs'])
     expect(byFile['src/alias.ts:1']?.snippet).toEqual(['2: make()'])
+    expect(byFile['src/asserted.ts:1']?.members).toEqual(['viaAssert'])
+    expect(byFile['src/rest.cjs:1']?.members).toEqual(['fromRest', 'quoted'])
+    expect(byFile['src/pending.mjs:1']?.members).toEqual([])
+    expect(byFile['src/dollar.ts:1']?.snippet).toEqual([
+      "2: $('button').hide()",
+    ])
+    expect(usage.usedBySpecifier['pkg/sub']).toEqual(['lazy'])
     expect(usage.usedNames).toEqual([
       'Config',
       'alpha',
@@ -94,10 +107,13 @@ describe('scanUsage', () => {
       'delta',
       'foo',
       'fromNs',
+      'fromRest',
       'gamma',
       'lazy',
+      'quoted',
       'real',
       'thing',
+      'viaAssert',
     ])
   })
 
