@@ -325,11 +325,14 @@ export function renderMarkdown(
       (b) => `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - |`,
     ),
   ]
-  const table = [
-    `| ${m.headers.join(' | ')} |`,
-    '|---|---|---|---|---|',
-    ...rows.slice(0, maxRows),
-  ]
+  const table =
+    rows.length === 0
+      ? []
+      : [
+          `| ${m.headers.join(' | ')} |`,
+          '|---|---|---|---|---|',
+          ...rows.slice(0, maxRows),
+        ]
   if (rows.length > maxRows)
     table.push(
       '',

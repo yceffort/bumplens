@@ -185,6 +185,7 @@ describe('renderMarkdown', () => {
     const md = renderMarkdown(report([], {skipped: ['gitdep@git+ssh://x']}))
     expect(md).not.toContain('의존성 버전 변경이 없습니다.')
     expect(md).toContain('gitdep@git+ssh://x')
+    expect(md).not.toContain('| 패키지 |')
   })
 
   it('does not let pre-escaped LLM text restore a link', () => {
