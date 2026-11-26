@@ -122,6 +122,31 @@ describe('diffSnapshots', () => {
     ])
   })
 
+  it('detects a parent moving to a version that already existed', () => {
+    const base = snap({
+      versions: {
+        x: ['1.0.0', '2.0.0'],
+        a: ['1.0.0'],
+        b: ['1.0.0'],
+        c: ['1.0.0'],
+      },
+      dependents: {'x@1.0.0': ['a@1.0.0', 'c@1.0.0'], 'x@2.0.0': ['b@1.0.0']},
+    })
+    const head = snap({
+      versions: {
+        x: ['1.0.0', '2.0.0'],
+        a: ['1.0.0'],
+        b: ['1.0.0'],
+        c: ['1.0.0'],
+      },
+      dependents: {'x@1.0.0': ['c@1.0.0'], 'x@2.0.0': ['a@1.0.0', 'b@1.0.0']},
+    })
+    const x = diffSnapshots(base, head).bumps.filter((b) => b.name === 'x')
+    expect(x.map((b) => [b.kind, b.from, b.to])).toEqual([
+      ['upgrade', '1.0.0', '2.0.0'],
+    ])
+  })
+
   it('classifies downgrades, additions and removals', () => {
     const base = snap({versions: {down: ['2.0.0'], gone: ['1.0.0']}})
     const head = snap({versions: {down: ['1.9.0'], fresh: ['0.1.0']}})

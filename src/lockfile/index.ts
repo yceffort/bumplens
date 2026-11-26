@@ -117,65 +117,109 @@ function directBumps(base: LockfileSnapshot, head: LockfileSnapshot): Bump[] {
 }
 
 const nameOf = (key: string) => key.slice(0, key.lastIndexOf('@'))
+const bumpKey = (name: string, from?: string, to?: string) =>
+  `${name}\0${from ?? ''}\0${to ?? ''}`
 
-/**
- * Versions of `name` that the parents of `name@to` used in base, newest first.
- * Empty when `name@to` came in through a parent that did not depend on `name` before.
- */
-function previousVersions(
-  base: LockfileSnapshot,
-  head: LockfileSnapshot,
-  name: string,
-  to: string,
-): string[] {
-  const parents = new Set(
-    [...(head.dependents.get(`${name}@${to}`) ?? [])].map(nameOf),
-  )
-  const versions: string[] = []
-  for (const version of base.versions.get(name) ?? []) {
-    const before = base.dependents.get(`${name}@${version}`) ?? []
-    if ([...before].some((parent) => parents.has(nameOf(parent)))) {
-      versions.push(version)
+/** Parent package name to child package name to the child versions it resolves. */
+function parentEdges(
+  snap: LockfileSnapshot,
+): Map<string, Map<string, Set<string>>> {
+  const edges = new Map<string, Map<string, Set<string>>>()
+  for (const [child, parents] of snap.dependents) {
+    const childName = nameOf(child)
+    const version = child.slice(childName.length + 1)
+    for (const parent of parents) {
+      const parentName = nameOf(parent)
+      let children = edges.get(parentName)
+      if (!children) edges.set(parentName, (children = new Map()))
+      let versions = children.get(childName)
+      if (!versions) children.set(childName, (versions = new Set()))
+      versions.add(version)
     }
   }
-  return versions.sort(semver.rcompare)
+  return edges
 }
 
+/** Pairs each added version with the closest lower removed one, or the highest when none is lower. */
+function pairVersions(
+  removed: string[],
+  added: string[],
+): [string | undefined, string | undefined][] {
+  const pool = [...removed].sort(semver.rcompare)
+  const pairs: [string | undefined, string | undefined][] = []
+  for (const to of [...added].sort(semver.compare)) {
+    if (pool.length === 0) {
+      pairs.push([undefined, to])
+      continue
+    }
+    const index = Math.max(
+      pool.findIndex((v) => semver.lt(v, to)),
+      0,
+    )
+    pairs.push([pool.splice(index, 1)[0], to])
+  }
+  for (const from of pool) pairs.push([from, undefined])
+  return pairs
+}
+
+/**
+ * Transitive changes. A transition is first read from parent edges: a parent present in both
+ * lockfiles that resolved `x@1` and now resolves `x@2`. Versions that appear or disappear without
+ * such an edge are paired by closeness, and a version only a new parent brings in stays `added`.
+ */
 function transitiveBumps(
   base: LockfileSnapshot,
   head: LockfileSnapshot,
   direct: Bump[],
 ): Bump[] {
+  const seen = new Set(direct.map((b) => bumpKey(b.name, b.from, b.to)))
   const explainedFrom = new Set(
     direct.flatMap((b) => (b.from ? [`${b.name}@${b.from}`] : [])),
   )
   const explainedTo = new Set(
     direct.flatMap((b) => (b.to ? [`${b.name}@${b.to}`] : [])),
   )
-  const bumps: Bump[] = []
-  for (const name of union(base.versions.keys(), head.versions.keys())) {
-    const before = base.versions.get(name) ?? new Set<string>()
-    const after = head.versions.get(name) ?? new Set<string>()
-    const removed = [...before]
-      .filter((v) => !after.has(v) && !explainedFrom.has(`${name}@${v}`))
-      .sort(semver.rcompare)
-    const added = [...after]
-      .filter((v) => !before.has(v) && !explainedTo.has(`${name}@${v}`))
-      .sort(semver.compare)
-    for (const to of added) {
-      const pool =
-        removed.length > 0 ? removed : previousVersions(base, head, name, to)
-      const index = Math.max(
-        pool.findIndex((v) => semver.lt(v, to)),
-        0,
-      )
-      const from = pool === removed ? removed.splice(index, 1)[0] : pool[index]
-      bumps.push(makeBump(name, from, to, false))
-    }
-    for (const from of removed)
-      bumps.push(makeBump(name, from, undefined, false))
+  const bumps = new Map<string, Bump>()
+  const record = (name: string, from?: string, to?: string) => {
+    const key = bumpKey(name, from, to)
+    if (seen.has(key) || bumps.has(key)) return
+    bumps.set(key, makeBump(name, from, to, false))
   }
-  return bumps
+
+  const before = parentEdges(base)
+  const after = parentEdges(head)
+  for (const [parent, oldChildren] of before) {
+    const newChildren = after.get(parent)
+    if (!newChildren) continue
+    for (const child of union(oldChildren.keys(), newChildren.keys())) {
+      const oldVersions = oldChildren.get(child) ?? new Set<string>()
+      const newVersions = newChildren.get(child) ?? new Set<string>()
+      const removed = [...oldVersions].filter((v) => !newVersions.has(v))
+      const added = [...newVersions].filter((v) => !oldVersions.has(v))
+      if (removed.length === 0 || added.length === 0) continue
+      for (const [from, to] of pairVersions(removed, added)) {
+        if (!from || !to) continue
+        record(child, from, to)
+        explainedFrom.add(`${child}@${from}`)
+        explainedTo.add(`${child}@${to}`)
+      }
+    }
+  }
+
+  for (const name of union(base.versions.keys(), head.versions.keys())) {
+    const oldVersions = base.versions.get(name) ?? new Set<string>()
+    const newVersions = head.versions.get(name) ?? new Set<string>()
+    const removed = [...oldVersions].filter(
+      (v) => !newVersions.has(v) && !explainedFrom.has(`${name}@${v}`),
+    )
+    const added = [...newVersions].filter(
+      (v) => !oldVersions.has(v) && !explainedTo.has(`${name}@${v}`),
+    )
+    for (const [from, to] of pairVersions(removed, added)) {
+      record(name, from, to)
+    }
+  }
+  return [...bumps.values()]
 }
 
 const CHANGE_RANK: Record<SemverChange, number> = {
