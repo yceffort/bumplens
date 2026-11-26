@@ -68,10 +68,6 @@ function scriptKind(file: string): ts.ScriptKind {
   return ts.ScriptKind.JS
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 /** Parses and binds one file on its own, so identifiers resolve to their declarations with scopes. */
 function bind(
   file: string,
@@ -99,8 +95,8 @@ function bind(
 interface PendingSite extends UsageSite {
   /** Namespace, default and `require()` bindings: member accesses and calls on them count as usage. */
   owners: ts.Identifier[]
-  /** Every local binding, including named imports, used to pick snippet lines. */
-  bindings: string[]
+  /** Every local binding (named imports and destructured names too), used to pick snippet lines. */
+  bindings: ts.Identifier[]
 }
 
 function scanFile(
@@ -131,21 +127,26 @@ function scanFile(
     sites.push(site)
     return site
   }
-  const destructure = (pattern: ts.ObjectBindingPattern, site: PendingSite) => {
+  /** Records the property names a pattern takes; returns `...rest` identifiers, which act as owners. */
+  const destructure = (
+    pattern: ts.ObjectBindingPattern,
+    site: PendingSite,
+  ): ts.Identifier[] => {
+    const rests: ts.Identifier[] = []
     for (const element of pattern.elements) {
+      if (!ts.isIdentifier(element.name)) continue
+      site.bindings.push(element.name)
       if (element.dotDotDotToken) {
         // `...rest` holds the remaining exports: accesses on it are usage, its own name is not.
-        if (ts.isIdentifier(element.name)) {
-          site.owners.push(element.name)
-          site.bindings.push(element.name.text)
-        }
+        site.owners.push(element.name)
+        rests.push(element.name)
         continue
       }
       const key = element.propertyName ?? element.name
       if (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
         site.members.push(key.text)
-      if (ts.isIdentifier(element.name)) site.bindings.push(element.name.text)
     }
+    return rests
   }
 
   /** Climbs over wrappers that do not change the value: parentheses, type assertions, `!`. */
@@ -177,13 +178,19 @@ function scanFile(
       if (ts.isObjectBindingPattern(parent.name)) destructure(parent.name, site)
       else if (ts.isIdentifier(parent.name)) {
         site.owners.push(parent.name)
-        site.bindings.push(parent.name.text)
+        site.bindings.push(parent.name)
       }
     } else if (
       ts.isPropertyAccessExpression(parent) &&
       parent.expression === node
     ) {
       site.members.push(parent.name.text)
+    } else if (
+      ts.isElementAccessExpression(parent) &&
+      parent.expression === node &&
+      ts.isStringLiteralLike(parent.argumentExpression)
+    ) {
+      site.members.push(parent.argumentExpression.text)
     } else if (ts.isCallExpression(parent) && parent.expression === node) {
       site.imported.push('default')
     }
@@ -200,19 +207,29 @@ function scanFile(
       if (clause?.name) {
         site.imported.push('default')
         site.owners.push(clause.name)
-        site.bindings.push(clause.name.text)
+        site.bindings.push(clause.name)
       }
       const named = clause?.namedBindings
       if (named && ts.isNamespaceImport(named)) {
         site.imported.push('*')
         site.owners.push(named.name)
-        site.bindings.push(named.name.text)
+        site.bindings.push(named.name)
       } else if (named) {
         for (const element of named.elements) {
           site.imported.push((element.propertyName ?? element.name).text)
-          site.bindings.push(element.name.text)
+          site.bindings.push(element.name)
         }
       }
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteral(node.moduleReference.expression) &&
+      matches(node.moduleReference.expression.text)
+    ) {
+      // `import p = require('pkg')` in TypeScript: p is the module object, like a require binding.
+      const site = add(node, node.moduleReference.expression.text, 'require')
+      site.owners.push(node.name)
+      site.bindings.push(node.name)
     } else if (
       ts.isExportDeclaration(node) &&
       node.moduleSpecifier &&
@@ -227,11 +244,16 @@ function scanFile(
       } else {
         site.imported.push('*')
       }
-    } else if (ts.isCallExpression(node) && node.arguments.length === 1) {
+    } else if (ts.isCallExpression(node)) {
       const [arg] = node.arguments
       const isRequire =
-        ts.isIdentifier(node.expression) && node.expression.text === 'require'
-      const isDynamic = node.expression.kind === ts.SyntaxKind.ImportKeyword
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'require' &&
+        node.arguments.length === 1
+      // import() may carry an options argument (import attributes) after the specifier.
+      const isDynamic =
+        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        node.arguments.length >= 1
       if (
         arg &&
         ts.isStringLiteralLike(arg) &&
@@ -250,21 +272,40 @@ function scanFile(
   visit(source)
 
   // Resolve every later reference through the checker, so a parameter or local variable that
-  // shadows the binding is not mistaken for the package.
+  // shadows the binding is not mistaken for the package, neither for usage nor for snippet lines.
   const owner = new Map<ts.Symbol, PendingSite>()
-  for (const site of sites) {
-    for (const id of site.owners) {
-      const symbol = checker.getSymbolAtLocation(id)
-      if (symbol) owner.set(symbol, site)
-    }
+  const binding = new Map<ts.Symbol, PendingSite>()
+  const declared = new Set<ts.Node>()
+  const register = (
+    map: Map<ts.Symbol, PendingSite>,
+    id: ts.Identifier,
+    site: PendingSite,
+  ) => {
+    declared.add(id)
+    const symbol = checker.getSymbolAtLocation(id)
+    if (symbol) map.set(symbol, site)
   }
-  if (owner.size > 0) {
+  for (const site of sites) {
+    for (const id of site.owners) register(owner, id, site)
+    for (const id of site.bindings) register(binding, id, site)
+  }
+  const usedLines = new Map<PendingSite, Set<number>>()
+  if (binding.size > 0) {
     const siteOf = (node: ts.Expression) => {
       if (!ts.isIdentifier(node)) return undefined
       const symbol = checker.getSymbolAtLocation(node)
       return symbol && owner.get(symbol)
     }
     const collect = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && !declared.has(node)) {
+        const symbol = checker.getSymbolAtLocation(node)
+        const site = symbol && binding.get(symbol)
+        if (site) {
+          let set = usedLines.get(site)
+          if (!set) usedLines.set(site, (set = new Set()))
+          set.add(lineOf(node) - 1)
+        }
+      }
       if (ts.isPropertyAccessExpression(node))
         siteOf(node.expression)?.members.push(node.name.text)
       else if (
@@ -280,7 +321,14 @@ function scanFile(
         ts.isObjectBindingPattern(node.name)
       ) {
         const site = siteOf(node.initializer)
-        if (site) destructure(node.name, site)
+        if (site) {
+          for (const rest of destructure(node.name, site))
+            register(owner, rest, site)
+          for (const element of node.name.elements) {
+            if (ts.isIdentifier(element.name))
+              register(binding, element.name, site)
+          }
+        }
       }
       ts.forEachChild(node, collect)
     }
@@ -288,25 +336,17 @@ function scanFile(
   }
 
   const lines = text.split('\n')
-  return sites.map(({owners: _owners, bindings, ...site}) => {
-    const pattern =
-      bindings.length > 0
-        ? new RegExp(
-            `(?<![\\w$])(?:${bindings.map(escapeRegExp).join('|')})(?![\\w$])`,
-          )
-        : null
+  return sites.map((pending) => {
+    const {owners: _owners, bindings: _bindings, ...site} = pending
     const picked = new Set<number>()
-    if (pattern) {
-      lines.forEach((line, index) => {
-        if (index + 1 === site.line || !pattern.test(line)) return
-        for (
-          let i = index;
-          i <= index + SNIPPET_CONTEXT && i < lines.length;
-          i++
-        ) {
-          if ((lines[i] ?? '').trim()) picked.add(i)
-        }
-      })
+    for (const index of usedLines.get(pending) ?? []) {
+      for (
+        let i = index;
+        i <= index + SNIPPET_CONTEXT && i < lines.length;
+        i++
+      ) {
+        if ((lines[i] ?? '').trim()) picked.add(i)
+      }
     }
     const snippet = [...picked]
       .sort((a, b) => a - b)

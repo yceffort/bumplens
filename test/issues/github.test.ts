@@ -243,6 +243,24 @@ describe('fetchUpstream', () => {
       fetchImpl,
     })
     expect(pages).toEqual([1, 2, 3])
+    expect(result.status).toBe('partial')
     expect(result.range.map((r) => r.version)).toEqual(['1.1.0'])
+  })
+
+  it('ignores draft releases', async () => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({
+      releases: [{...release('v1.1.0'), draft: true}, release('v1.0.0')],
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.range).toEqual([])
+    expect(result.status).toBe('partial')
   })
 })

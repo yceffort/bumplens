@@ -216,7 +216,7 @@ function surface(
     // it, and a file reached only through `export type *` exports types, not values.
     const valueFiles = new Set<string>()
     const typeFiles = new Set<string>()
-    const ambientSeen = new Set<ts.Node>()
+    const ambientSeen = {value: new Set<ts.Node>(), type: new Set<ts.Node>()}
     const walk = (
       file: ts.SourceFile | ts.ModuleDeclaration,
       typeOnly: boolean,
@@ -229,9 +229,9 @@ function surface(
         statements = file.statements
       } else {
         // An ambient `declare module` body can re-export further, including unresolved wildcards.
-        if (ambientSeen.has(file) || !file.body || !ts.isModuleBlock(file.body))
-          return
-        ambientSeen.add(file)
+        const seen = typeOnly ? ambientSeen.type : ambientSeen.value
+        if (seen.has(file) || !file.body || !ts.isModuleBlock(file.body)) return
+        seen.add(file)
         statements = file.body.statements
       }
       for (const statement of statements) {
@@ -261,10 +261,15 @@ function surface(
           if (!result.unresolved.includes(label)) result.unresolved.push(label)
           continue
         }
-        if (next && ts.isModuleDeclaration(next)) {
-          if (within(next.getSourceFile().fileName, realRoot)) {
-            walk(next, typeOnly || statement.isTypeOnly)
-          }
+        // Merged `declare module` blocks keep every body in declarations; walk them all.
+        const ambient = (target.declarations ?? []).filter(
+          (d): d is ts.ModuleDeclaration =>
+            ts.isModuleDeclaration(d) &&
+            within(d.getSourceFile().fileName, realRoot),
+        )
+        if (ambient.length > 0) {
+          for (const declaration of ambient)
+            walk(declaration, typeOnly || statement.isTypeOnly)
           continue
         }
         if (!next || !ts.isSourceFile(next)) continue

@@ -31,6 +31,14 @@ const files: Record<string, string> = {
     "const {'quoted': qq, ...rest} = require('pkg')\nrest.fromRest()\n",
   'src/pending.mjs': "const pending = import('pkg')\npending.then(() => {})\n",
   'src/dollar.ts': "import $ from 'pkg'\n$('button').hide()\n",
+  'src/eq.cts': "import eq = require('pkg')\neq.viaEquals()\n",
+  'src/elem.cjs': "require('pkg')['viaElement']()\n",
+  'src/attrs.mjs':
+    "const data = await import('pkg/data.json', {with: {type: 'json'}})\n",
+  'src/later-rest.ts':
+    "import * as lr from 'pkg'\nconst {first, ...more} = lr\nmore.viaLaterRest()\n",
+  'src/shadow-snip.ts':
+    "import * as sp from 'pkg'\nfunction h(sp: any) {\n  sp.notPkg()\n}\nsp.realCall()\n",
   'apps/web/page.tsx': "import {web} from 'pkg'\n",
   'apps/api/handler.ts': "import {api} from 'pkg'\n",
 }
@@ -85,7 +93,7 @@ describe('scanUsage', () => {
       imported: ['thing'],
     })
     expect(usage.sites.some((s) => s.file === 'src/other.ts')).toBe(false)
-    expect(usage.specifiers).toEqual(['pkg', 'pkg/sub'])
+    expect(usage.specifiers).toEqual(['pkg', 'pkg/data.json', 'pkg/sub'])
     expect(byFile['src/called.cjs:1']?.imported).toEqual(['default'])
     expect(byFile['src/shadow.ts:1']?.members).toEqual(['real'])
     expect(byFile['src/destructure.ts:1']?.members).toEqual(['fromNs'])
@@ -96,6 +104,22 @@ describe('scanUsage', () => {
     expect(byFile['src/dollar.ts:1']?.snippet).toEqual([
       "2: $('button').hide()",
     ])
+    expect(byFile['src/eq.cts:1']).toMatchObject({
+      kind: 'require',
+      members: ['viaEquals'],
+    })
+    expect(byFile['src/elem.cjs:1']?.members).toEqual(['viaElement'])
+    expect(byFile['src/attrs.mjs:1']).toMatchObject({
+      kind: 'dynamic',
+      specifier: 'pkg/data.json',
+    })
+    expect(byFile['src/later-rest.ts:1']?.members).toEqual([
+      'first',
+      'viaLaterRest',
+    ])
+    expect(byFile['src/shadow-snip.ts:1']?.snippet).toEqual([
+      '5: sp.realCall()',
+    ])
     expect(usage.usedBySpecifier['pkg/sub']).toEqual(['lazy'])
     expect(usage.usedNames).toEqual([
       'Config',
@@ -105,6 +129,7 @@ describe('scanUsage', () => {
       'create',
       'default',
       'delta',
+      'first',
       'foo',
       'fromNs',
       'fromRest',
@@ -112,8 +137,12 @@ describe('scanUsage', () => {
       'lazy',
       'quoted',
       'real',
+      'realCall',
       'thing',
       'viaAssert',
+      'viaElement',
+      'viaEquals',
+      'viaLaterRest',
     ])
   })
 

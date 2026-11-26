@@ -170,7 +170,8 @@ export async function collectRegistry(
       from ? fetchVersionMeta(name, from, deps).catch(() => null) : undefined,
     ])
     // null: the from version could not be read, so a repository change cannot be ruled out.
-    const toPublishedAt = meta.time[to]
+    // The time map is keyed by normalized versions (1.1.0, not v1.1.0).
+    const toPublishedAt = meta.time[semver.valid(to) ?? to]
     const later = meta.versions
       .filter(
         (v) =>

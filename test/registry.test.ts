@@ -252,4 +252,23 @@ describe('collectRegistry', () => {
         .repositoryChanged,
     ).toBe(true)
   })
+
+  it('finds the publish time of a v-prefixed target', async () => {
+    const {deps} = fakeNpm((args) =>
+      args[1] === 'pkg'
+        ? JSON.stringify({
+            time: {'1.1.0': '2026-11-20T00:00:00.000Z'},
+            versions: ['1.1.0'],
+          })
+        : JSON.stringify({version: '1.1.0'}),
+    )
+    const evidence = await collectRegistry(
+      'pkg',
+      undefined,
+      'v1.1.0',
+      deps,
+      new Date('2026-11-27T00:00:00Z'),
+    )
+    expect(evidence.ageDays).toBe(7)
+  })
 })

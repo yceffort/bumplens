@@ -177,4 +177,14 @@ describe('diffApi', async () => {
     expect(d!.unresolved).toEqual(['* from missing'])
     expect(d!.changes.find((c) => c.name === 'gone')?.kind).toBe('changed')
   })
+
+  it('walks every merged ambient module declaration', async () => {
+    const [d] = await diffApi({
+      name: 'edge7',
+      dirA: fixture('edge7-v1'),
+      dirB: fixture('edge7-v2'),
+      specifiers: [],
+    })
+    expect(d!.unresolved).toEqual(['* from missing'])
+  })
 })

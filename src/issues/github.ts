@@ -66,9 +66,16 @@ interface RawRelease {
   html_url: string
   published_at?: string | null
   body?: string | null
+  draft?: boolean
 }
 
-const releaseCache = new Map<string, Promise<RawRelease[]>>()
+interface ReleaseList {
+  releases: RawRelease[]
+  /** The page limit cut the list: later releases may be missing. */
+  truncated: boolean
+}
+
+const releaseCache = new Map<string, Promise<ReleaseList>>()
 
 export function clearReleaseCache(): void {
   releaseCache.clear()
@@ -94,11 +101,12 @@ function loadReleases(
   fetchImpl: typeof fetch,
   repo: string,
   token?: string,
-): Promise<RawRelease[]> {
+): Promise<ReleaseList> {
   let cached = releaseCache.get(repo)
   if (!cached) {
     cached = (async () => {
       const all: RawRelease[] = []
+      let truncated = false
       for (let page = 1; page <= RELEASE_PAGES; page++) {
         const batch = (await getJson(
           fetchImpl,
@@ -107,8 +115,9 @@ function loadReleases(
         )) as RawRelease[]
         all.push(...batch)
         if (batch.length < 100) break
+        if (page === RELEASE_PAGES) truncated = true
       }
-      return all
+      return {releases: all, truncated}
     })()
     releaseCache.set(repo, cached)
     cached.catch(() => releaseCache.delete(repo))
@@ -158,7 +167,10 @@ export async function fetchUpstream(opts: {
       (opts.from && semver.prerelease(opts.from)) || semver.prerelease(opts.to),
     )
     const releases: Release[] = []
-    for (const raw of await loadReleases(fetchImpl, repo, opts.token)) {
+    const list = await loadReleases(fetchImpl, repo, opts.token)
+    for (const raw of list.releases) {
+      // Drafts are visible to tokens with write access but were never published.
+      if (raw.draft) continue
       const version = tagVersion(raw.tag_name, opts.name, known)
       if (!version || (!includePre && semver.prerelease(version))) continue
       releases.push({
@@ -185,7 +197,8 @@ export async function fetchUpstream(opts: {
     )
     const found = (v: string | undefined) =>
       !v || releases.some((r) => r.version === v)
-    result.status = found(from) && found(to) ? 'ok' : 'partial'
+    result.status =
+      found(from) && found(to) && !list.truncated ? 'ok' : 'partial'
   } catch {
     result.status = 'failed'
   }
