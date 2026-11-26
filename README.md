@@ -12,7 +12,7 @@ See the example reports for [axios 1.11.0 to 1.12.0](docs/example-report.en.md) 
 
 bumplens collects facts with code first, then asks an LLM to interpret them.
 
-1. **Version changes**: reads `pnpm-lock.yaml` (lockfileVersion 9) or `package-lock.json` (lockfileVersion 2 and 3) at the base commit and at `HEAD`. Direct changes are matched per importer; transitive changes are matched through parent edges in the lockfile.
+1. **Version changes**: reads `pnpm-lock.yaml` (lockfileVersion 9, the format pnpm 9 through 12 write; the package manager document pnpm 12 puts first is skipped) or `package-lock.json` (lockfileVersion 2 and 3) at the base commit and at `HEAD`. Direct changes are matched per importer; transitive changes are matched through parent edges in the lockfile.
 2. **Diff**: downloads both versions with `npm pack`, compares `package.json` (dependencies, peers, engines, exports, install scripts), changed files, and the public type surface (`.d.ts` per `import` and `require` condition, including class and interface members and internal types the exports reference).
 3. **Known issues**: OSV vulnerabilities split into resolved, still present, and introduced; `deprecated` on the target version; later versions in the same major; upstream GitHub releases in range; upstream issues that mention the target version (shown as candidates). When the target version still matches vulnerabilities, the later stable versions in the same major (up to 30) are looked up on OSV in one batch, and the lowest one with no match is suggested as a version to retarget to, with its deprecation if npm has one. It is not checked for compatibility; analyze it again after retargeting.
 4. **Impact**: scans your git-tracked JS and TS files for `import`, `export from`, `require()` and `import()` of the package, including members used on namespace and default bindings.
@@ -123,6 +123,8 @@ The comment is updated in place on every run. bumplens only edits comments writt
 
 ## Development
 
+The repository uses pnpm 12 (`packageManager`). Following pnpm 12's default policy, versions published less than a day ago are kept out of the lockfile, and esbuild's install script is not run (`allowBuilds` in `pnpm-workspace.yaml`).
+
 ```sh
 pnpm install
 pnpm check   # typecheck, oxlint, oxfmt, rust-markdownlint, vitest
@@ -132,3 +134,7 @@ BUMPLENS_E2E=1 pnpm test   # also runs the axios end-to-end test
 ```
 
 Releases: merge a pull request that bumps `version` in `package.json`. The release workflow tags `v<version>`, creates a GitHub release with generated notes, and moves the `v<major>` and `v<major>.<minor>` tags.
+
+## License
+
+[MIT](LICENSE)

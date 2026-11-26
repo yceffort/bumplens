@@ -12,7 +12,7 @@ bumplens는 npm 의존성 버전을 바꾸는 PR을 검토하는 도구입니다
 
 사실은 코드로 먼저 모으고, LLM은 그 사실을 해석하는 데만 씁니다.
 
-1. **버전 변경**: base 커밋과 `HEAD`의 `pnpm-lock.yaml`(lockfileVersion 9)이나 `package-lock.json`(lockfileVersion 2, 3)을 읽습니다. direct 변경은 importer 단위로, transitive 변경은 lockfile의 부모 연결로 짝짓습니다.
+1. **버전 변경**: base 커밋과 `HEAD`의 `pnpm-lock.yaml`(lockfileVersion 9. pnpm 9부터 12까지가 쓰는 형식이고, pnpm 12가 앞에 붙이는 패키지 매니저 문서는 건너뜁니다)이나 `package-lock.json`(lockfileVersion 2, 3)을 읽습니다. direct 변경은 importer 단위로, transitive 변경은 lockfile의 부모 연결로 짝짓습니다.
 2. **diff**: 두 버전을 `npm pack`으로 받아 `package.json`(dependencies, peer, engines, exports, 설치 스크립트), 바뀐 파일, 공개 타입(`import`와 `require` 조건별 `.d.ts`, class와 interface 멤버, export가 참조하는 내부 타입까지)을 비교합니다.
 3. **알려진 이슈**: OSV 취약점을 "이번 변경으로 벗어남", "여전히 남음", "새로 생김"으로 나누고, 대상 버전의 `deprecated` 여부, 같은 major의 이후 버전, 범위 안의 upstream GitHub 릴리즈 노트, 대상 버전을 언급한 upstream 이슈(후보로 표시)를 모읍니다. 대상 버전에 취약점이 남아 있으면 같은 major의 이후 안정 버전(최대 30개)을 OSV에 한 번에 조회해, 매칭이 없는 가장 낮은 버전을 바꿀 후보로 제안합니다. npm에 deprecated 표시가 있으면 함께 보여 줍니다. 호환성은 확인하지 않으므로 대상을 바꾼 뒤 다시 분석하세요.
 4. **영향도**: git이 추적하는 JS, TS 파일에서 그 패키지의 `import`, `export from`, `require()`, `import()`를 찾고, namespace나 default 바인딩에서 쓰는 멤버까지 모읍니다.
@@ -122,6 +122,8 @@ jobs:
 
 ## 개발
 
+pnpm 12(`packageManager`)를 씁니다. pnpm 12의 기본 정책대로 배포된 지 하루가 안 된 버전은 lockfile에 넣지 않고, esbuild의 설치 스크립트는 실행하지 않습니다(`pnpm-workspace.yaml`의 `allowBuilds`).
+
 ```sh
 pnpm install
 pnpm check   # typecheck, oxlint, oxfmt, rust-markdownlint, vitest
@@ -131,3 +133,7 @@ BUMPLENS_E2E=1 pnpm test   # axios 실제 패키지 E2E 포함
 ```
 
 릴리즈: `package.json`의 `version`을 올리는 PR을 merge하면 됩니다. release workflow가 `v<version>` 태그와 자동 생성 노트가 붙은 GitHub Release를 만들고, `v<major>`, `v<major>.<minor>` 태그를 옮깁니다.
+
+## 라이선스
+
+[MIT](LICENSE)
