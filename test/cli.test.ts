@@ -129,6 +129,29 @@ describe('main', () => {
     })
   })
 
+  it('normalizes v-prefixed versions given to pkg', async () => {
+    const {out, io} = capture()
+    await main(
+      [
+        'pkg',
+        'fixture-api',
+        'v1.0.0',
+        'v2.0.0',
+        '--cwd',
+        repo,
+        '--format',
+        'json',
+        '--no-github',
+      ],
+      io,
+      deps,
+    )
+    expect(JSON.parse(out.stdout).packages[0].bump).toMatchObject({
+      from: '1.0.0',
+      to: '2.0.0',
+    })
+  })
+
   it('treats pkg as a direct dependency outside a git repository', async () => {
     const {out, io} = capture()
     const outside = mkdtempSync(join(tmpdir(), 'bumplens-nogit-'))

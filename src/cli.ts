@@ -183,22 +183,26 @@ async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
   const [name, from, to] = positionals
   if (!name || !from || !to || positionals.length !== 3)
     throw new UsageError('pkg needs <name> <from> <to>')
-  if (!semver.valid(from) || !semver.valid(to))
+  // Normalize v1.2.3 to 1.2.3 so registry lookups use the published version string.
+  const fromVersion = semver.valid(from)
+  const toVersion = semver.valid(to)
+  if (!fromVersion || !toVersion) {
     throw new UsageError('pkg needs exact versions, for example 1.2.3')
+  }
   const opts = common(values, deps.env ?? process.env)
   const report = await analyzeBumps(
     {
       bumps: [
         {
-          ...makeBump(name, from, to, true),
+          ...makeBump(name, fromVersion, toVersion, true),
           importNames: [name],
           importers: ['.'],
         },
       ],
       skipped: [],
       lockfile: '-',
-      base: from,
-      head: to,
+      base: fromVersion,
+      head: toVersion,
     },
     {
       ctx: {
