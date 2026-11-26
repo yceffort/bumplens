@@ -8,6 +8,7 @@ export const MARKER = '<!-- bumplens -->'
 export const COMMENT_BUDGET = 60_000
 export const MAX_ROWS = 100
 const MAX_LIST = 10
+const MAX_ENTRY = 200
 
 const SEVERITY: Record<Verdict, number> = {
   risky: 0,
@@ -37,7 +38,7 @@ export function escapeText(value: string): string {
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text).replace(/\b[AIRUV]\d+\b/g, (id) => {
+  return escapeText(text.trim()).replace(/\b[AIRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
@@ -334,8 +335,19 @@ export function renderMarkdown(
   const footer = `<sub>bumplens, ${report.model ? `model: ${escapeText(report.model)}, ` : ''}${report.lockfile}, ${report.base.slice(0, 7)}..${report.head.slice(0, 7)}</sub>`
   // The table counts against the budget too: keep rows while they fit, after header and footer.
   const tableHead = [`| ${m.headers.join(' | ')} |`, '|---|---|---|---|---|']
+  const skippedLine =
+    report.skipped.length > 0
+      ? `${m.unsupported}: ${report.skipped
+          .slice(0, MAX_LIST)
+          .map((entry) => code(entry.slice(0, MAX_ENTRY)))
+          .join(', ')}`
+      : ''
   let room =
-    budget - [...header, ...tableHead].join('\n').length - footer.length - 400
+    budget -
+    [...header, ...tableHead].join('\n').length -
+    footer.length -
+    skippedLine.length -
+    400
   const shown: string[] = []
   for (const row of rows.slice(0, maxRows)) {
     if (row.length + 1 > room) break
@@ -352,12 +364,7 @@ export function renderMarkdown(
       ),
     )
   }
-  if (report.skipped.length > 0) {
-    table.push(
-      '',
-      `${m.unsupported}: ${report.skipped.slice(0, MAX_LIST).map(code).join(', ')}`,
-    )
-  }
+  if (skippedLine) table.push('', skippedLine)
 
   const parts = [...header, ...table, '']
   let used = parts.join('\n').length + footer.length + 200

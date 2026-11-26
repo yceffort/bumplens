@@ -22,3 +22,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: dist is up to date
+        run: |
+          pnpm build
+          git diff --exit-code -- dist
+          # A bundle missing from the commit would be recreated as an untracked file.
+          test -z "$(git status --porcelain --untracked-files=all -- dist)"
+      - run: pnpm smoke

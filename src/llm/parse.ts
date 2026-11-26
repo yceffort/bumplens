@@ -35,8 +35,9 @@ function firstObject(text: string): string | null {
   return null
 }
 
+/** Cut long text and say so, so a clipped sentence never reads as complete. */
 const clip = (value: string) =>
-  value.length > MAX_TEXT ? value.slice(0, MAX_TEXT) : value
+  value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT - 1)}…` : value
 
 function strings(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string'))
