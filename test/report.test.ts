@@ -439,13 +439,45 @@ describe('package details', () => {
       codeUrl: 'https://github.com/o/r/blob/abc/',
     })
     expect(md).toContain(
-      '- `Client` 선언이 바뀌었습니다 (import, require): `cause` 변경 (`cause?: Error;` → `cause?: unknown;`), `event` 추가. 쓰는 곳: [`src/a b.ts:3`](https://github.com/o/r/blob/abc/src/a%20b.ts#L3).',
+      '- `Client` 선언이 바뀌었습니다 (import): `cause` 변경 (`cause?: Error;` → `cause?: unknown;`), `event` 추가. 쓰는 곳: [`src/a b.ts:3`](https://github.com/o/r/blob/abc/src/a%20b.ts#L3).',
     )
     expect(md).toContain(
       '- `default` 선언은 같고 참조하는 타입(Config, Response)이 바뀌었습니다. 쓰는 곳: [`src/c.ts:1`](https://github.com/o/r/blob/abc/src/c.ts#L1).',
     )
     expect(md).toContain(
       '| 🎯 우리 코드 | 🟡 쓰는 `Client` 선언 변경, 🟡 쓰는 `default` 선언 변경 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 2개 |',
+    )
+  })
+
+  it('shows long declarations from where they start to differ', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'default'}],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      sites: [site('src/a.ts', 1, ['default'])],
+      usedBySpecifier: {p: ['default']},
+    }
+    const head = 'declare namespace p { ' + 'type A = string; '.repeat(20)
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'require',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'default',
+            kind: 'changed',
+            before: `${head}type Gone = any; interface E {}`,
+            after: `${head}interface E {}`,
+          },
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '`…type A = string; type A = string; type Gone = any; interface E {}` → `…type A = string; type A = string; interface E {}`',
     )
   })
 

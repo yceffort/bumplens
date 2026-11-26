@@ -421,12 +421,28 @@ function axes(p: PackageReport, m: Messages): string[] {
   ]
 }
 
+/** Before and after, cut from just ahead of where they first differ so long declarations stay comparable. */
+function beforeAfter(before: string, after: string): string {
+  const a = Array.from(before.replace(/\s+/g, ' ').trim())
+  const b = Array.from(after.replace(/\s+/g, ' ').trim())
+  let same = 0
+  while (same < a.length && same < b.length && a[same] === b[same]) same++
+  let start = Math.max(0, same - Math.floor(MAX_DECLARATION / 3))
+  // Begin at a word so the cut reads as code, not as a fragment.
+  if (start > 0) start = a.lastIndexOf(' ', start) + 1
+  const cut = (chars: string[]) =>
+    code(
+      `${start > 0 ? '…' : ''}${clip(chars.slice(start).join(''), MAX_DECLARATION)}`,
+    )
+  return `${cut(a)} → ${cut(b)}`
+}
+
 function declaration(change: ApiChange, m: Messages): string {
   if (change.members?.length) {
     const shown = change.members.slice(0, MAX_MEMBERS).map((member) => {
       const name = `${code(member.name)} ${m.memberKind[member.kind]}`
       return member.kind === 'changed' && member.before && member.after
-        ? `${name} (${code(clip(member.before, MAX_DECLARATION))} → ${code(clip(member.after, MAX_DECLARATION))})`
+        ? `${name} (${beforeAfter(member.before, member.after)})`
         : name
     })
     if (change.members.length > MAX_MEMBERS)
@@ -434,7 +450,7 @@ function declaration(change: ApiChange, m: Messages): string {
     return shown.join(', ')
   }
   return change.before && change.after
-    ? `${code(clip(change.before, MAX_DECLARATION))} → ${code(clip(change.after, MAX_DECLARATION))}`
+    ? beforeAfter(change.before, change.after)
     : ''
 }
 
@@ -458,17 +474,18 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
         if (change.kind !== 'removed' && change.kind !== 'changed') continue
         const key = `${diff.specifier}\0${change.name}`
         const seen = byName.get(key)
-        if (!seen) {
+        if (!seen || rank(change) < rank(seen.change))
           byName.set(key, {
             change,
             specifier: diff.specifier,
             conditions: [diff.condition],
           })
-          continue
-        }
-        if (!seen.conditions.includes(diff.condition))
+        // Name only the conditions where the shown kind of change happened.
+        else if (
+          rank(change) === rank(seen.change) &&
+          !seen.conditions.includes(diff.condition)
+        )
           seen.conditions.push(diff.condition)
-        if (rank(change) < rank(seen.change)) seen.change = change
       }
     }
     for (const {change, specifier, conditions} of byName.values()) {
