@@ -326,10 +326,15 @@ function signal(reason: FloorReason): string {
 /** One row per axis the user asked about: what changed, known issues, and our code. */
 function axes(p: PackageReport, m: Messages): string[] {
   const e = p.evidence
-  const reasonsFor = (codes: FloorReason['code'][]) =>
-    p.reasons
-      .filter((r) => codes.includes(r.code))
+  const reasonsFor = (codes: FloorReason['code'][]) => {
+    const matching = p.reasons.filter((r) => codes.includes(r.code))
+    const shown = matching
+      .slice(0, MAX_WHERE)
       .map((r) => `${signal(r)} ${m.reasonShort(safeReason(r))}`)
+    if (matching.length > MAX_WHERE)
+      shown.push(m.more(matching.length - MAX_WHERE).trim())
+    return shown
+  }
   const blockedFor = (sources: BlockedSource[]) => {
     const failed = p.safeBlocked.filter((s) => sources.includes(s))
     return failed.length > 0
@@ -484,8 +489,25 @@ function beforeAfter(before: string, after: string): string {
   return `${cut(a)} → ${cut(b)}`
 }
 
+/** A declaration up to its body: `export type`, modifiers, type parameters and heritage. */
+function declarationHead(text: string): string {
+  return (text.replace(/\s+/g, ' ').split('{')[0] as string).trim()
+}
+
 function declaration(change: ApiChange, m: Messages): string {
   if (change.members?.length) {
+    // Member changes do not show a change to the declaration itself, such as becoming type-only.
+    const heads =
+      change.before &&
+      change.after &&
+      declarationHead(change.before) !== declarationHead(change.after)
+        ? [
+            beforeAfter(
+              declarationHead(change.before),
+              declarationHead(change.after),
+            ),
+          ]
+        : []
     const shown = change.members.slice(0, MAX_MEMBERS).map((member) => {
       const name = `${code(clip(member.name, MAX_NAME))} ${m.memberKind[member.kind]}`
       if (member.kind === 'changed' && member.before && member.after)
@@ -498,7 +520,7 @@ function declaration(change: ApiChange, m: Messages): string {
     })
     if (change.members.length > MAX_MEMBERS)
       shown.push(m.more(change.members.length - MAX_MEMBERS).trim())
-    return shown.join(', ')
+    return [...heads, ...shown].join(', ')
   }
   return change.before && change.after
     ? beforeAfter(change.before, change.after)
@@ -544,12 +566,12 @@ function usedChanges(p: PackageReport): UsedChange[] {
 /** Deterministic follow-ups: each floor reason turned into what to look at, with links to our code. */
 function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   const e = p.evidence
-  const out: string[] = []
+  const api: string[] = []
   for (const {change, specifier, conditions} of usedChanges(p)) {
     const at = where(sitesFor(p, specifier, change.name), m, codeUrl)
     const name = code(clip(change.name, MAX_NAME))
     if (change.kind === 'removed')
-      out.push(
+      api.push(
         m.checkRemoved(
           name,
           conditions.join(', '),
@@ -560,7 +582,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
         ),
       )
     else if (change.via)
-      out.push(
+      api.push(
         m.checkVia(
           name,
           conditions.join(', '),
@@ -574,10 +596,13 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
         ),
       )
     else
-      out.push(
+      api.push(
         m.checkChanged(name, conditions.join(', '), declaration(change, m), at),
       )
   }
+  // Long API lists are capped on their own, so they never push vulnerabilities or failures out.
+  const out = api.slice(0, MAX_LIST)
+  if (api.length > MAX_LIST) out.push(`… +${api.length - MAX_LIST}`)
   if (e.bump.direct && e.usage.status !== 'disabled') {
     for (const r of p.reasons) {
       if (r.code !== 'entry-removed') continue
@@ -590,13 +615,16 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       )
     }
   }
-  for (const v of e.osv.toOnly) {
+  for (const v of e.osv.toOnly.slice(0, MAX_LIST)) {
     out.push(
       m.checkIntroduced(
         `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}${v.summary ? `: ${escapeText(clip(v.summary, MAX_ENTRY))}` : ''}`,
       ),
     )
   }
+  if (e.osv.toOnly.length > MAX_LIST)
+    out.push(`… +${e.osv.toOnly.length - MAX_LIST}`)
+
   if (e.osv.both.length > 0)
     out.push(m.checkRemaining(e.osv.both.length, breakdown(e.osv.both, m)))
   if (e.registry.deprecated)
@@ -606,10 +634,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   for (const source of p.safeBlocked)
     out.push(m.checkBlocked(m.sources[source]))
   if (leadOf(p)?.source === 'llm') out.push(m.checkLlm)
-  if (out.length === 0) return [m.noChecks]
-  const shown = out.slice(0, MAX_LIST).map((line) => `- ${line}`)
-  if (out.length > MAX_LIST) shown.push(`- … +${out.length - MAX_LIST}`)
-  return shown
+  return out.length > 0 ? out.map((line) => `- ${line}`) : [m.noChecks]
 }
 
 function severityTable(p: PackageReport, m: Messages): string[] {
@@ -813,7 +838,11 @@ function details(
   }
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
     lines.push('', `### ${m.floor}`, '')
-    lines.push(...p.reasons.map((r) => `- ${m.reason(safeReason(r))}`))
+    lines.push(
+      ...capped(p.reasons, (r) => `- ${m.reason(safeReason(r))}`).map((l) =>
+        l.replace(/^ {2}/, ''),
+      ),
+    )
     lines.push(...p.safeBlocked.map((s) => `- ${m.blocked(s)}`))
     if (p.raised) lines.push(`- ${m.raised}`)
   }

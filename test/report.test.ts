@@ -731,3 +731,90 @@ describe('review fixes', () => {
     ).toContain('(https://g.example/o/r/blob/s/src/a%29b.ts#L2)')
   })
 })
+
+describe('review round 2 fixes', () => {
+  it('keeps a risky package with hundreds of changed exports in a tight budget', () => {
+    const names = Array.from({length: 300}, (_, i) => `e${i}`)
+    const risky = pkg('risky-one', 'risky', {
+      reasons: [
+        {code: 'export-removed', name: 'gone'},
+        ...names.map((name) => ({code: 'export-changed' as const, name})),
+      ],
+    })
+    const safe = pkg('safe-one', 'safe')
+    safe.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(300))
+    const md = renderMarkdown(report([risky, safe]), {budget: 8000})
+    expect(md.length).toBeLessThanOrEqual(8000)
+    expect(md).toContain('<b>risky-one</b>')
+    expect(md).toContain('외 298건')
+  })
+
+  it('never lets API checks push out new vulnerabilities or failures', () => {
+    const names = Array.from({length: 12}, (_, i) => `e${i}`)
+    const p = pkg('p', 'risky', {
+      reasons: names.map((name) => ({code: 'export-changed' as const, name})),
+      safeBlocked: ['usage'],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      sites: [site('src/a.ts', 1, names)],
+      usedBySpecifier: {p: names},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: names.map((name) => ({
+          name,
+          kind: 'changed' as const,
+          before: 'a',
+          after: 'b',
+        })),
+      },
+    ]
+    p.evidence.osv = {
+      status: 'ok',
+      fromOnly: [],
+      both: [],
+      toOnly: [vuln('GHSA-new')],
+      detailed: 1,
+    }
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain('- … +2')
+    expect(md).toContain('새로 생기는 취약점 [GHSA-new]')
+    expect(md).toContain('- 사용처 수집이 실패했습니다.')
+  })
+
+  it('shows a change to the declaration itself next to member changes', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'Client'}],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      sites: [site('src/a.ts', 1, ['Client'])],
+      usedBySpecifier: {p: ['Client']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'Client',
+            kind: 'changed',
+            before: 'class Client { run(): void; }',
+            after: 'export type class Client { run(): void; stop?(): void; }',
+            members: [{name: 'stop', kind: 'added', after: 'stop?(): void;'}],
+          },
+        ],
+      },
+    ]
+    expect(renderMarkdown(report([p]))).toContain(
+      '`Client` 선언이 바뀌었습니다 (import): `class Client` → `export type class Client`, `stop` 추가 (`stop?(): void;`).',
+    )
+  })
+})
