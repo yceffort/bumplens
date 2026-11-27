@@ -159,36 +159,71 @@ export interface RegistryEvidence {
   versions: string[]
 }
 
+const HOSTED = new Set(['github.com', 'gitlab.com', 'bitbucket.org'])
+
+/**
+ * `host/path` for a repository on github.com, gitlab.com or bitbucket.org in a form npm accepts
+ * (shortcuts, scp, `ssh://git@host:path`, URLs, a `.git` suffix, a path into the repository), or
+ * null. These hosts read names case-insensitively.
+ */
+function hostedId(value: string): string | null {
+  const shortcut = /^(github|gitlab|bitbucket):(.+)$/i.exec(value)
+  const scp = /^(?:ssh:\/\/)?[^@/]+@([^/:]+):(?!\d+(?:\/|$))(.+)$/.exec(value)
+  let host: string
+  let path: string
+  if (shortcut) {
+    const name = shortcut[1]!.toLowerCase()
+    host = name === 'bitbucket' ? 'bitbucket.org' : `${name}.com`
+    path = shortcut[2]!
+  } else if (scp) {
+    host = scp[1]!
+    path = scp[2]!
+  } else {
+    try {
+      const parsed = new URL(value)
+      host = parsed.hostname
+      path = parsed.pathname
+    } catch {
+      return null
+    }
+  }
+  host = host.toLowerCase().replace(/^www\./, '')
+  if (!HOSTED.has(host)) return null
+  let segments: string[]
+  try {
+    // Dots resolved as a URL resolves them, so `a/b/../../c/d` is `c/d`.
+    segments = new URL(`https://${host}/${path}`).pathname
+      .split('/')
+      .filter(Boolean)
+  } catch {
+    return null
+  }
+  // GitLab ends the project path, subgroups included, at `-`; the others are owner and name.
+  const cut = segments.indexOf('-')
+  const repo =
+    host === 'gitlab.com'
+      ? segments.slice(0, cut === -1 ? undefined : cut)
+      : segments.slice(0, 2)
+  if (repo.length < 2) return null
+  return `${host}/${repo.join('/').replace(/\.git$/, '')}`.toLowerCase()
+}
+
 /**
  * Where a repository URL points, so the forms npm writes for one repository compare equal:
  * `git+https://github.com/a/b.git`, `https://github.com/A/b`, `github:a/b`, `git@github.com:a/b.git`.
  * GitHub URLs go through the parser the upstream lookup uses, so both read the same repository.
+ * Other hosts compare as written but for `git+`, a `#` part and trailing slashes: two ways of
+ * writing one repository there cost a review, not a moved repository taken for the same one.
  */
 export function repositoryId(url: string): string {
   const github = parseGithubRepo(url)
-  // GitHub names are case-insensitive; other hosts may map the path to a case-sensitive disk.
   if (github) return `github.com/${github.owner}/${github.repo}`.toLowerCase()
-  const value = url.trim().replace(/^git\+/, '')
-  const scp = /^[^@/:]+@([^/:]+):(?!\/)(.+)$/.exec(value)
-  const shorthand = /^(gitlab|bitbucket):(.+)$/.exec(value)
-  let parsed: URL
-  try {
-    parsed = new URL(
-      scp
-        ? `ssh://${scp[1]}/${scp[2]}`
-        : shorthand
-          ? `https://${shorthand[1]}.${shorthand[1] === 'bitbucket' ? 'org' : 'com'}/${shorthand[2]}`
-          : value,
-    )
-  } catch {
-    return value
-  }
-  // GitLab ends the project path at `/-/` (`/-/tree/main/packages/p`).
-  const path = parsed.pathname
-    .replace(/\/-\/.*$/, '')
+  const value = url
+    .trim()
+    .replace(/^git\+/, '')
+    .replace(/#.*$/, '')
     .replace(/\/+$/, '')
-    .replace(/\.git$/, '')
-  return `${parsed.host.replace(/^www\./, '')}${path}`
+  return hostedId(value) ?? value
 }
 
 export async function collectRegistry(

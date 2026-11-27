@@ -48,7 +48,7 @@ export function parseGithubRepo(
   const short =
     /^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value) ??
     /^github:([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value) ??
-    /^([\w.-]+)\/([\w.-]+)$/.exec(value)
+    /^([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(value)
   if (short) return {owner: short[1]!, repo: short[2]!}
   let url: URL
   try {

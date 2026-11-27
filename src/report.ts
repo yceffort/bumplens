@@ -133,6 +133,18 @@ function code(value: string, table = false): string {
   return `\`${codeSafe(value, table)}\``
 }
 
+/**
+ * A code span that shows the value as written, backticks included: a longer fence around it, so
+ * a command substitution in an install script does not turn into quotes.
+ */
+function literalCode(value: string): string {
+  const runs = value.match(/`+/g) ?? []
+  if (runs.length === 0) return `\`${value}\``
+  const fence = '`'.repeat(Math.max(...runs.map((r) => r.length)) + 1)
+  // One space inside each fence, which GitHub drops, so a backtick at either end stays content.
+  return `${fence} ${value} ${fence}`
+}
+
 function html(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -897,13 +909,13 @@ function supplyChain(p: PackageReport, m: Messages): string[] {
   return p.reasons.flatMap((r) => {
     if (r.code === 'install-script') {
       // Whitespace collapsed before the cut, so padding cannot hide what follows it.
-      const command = codeSafe(r.command, false)
+      const command = r.command.replace(/\s+/g, ' ').trim()
       const length = Array.from(command).length
       return [
         m.checkInstallScript(
           code(r.script),
           r.kind,
-          code(clip(command, MAX_COMMAND)),
+          literalCode(clip(command, MAX_COMMAND)),
           length > MAX_COMMAND ? length : null,
         ),
       ]

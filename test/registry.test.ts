@@ -283,14 +283,29 @@ describe('collectRegistry', () => {
       ['https://github.com/o/r/tree/main/packages/p', 'https://github.com/o/r'],
       ['git@gitlab.com:g/r.git', 'https://gitlab.com/g/r'],
       ['https://gitlab.com/g/r/-/tree/main/packages/p', 'gitlab:g/r'],
+      // npm's colon form of git+ssh, a port, a `#` part, a trailing slash, `.git` on a shorthand.
+      ['git+ssh://git@github.com:o/r.git', 'git+https://github.com/o/r.git'],
+      ['git+ssh://git@gitlab.com:g/sub/r.git', 'https://gitlab.com/g/sub/r'],
+      ['ssh://git@GITLAB.COM:22/g/r.git', 'https://gitlab.com/g/r'],
+      ['github:o/r#main', 'https://github.com/o/r'],
+      ['git@github.com:O/R.git/', 'https://github.com/o/r'],
+      ['o/r.git', 'https://github.com/o/r.git'],
     ] as const)
       expect([before, await changed(before, after)]).toEqual([before, false])
     for (const [before, after] of [
       ['github:o/r', 'https://github.com/evil/r'],
       // The upstream lookup resolves the dots and reads attacker/r.
       ['https://github.com/o/r', 'https://github.com/o/r/../../attacker/r'],
-      // Another host may keep paths case-sensitive.
+      ['https://gitlab.com/g/r', 'https://gitlab.com/g/r/../../evil/r'],
+      ['https://github.com/o/r', 'git@github.com:o/r/../../attacker/r'],
+      // Another host may keep paths case-sensitive, read `-` as a directory, or omit the user.
       ['https://git.example.org/Team/R.git', 'https://git.example.org/team/r'],
+      [
+        'https://git.example.org/t/-/one.git',
+        'https://git.example.org/t/-/two.git',
+      ],
+      ['git.example.org:g/r.git', 'evil.example.org:g/r.git'],
+      ['alice@git.example.org:r.git', 'bob@git.example.org:r.git'],
     ] as const)
       expect([after, await changed(before, after)]).toEqual([after, true])
   })
