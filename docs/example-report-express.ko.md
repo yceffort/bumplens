@@ -39,20 +39,38 @@ health.get('/health', (_req, res) => {
 > [!WARNING]
 > **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 2개: 🟡 검토 필요 1, ✅ 안전 1. 전체 취약점 변화: 해소 1, 신규 0, 남음 1.
 >
-> - `path-to-regexp` 0.1.10 → 0.1.12, 🟡 검토 필요: 여전히 남는 취약점: GHSA-37ch-88jc-xwx2 (결정론적 규칙). 보안 변화: 해소 1, 신규 0, 남음 1. OSV 매칭이 없는 가장 낮은 후속 버전: `0.1.13` (후속 안정 버전 7개 중 7개 조회, 호환성 미검증).
+> - `path-to-regexp` 0.1.10 → 0.1.12, 🟡 검토 필요: 여전히 남는 취약점: GHSA-37ch-88jc-xwx2 (결정론적 규칙). 보안 변화: 해소 1, 신규 0, 남음 1. OSV 매칭이 없는 가장 낮은 후속 버전: `0.1.13` (후속 안정 버전 7개 중 7개 조회, 호환성 미검증). 주요 변경: 0.1.12에서 파라미터 앞의 리터럴 텍스트를 backtrack에 누적하도록 백트래킹 방어가 바뀌어 기존에 유효하던 일부 경로가 깨질 수 있고, 0.1.11에서는 문자열, 배열, 정규식이 아닌 경로 입력에 Type….
 >
 > 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
 
-| 패키지 | 버전 | 구분 | 판정 | 사유 | 근거 수집 |
-|---|---|---|---|---|---|
-| `path-to-regexp` | 0.1.10 → 0.1.12 | 전이, patch | 🟡 검토 필요 | 남는 취약점 1건 | 모두 수집됨 |
-| `express` | 4.21.1 → 4.21.2 | 직접, patch | ✅ 안전 | - | 모두 수집됨 |
+| 패키지 | 버전 | 구분 | 주요 변경 | 판정 | 사유 | 근거 수집 |
+|---|---|---|---|---|---|---|
+| `path-to-regexp` | 0.1.10 → 0.1.12 | 전이, patch | 0.1.12에서 파라미터 앞의 리터럴 텍스트를 backtrack에 누적하도록 백트래킹 방어가 바뀌어 기존에 유효하던 일부 경로가 깨질 수 있고, 0.1.11에서는 문자열, 배열, 정규식이 아닌 경로 입력에 Type… | 🟡 검토 필요 | 남는 취약점 1건 | 모두 수집됨 |
+| `express` | 4.21.1 → 4.21.2 | 직접, patch | express 자체 코드는 바뀌지 않았고, path-to-regexp를 0.1.12로 올리면서 유효하지 않은 경로 값에 오류를 던지는 동작과 백트래킹 보호 수정이 들어온 패치입니다. | ✅ 안전 | - | 모두 수집됨 |
 
 <details><summary><b>path-to-regexp</b> 0.1.10 → 0.1.12: 🟡 검토 필요, 남는 취약점 1건</summary>
 
+### 무엇이 바뀌었나 (0.1.10 → 0.1.12)
+
+**한 줄 요약**: 0.1.12에서 파라미터 앞의 리터럴 텍스트를 backtrack에 누적하도록 백트래킹 방어가 바뀌어 기존에 유효하던 일부 경로가 깨질 수 있고, 0.1.11에서는 문자열, 배열, 정규식이 아닌 경로 입력에 TypeError를 던지도록 바뀌었습니다.
+
+#### ⚠️ 깨질 수 있는 변경
+
+- 이전에는 매치마다 pos를 현재 매치 끝으로 먼저 옮긴 뒤 path.slice(pos, offset)로 backtrack을 덮어썼기 때문에, 파라미터를 만날 때마다 backtrack이 사실상 빈 문자열로 초기화되었습니다. 이제는 현재 매치에 '/'나 '.' 접두가 없으면 직전 매치 이후의 리터럴 텍스트를 backtrack에 누적하고, pos는 그 계산 뒤에 갱신합니다(이스케이프는 2, '.'은 1만큼 전진). 이 동작은 경로를 컴파일할 때마다 적용되며, v0.1.12는 기존에 유효하던 일부 경로가 깨진다고 명시합니다. 다만 backtrack을 실제로 사용하는 줄은 발췌에 없습니다. _(동작 변경)_ 근거: `index.js:65-97`, [v0.1.12](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.12), [GHSA-rhx6-c78j-4q9w](https://osv.dev/vulnerability/GHSA-rhx6-c78j-4q9w)
+- 이전에는 문자열, 배열, 정규식이 아닌 path도 그대로 path.replace까지 넘어갔습니다. 그래서 그 지점에서 실패하거나, replace 메서드를 가진 객체(String 래퍼 객체 등)라면 통과할 수 있었습니다. 이제는 배열 분기 뒤에서 문자열이 아니면 'path must be a string, array of strings, or regular expression' TypeError를 즉시 던집니다. 원시 문자열, 배열, 정규식이 아닌 값을 경로로 넘기는 경우에만 해당합니다. _(동작 변경)_ 근거: `index.js:65-97`, [v0.1.11](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.11)
+
+<details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>
+
+- 배포본에 CHANGELOG가 없습니다.
+- **범위 안 릴리즈 노트**: [v0.1.11](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.11), [v0.1.12](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.12)
+- **바뀐 코드 파일**
+  - `index.js` (수정, 12줄)
+
+</details>
+
 | 축 | 판정 근거 | 수집한 범위 |
 |---|---|---|
-| 📦 변경 내용 | 판정에 직접 쓰지 않음 (LLM 해석 참고) | 파일 2개 변경 (추가 0, 삭제 0), 타입 선언이 없어 API 비교 안 함, diff 발췌 1,022자 (파일 1개, LLM에 1개 전달) |
+| 📦 변경 내용 | 판정에 직접 쓰지 않음 (LLM 해석 참고) | 파일 2개 변경 (추가 0, 삭제 0), 코드 1, 타입 선언이 없어 API 비교 안 함, diff 발췌 1,022자 수집 (파일 1개), LLM에 diff 발췌 1개 전달, LLM 변경 요약 2개 |
 | 🛡️ 알려진 이슈 | 🟡 남는 취약점 1건 | OSV ID 2개 (상세 2개 조회), 해소 1, 후속 버전 7개 중 7개 조회, 매칭 없는 가장 낮은 버전 `0.1.13`, upstream 이슈 후보 0개 (확정 아님), 범위 안 릴리즈 노트 2개, deprecated 아님 |
 | 🎯 우리 코드 | 전이 의존성이라 사용처를 보지 않음 | 가장 짧은 의존 경로: 루트(.) → `express@4.21.2` → `path-to-regexp@0.1.12` |
 
@@ -107,36 +125,44 @@ flowchart LR
 
 ### LLM 해석
 
-**한 줄 요약**: 이번 업그레이드는 HIGH 등급 ReDoS인 GHSA-rhx6-c78j-4q9w을 해결하지만, HIGH 등급 GHSA-37ch-88jc-xwx2가 0.1.12에도 남아 있고 v0.1.12에 일부 기존 경로가 깨질 수 있다고 명시되어 있어 사람의 확인이 필요합니다.
-
-#### 변경 요약
-
-- v0.1.11(0.1.11): path 인자가 문자열, 문자열 배열, 정규식 중 하나가 아니면 TypeError를 던지는 입력 검증이 추가되었습니다.
-- v0.1.12(0.1.12): 0.1.x의 backtracking 보호가 강화되었고, 릴리스 노트에 이전에 유효하던 일부 경로가 더 이상 동작하지 않을 수 있다고 명시되어 있습니다.
-- index.js diff에서 슬래시나 점 형식이 없는 경우 backtrack 문자열을 매번 새로 대입하던 방식이 누적 방식으로 바뀌었고, pos 갱신 시점이 매치 처리 뒤로 옮겨졌습니다. 같은 라우트 문자열에서 생성되는 정규식이 달라질 수 있습니다.
-- apiChanges 기준 공개 API 시그니처 변경은 없으며, 변경 파일은 index.js와 package.json 2개입니다.
-
-#### 알려진 이슈
-
-- [GHSA-37ch-88jc-xwx2](https://osv.dev/vulnerability/GHSA-37ch-88jc-xwx2): 다중 route 파라미터로 인한 HIGH 등급 ReDoS가 0.1.12에도 남아 있습니다. laterVersionsOsv 기준 0.1.13은 OSV 매치가 0건이라 재지정 후보입니다. 다만 매치가 0건이라는 사실이 안전성이나 호환성을 검증해 주지는 않습니다.
-- [GHSA-rhx6-c78j-4q9w](https://osv.dev/vulnerability/GHSA-rhx6-c78j-4q9w): HIGH 등급 ReDoS(CVE-2024-52798)가 이번 업그레이드로 해결됩니다. 보안 측면에서는 0.1.10을 유지하는 것보다 개선입니다.
-
-#### 우리 코드 영향
-
-- [v0.1.12](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.12): 직접 사용처는 없지만 express@4.21.2가 라우트 정의를 이 패키지로 정규식으로 변환합니다. 강화된 backtracking 보호 때문에 일부 라우트의 매칭 동작이 바뀌거나 깨질 수 있습니다. diff로 미루어 슬래시나 점 없이 앞 텍스트에 바로 이어지는 파라미터를 가진 라우트가 영향 대상일 가능성이 있으나, 이는 추정입니다. usage 분석이 disabled 상태라 우리 라우트가 해당되는지는 확인되지 않았습니다.
-- [v0.1.11](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.11): 라우트 경로로 문자열, 문자열 배열, 정규식 이외의 값(예: 설정 누락으로 생긴 undefined)을 express에 넘기는 코드가 있다면, 해당 라우트를 등록하는 시점에 TypeError가 발생합니다.
-
 #### 권장 조치
 
-이번 업그레이드는 GHSA-rhx6-c78j-4q9w을 해결하므로 0.1.10으로 되돌리는 것은 권장하지 않습니다. 병합 전에 express 라우트 정의 중 한 세그먼트에 여러 파라미터가 있거나 파라미터가 텍스트에 바로 이어지는 패턴, 그리고 경로 값이 동적으로 결정되는 라우트를 점검하시고, 라우팅 테스트를 실행하여 매칭 결과를 확인하시기 바랍니다. GHSA-37ch-88jc-xwx2를 해소하려면 0.1.13으로 재지정하는 방안을 검토하시되, express@4.21.2의 의존성 범위가 이를 허용하는지 먼저 확인하십시오. 허용하지 않으면 overrides 설정이나 express 업그레이드가 필요할 수 있으며, 0.1.13 역시 릴리스 노트와 라우트 테스트로 별도 검증이 필요합니다.
+이 업그레이드로 GHSA-rhx6-c78j-4q9w(CVE-2024-52798)은 해소되지만, GHSA-37ch-88jc-xwx2(GHSA-37ch-88jc-xwx2)는 0.1.12에도 남아 있습니다. 사용처 분석이 비활성화되어 있어 우리 코드에 대한 영향은 확인하지 못했습니다. v0.1.12는 어떤 경로가 깨지는지 구체적으로 밝히지 않으므로, express@4.21.2를 통해 컴파일되는 라우트 정의 가운데 발췌상 backtrack 계산이 달라지는 형태(같은 세그먼트에서 리터럴 텍스트 뒤에 파라미터가 오는 경로)를 중심으로 점검하고 해당 라우트 테스트를 실행해 주십시오. OSV: 0.1.13 기준으로 0.1.13은 OSV 매치가 0건이라 재지정 후보입니다. 다만 안전성과 호환성이 검증된 것은 아니며, express@4.21.2의 의존 범위가 0.1.13을 허용하는지도 증거에 없으므로 확인이 필요합니다. 0.2.0부터 0.2.5까지는 모두 OSV 매치가 1건씩 있습니다.
 
 </details>
 
 <details><summary><b>express</b> 4.21.1 → 4.21.2: ✅ 안전</summary>
 
+### 무엇이 바뀌었나 (4.21.1 → 4.21.2)
+
+**한 줄 요약**: express 자체 코드는 바뀌지 않았고, path-to-regexp를 0.1.12로 올리면서 유효하지 않은 경로 값에 오류를 던지는 동작과 백트래킹 보호 수정이 들어온 패치입니다.
+
+#### ⚠️ 깨질 수 있는 변경
+
+- 이전 path-to-regexp 0.1.10은 유효하지 않은 경로 값에 오류를 던지지 않았습니다. 변경 내역에 따르면 0.1.11부터는 이런 값에 오류를 던집니다. path-to-regexp가 유효하지 않다고 보는 값을 라우트 경로로 넘기는 코드에만 해당합니다. 어떤 값이 유효하지 않은지는 증거에 나오지 않고, path-to-regexp diff도 제공되지 않았습니다. _(동작 변경)_ 근거: `package.json dependencies.path-to-regexp`, History.md 4.21.2, [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+
+#### 버그 수정
+
+- 변경 내역에 따르면 path-to-regexp 0.1.12에서 백트래킹 보호가 수정되었습니다. 라우트 경로 패턴으로 만드는 정규식 매칭에 적용됩니다. diff가 없어서 어떤 패턴의 정규식이 어떻게 바뀌는지는 확인할 수 없습니다. 근거: `package.json dependencies.path-to-regexp`, History.md 4.21.2, [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+
+#### 내부 변경
+
+- 릴리스 노트에 따르면 package.json에 funding 필드가 추가되었습니다. 패키지 메타데이터 변경이라 런타임 동작에는 영향이 없습니다. manifestChanges에는 이 항목이 나타나지 않았습니다. _(릴리즈 노트 기준)_ 근거: [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+
+<details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>
+
+- **`History.md`의 4.21.2 항목**
+  - 4.21.2: deps: path-to-regexp@0.1.12; Fix backtracking protection
+  - 4.21.2: deps: path-to-regexp@0.1.11; Throws an error on invalid path values
+- **범위 안 릴리즈 노트**: [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+- **package.json 변화**
+  - `dependencies.path-to-regexp`: `"0.1.10"` → `"0.1.12"`
+
+</details>
+
 | 축 | 판정 근거 | 수집한 범위 |
 |---|---|---|
-| 📦 변경 내용 | 판정에 직접 쓰지 않음 (LLM 해석 참고) | 파일 2개 변경 (추가 0, 삭제 0), 타입 선언이 없어 API 비교 안 함, package.json 1건, diff 발췌 312자 (파일 1개, LLM에 1개 전달) |
+| 📦 변경 내용 | 판정에 직접 쓰지 않음 (LLM 해석 참고) | 파일 2개 변경 (추가 0, 삭제 0), 타입 선언이 없어 API 비교 안 함, package.json 1건, LLM 변경 요약 3개 |
 | 🛡️ 알려진 이슈 | 없음 | OSV ID 0개 (상세 0개 조회), 해소 0, upstream 이슈 후보 10개 (확정 아님), 범위 안 릴리즈 노트 1개, deprecated 아님 |
 | 🎯 우리 코드 | 없음 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 0개 |
 
@@ -148,8 +174,6 @@ flowchart LR
 
 **근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 수집됨
 
-- **package.json 변화**
-  - `dependencies.path-to-regexp`: `"0.1.10"` → `"0.1.12"`
 - **참조 지점 2개**
   - `src/routes.ts:1` `express`
   - `src/server.ts:1` `express`
@@ -167,32 +191,24 @@ flowchart LR
   - [#6381 Cannot get route-params from nested router](https://github.com/expressjs/express/issues/6381) (closed)
   - [#6517 Form data is returned in as strings, not in correct TS types](https://github.com/expressjs/express/issues/6517) (closed)
   - [#6275 Express.js 4.21.2 application runs twice on localhost](https://github.com/expressjs/express/issues/6275) (closed)
-- diff 발췌 312자 수집, 생략 0개 파일, LLM에는 1개 파일 전달 (프롬프트 예산)
+- diff 발췌 0자 수집, 생략 0개 파일, LLM에는 0개 파일 전달 (프롬프트 예산)
 
 ### LLM 해석
 
-**한 줄 요약**: express 4.21.1에서 4.21.2로의 패치 업그레이드는 path-to-regexp 갱신이 핵심이며, 현재 사용 중인 단순 라우트 경로에는 영향을 줄 근거가 없습니다.
-
-#### 변경 요약
-
-- 의존성 path-to-regexp가 0.1.10에서 0.1.12로 변경되었습니다 (4.21.2).
-- path-to-regexp 0.1.11에서 잘못된 경로 값에 대해 에러를 던지도록 바뀌었고, 0.1.12에서 백트래킹 보호가 수정되었습니다 (4.21.2).
-- package.json에 funding 필드가 추가되었고 History.md에 CVE-2024-47764 백포트가 기록되었습니다 (4.21.2).
-- 공개 API 변경은 없으며, OSV 기준으로 해결, 잔존, 신규 취약점 모두 0건입니다.
-
 #### 알려진 이슈
 
-- [#6977 Update transitive dependency qs to &gt;= 6.14.1 to address CVE-2025-15284](https://github.com/expressjs/express/issues/6977): 4.21.2가 의존하는 qs 6.14.1 미만 버전의 CVE-2025-15284 (bracket notation으로 arrayLimit 우회, 메모리 고갈 DoS) 보고입니다. 이번 업그레이드에서 qs는 바뀌지 않았으므로 새로 생기는 위험은 아니며, 제공된 OSV 결과에도 잡히지 않았습니다. v4.22.2의 4.22.2에서 qs@\~6.15.1로 올라갑니다.
-- [#7490 Bug: Minimal reproduction for router.use() sub-app prototype corruption (#7427)](https://github.com/expressjs/express/issues/7490): router.use()로 express() 서브앱을 마운트할 때 req/res 프로토타입이 복원되지 않는 버그 보고입니다. 제공된 사용처 스니펫에는 서브앱을 router.use()로 마운트하는 코드가 보이지 않아 해당 가능성은 낮지만, 스니펫 밖 코드는 확인되지 않았습니다.
+- [#6977 Update transitive dependency qs to &gt;= 6.14.1 to address CVE-2025-15284](https://github.com/expressjs/express/issues/6977): express@4.21.2가 qs 6.14.1 미만에 의존해서 CVE-2025-15284(bracket 표기로 arrayLimit 우회)에 노출된다는 이슈입니다. 이번 증거의 vulnerabilities에는 잡히지 않았으므로 후보로만 봐야 합니다. req.query를 파싱하는 모든 앱이 대상이고, v4.22.2에 따르면 4.22.2에서 qs@\~6.15.1로 올라갔습니다.
+- [#7490 Bug: Minimal reproduction for router.use() sub-app prototype corruption (#7427)](https://github.com/expressjs/express/issues/7490): express() 서브앱을 router.use()로 마운트하면 req, res 프로토타입이 복원되지 않는다는 재현 이슈입니다. 본문 발췌에는 해당 버전이 나오지 않습니다. src/server.ts:1 스니펫에도 서브앱을 Router에 마운트하는 코드는 보이지 않습니다.
+- [#6275 Express.js 4.21.2 application runs twice on localhost](https://github.com/expressjs/express/issues/6275): 4.21.2에서 localhost 접속 시 앱이 두 번 실행된다는 닫힌 이슈입니다. 발췌에서는 원인이 확인되지 않았고, 우리 코드와 연결되는 근거도 없습니다.
 
 #### 우리 코드 영향
 
-- `src/routes.ts:1`: Router()와 '/health' 고정 경로만 사용하므로 path-to-regexp의 잘못된 경로 에러나 백트래킹 수정의 영향을 받을 요소가 없습니다.
-- `src/server.ts:1`: '/:id'는 표준 단일 파라미터 경로로 path-to-regexp 0.1.11의 유효성 검사를 통과하는 형태입니다. express()와 Router() 생성 방식도 API 변경이 없어 그대로 동작할 것으로 판단됩니다.
+- `src/routes.ts:1`: '/health'는 파라미터가 없는 정적 문자열 경로입니다. 유효하지 않은 경로 값 오류나 백트래킹 보호 수정에 걸릴 근거가 증거에 없습니다.
+- `src/server.ts:1`: '/:id'는 파라미터가 하나뿐인 일반 경로라 이번 변경으로 오류가 날 근거가 증거에 없습니다. 다만 스니펫 5행과 그 이후의 다른 라우트 정의는 보이지 않아 확인하지 못했습니다.
 
 #### 권장 조치
 
-이 PR은 그대로 병합해도 됩니다. 다만 4.21.2는 배포 후 721일이 지난 버전이므로 별도 작업으로 4.22.x 재지정을 검토하시기 바랍니다. 4.22.0은 쿼리 파서 관련 잘못된 breaking change가 있었으므로 (v4.22.1) 건너뛰고, qs 갱신이 포함된 4.22.2 이상 (v4.22.2)을 후보로 삼되 OSV 결과와 req.query 배열 파싱 동작을 직접 확인한 뒤 올리시기 바랍니다.
+변경 파일이 History.md와 package.json뿐이라 express 자체 코드는 바뀌지 않았습니다. 우리 경로('/health', '/:id')는 단순한 형태라 그대로 병합해도 된다고 판단합니다. 같은 파일에 보이지 않은 라우트가 있다면 앱을 한 번 기동해 라우트 등록 시 오류가 나지 않는지만 확인하시면 됩니다. #6977의 qs 문제 때문에 4.22.x로 올리는 것을 검토하신다면 4.22.0은 건너뛰셔야 합니다. 4.22.0에 extended query parser 관련 잘못된 breaking change가 있었고 4.22.1에서 되돌려졌습니다(4.22.0, v4.22.1). 4.22.2는 req.query 배열 상한이 1000으로 바뀌므로(v4.22.2) 그 영향도 확인하셔야 합니다. 이후 버전별 OSV 집계는 증거에 없어서 어느 버전이 안전한지는 판단할 수 없습니다.
 
 </details>
 
@@ -208,4 +224,4 @@ flowchart LR
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 97ea855..34a6630, 분석 2026-11-26 23:31 UTC</sub>
+<sub>bumplens, model: claude, package-lock.json, 97ea855..34a6630, 분석 2026-11-27 02:19 UTC</sub>

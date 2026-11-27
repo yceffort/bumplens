@@ -78,7 +78,7 @@ const input = (bumps: Bump[]) => ({
 const answer = JSON.stringify({
   verdict: 'safe',
   headline: 'h',
-  diffSummary: ['s'],
+  changes: [],
   knownIssues: [],
   impact: [{ref: 'U1', note: 'uses removedFn'}],
   recommendation: 'r',

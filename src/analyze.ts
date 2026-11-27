@@ -30,6 +30,8 @@ export interface PackageReport {
   refs: EvidenceRef[]
   /** Diff excerpts the LLM was given; the collected ones can be more when the prompt was trimmed. */
   promptExcerpts: number
+  /** Of those, how many were cut to fit. */
+  promptExcerptsCut?: number
 }
 
 export interface Report {
@@ -78,7 +80,10 @@ async function analyzePackage(
 ): Promise<PackageReport> {
   const evidence = await collectEvidence(bump, opts.ctx)
   const floor = floorFor(evidence)
-  const {system, user, refs, excerpts} = buildPrompt(evidence, opts.language)
+  const {system, user, refs, excerpts, excerptsCut} = buildPrompt(
+    evidence,
+    opts.language,
+  )
   let llm: LlmResult | undefined
   let llmError: string | undefined
   if (opts.provider) {
@@ -98,6 +103,10 @@ async function analyzePackage(
         evidence.warnings.push(
           `dropped ${parsed.dropped} LLM references that are not in the evidence`,
         )
+      if (parsed.unsupported > 0)
+        evidence.warnings.push(
+          `dropped ${parsed.unsupported} LLM changes without evidence of a change`,
+        )
     } catch (error) {
       llmError = error instanceof Error ? error.message : String(error)
     }
@@ -114,6 +123,7 @@ async function analyzePackage(
     ...(llmError ? {llmError} : {}),
     refs: [...refs.values()],
     promptExcerpts: excerpts,
+    promptExcerptsCut: excerptsCut,
   }
 }
 

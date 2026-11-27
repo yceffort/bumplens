@@ -8,6 +8,8 @@ export interface Release {
   url: string
   publishedAt?: string
   body: string
+  /** The body was longer than `RELEASE_BODY_CHARS` and was cut. */
+  truncated?: boolean
 }
 
 export interface IssueRef {
@@ -36,7 +38,7 @@ const GITHUB_API = 'https://api.github.com'
 const RELEASE_PAGES = 3
 const MAX_ISSUES = 10
 const ISSUE_BODY_CHARS = 500
-const RELEASE_BODY_CHARS = 2000
+const RELEASE_BODY_CHARS = 8000
 
 export function parseGithubRepo(
   repository: string | undefined,
@@ -179,6 +181,9 @@ export async function fetchUpstream(opts: {
         url: raw.html_url,
         ...(raw.published_at ? {publishedAt: raw.published_at} : {}),
         body: (raw.body ?? '').slice(0, RELEASE_BODY_CHARS),
+        ...((raw.body ?? '').length > RELEASE_BODY_CHARS
+          ? {truncated: true}
+          : {}),
       })
     }
     releases.sort((a, b) => semver.compare(a.version, b.version))

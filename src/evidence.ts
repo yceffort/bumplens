@@ -1,7 +1,10 @@
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 
+import semver from 'semver'
+
 import {type ApiDiff, diffApi} from './diff/api.ts'
+import {type ChangelogRange, readChangelog} from './diff/changelog.ts'
 import {type FileDiff, diffFiles} from './diff/files.ts'
 import {type ManifestChange, diffManifest} from './diff/manifest.ts'
 import {type UpstreamResult, fetchUpstream} from './issues/github.ts'
@@ -27,6 +30,8 @@ export interface PackageEvidence {
   registry: RegistryEvidence
   tarball: {status: EvidenceStatus; error?: string}
   manifest: ManifestChange[]
+  /** Entries for the versions in the range, read from the changelog the newer version ships. */
+  changelog: ChangelogRange
   files: FileDiff
   api: {status: EvidenceStatus; diffs: ApiDiff[]}
   usage: Usage
@@ -143,6 +148,12 @@ export async function collectEvidence(
 
     let tarball: PackageEvidence['tarball'] = {status: 'ok'}
     let manifest: ManifestChange[] = []
+    let changelog: ChangelogRange = {
+      status: 'failed',
+      versions: [],
+      entries: [],
+      truncated: false,
+    }
     let files = failedFiles
     let api: PackageEvidence['api'] = {status: 'failed', diffs: []}
     try {
@@ -159,6 +170,12 @@ export async function collectEvidence(
         (r) => (r as PromiseFulfilledResult<string>).value,
       ) as [string, string]
       manifest = diffManifest(readManifest(dirA), readManifest(dirB))
+      try {
+        // The newer of the two versions is the one whose changelog covers the range.
+        changelog = readChangelog(semver.gt(to, from) ? dirB : dirA, from, to)
+      } catch (error) {
+        warnings.push(`changelog failed: ${message(error)}`)
+      }
       try {
         files = await diffFiles(dirA, dirB, {
           budgetChars: ctx.diffBudget,
@@ -221,6 +238,7 @@ export async function collectEvidence(
       registry,
       tarball,
       manifest,
+      changelog,
       files,
       api,
       usage,

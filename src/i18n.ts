@@ -1,3 +1,5 @@
+import type {FileCategory} from './diff/files.ts'
+import type {ChangeKind} from './llm/parse.ts'
 import type {BumpKind, EvidenceStatus} from './types.ts'
 import type {BlockedSource, FloorReason, Verdict} from './verdict.ts'
 
@@ -40,8 +42,35 @@ export type VulnGroup = 'introduced' | 'remaining' | 'resolved'
 export interface Messages {
   title: string
   noChanges: string
-  headers: [string, string, string, string, string, string]
+  headers: [string, string, string, string, string, string, string]
   evidenceOk: string
+  whatChanged: (versions: string) => string
+  changeKind: Record<ChangeKind, string>
+  breakingTitle: string
+  ourApi: string
+  notesOnly: string
+  evidence: string
+  noLlmChanges: string
+  llmChangesFailed: string
+  llmChangesNone: string
+  sourcesTitle: string
+  changelogTitle: (file: string, versions: string) => string
+  moreEntries: (count: number, truncated: boolean) => string
+  changelogNone: string
+  changelogUnparsed: (file: string) => string
+  changelogFailed: string
+  cut: string
+  codeFilesTitle: string
+  bundleFilesTitle: string
+  fileChange: Record<'added' | 'removed' | 'modified', string>
+  lines: (count: number) => string
+  otherFiles: (list: string) => string
+  category: Record<FileCategory, string>
+  codeFilesChanged: (count: number) => string
+  llmExcerpts: (given: number, cut: number) => string
+  llmChangeCount: (count: number) => string
+  partialDiff: string
+  compactChangesNote: string
   direct: string
   transitive: string
   kind: Record<BumpKind, string>
@@ -85,7 +114,7 @@ export interface Messages {
   apiNoChanges: string
   apiNoTypes: string
   manifestScope: (count: number) => string
-  excerptScope: (chars: number, files: number, toLlm?: number) => string
+  excerptScope: (chars: number, files: number) => string
   osvScope: (total: number, detailed: number, resolved: number) => string
   issuesScope: (count: number) => string
   releasesScope: (count: number) => string
@@ -198,8 +227,56 @@ export interface Messages {
 const ko: Messages = {
   title: 'bumplens 의존성 변경 분석',
   noChanges: '의존성 버전 변경이 없습니다.',
-  headers: ['패키지', '버전', '구분', '판정', '사유', '근거 수집'],
+  headers: ['패키지', '버전', '구분', '주요 변경', '판정', '사유', '근거 수집'],
   evidenceOk: '모두 수집됨',
+  whatChanged: (versions) => `무엇이 바뀌었나 (${versions})`,
+  changeKind: {
+    behavior: '동작 변경',
+    feature: '새 기능',
+    fix: '버그 수정',
+    internal: '내부 변경',
+  },
+  breakingTitle: '⚠️ 깨질 수 있는 변경',
+  ourApi: '우리 코드가 쓰는 API',
+  notesOnly: '릴리즈 노트 기준',
+  evidence: '근거',
+  noLlmChanges:
+    'LLM 변경 요약 중 근거 검증을 통과한 항목이 없어, 수집한 변경 근거를 그대로 보여 줍니다. 변경이 없다는 뜻이 아닙니다.',
+  llmChangesFailed: 'LLM 분석이 실패해 수집한 변경 근거를 그대로 보여 줍니다.',
+  llmChangesNone: 'LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.',
+  sourcesTitle: '변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)',
+  changelogTitle: (file, versions) => `${file}의 ${versions} 항목`,
+  moreEntries: (count, truncated) =>
+    count > 0
+      ? `외 ${count}개${truncated ? ', 상한을 넘어 일부 생략' : ''}`
+      : '상한을 넘어 일부 생략',
+  changelogNone: '배포본에 CHANGELOG가 없습니다.',
+  changelogUnparsed: (file) =>
+    `${file}가 있지만 범위 안 버전 절을 읽지 못했습니다. 변경이 없다는 뜻이 아닙니다.`,
+  changelogFailed: 'CHANGELOG를 읽지 못했습니다.',
+  cut: '(본문 일부 잘림)',
+  codeFilesTitle: '바뀐 코드 파일',
+  bundleFilesTitle: '바뀐 번들 파일 (번들 밖 코드 변경 없음)',
+  fileChange: {added: '추가', removed: '삭제', modified: '수정'},
+  lines: (count) => `${count}줄`,
+  otherFiles: (list) => `그 밖에 바뀐 파일: ${list}`,
+  category: {
+    code: '코드',
+    bundle: '번들',
+    types: '타입',
+    changelog: 'CHANGELOG',
+    docs: '문서',
+    test: '테스트',
+    manifest: 'package.json',
+    other: '기타',
+  },
+  codeFilesChanged: (count) => `코드 ${count}개 파일 변경`,
+  llmExcerpts: (given, cut) =>
+    `LLM에 diff 발췌 ${given}개 전달${cut > 0 ? ` (일부만 ${cut}개)` : ''}`,
+  llmChangeCount: (count) => `LLM 변경 요약 ${count}개`,
+  partialDiff: '(일부만 봄)',
+  compactChangesNote:
+    '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
   direct: '직접',
   transitive: '전이',
   kind: {
@@ -284,8 +361,8 @@ const ko: Messages = {
   apiNoChanges: '공개 API 변경 없음',
   apiNoTypes: '타입 선언이 없어 API 비교 안 함',
   manifestScope: (count) => `package.json ${count}건`,
-  excerptScope: (chars, files, toLlm) =>
-    `diff 발췌 ${chars.toLocaleString('ko-KR')}자 (파일 ${files}개${toLlm === undefined ? '' : `, LLM에 ${toLlm}개 전달`})`,
+  excerptScope: (chars, files) =>
+    `diff 발췌 ${chars.toLocaleString('ko-KR')}자 수집 (파일 ${files}개)`,
   osvScope: (total, detailed, resolved) =>
     `OSV ID ${total}개 (상세 ${detailed}개 조회), 해소 ${resolved}`,
   issuesScope: (count) => `upstream 이슈 후보 ${count}개 (확정 아님)`,
@@ -431,8 +508,68 @@ const ko: Messages = {
 const en: Messages = {
   title: 'bumplens dependency change analysis',
   noChanges: 'No dependency version changes.',
-  headers: ['Package', 'Version', 'Type', 'Verdict', 'Reason', 'Evidence'],
+  headers: [
+    'Package',
+    'Version',
+    'Type',
+    'Main changes',
+    'Verdict',
+    'Reason',
+    'Evidence',
+  ],
   evidenceOk: 'all collected',
+  whatChanged: (versions) => `What changed (${versions})`,
+  changeKind: {
+    behavior: 'behavior change',
+    feature: 'new feature',
+    fix: 'bug fix',
+    internal: 'internal change',
+  },
+  breakingTitle: '⚠️ May break existing code',
+  ourApi: 'an API our code uses',
+  notesOnly: 'per the release notes',
+  evidence: 'Evidence',
+  noLlmChanges:
+    'No change in the LLM summary passed the evidence check, so the collected change evidence is shown as is. This does not mean nothing changed.',
+  llmChangesFailed:
+    'The LLM analysis failed, so the collected change evidence is shown as is.',
+  llmChangesNone:
+    'No LLM is configured, so the collected change evidence is shown as is.',
+  sourcesTitle:
+    'Change evidence (changelog, release notes, changed files, package.json)',
+  changelogTitle: (file, versions) => `${file} entries for ${versions}`,
+  moreEntries: (count, truncated) =>
+    count > 0
+      ? `${count} more${truncated ? ', some left out over the cap' : ''}`
+      : 'some left out over the cap',
+  changelogNone: 'The package ships no changelog.',
+  changelogUnparsed: (file) =>
+    `${file} is there, but no version section in the range could be read. This does not mean nothing changed.`,
+  changelogFailed: 'The changelog could not be read.',
+  cut: '(body cut)',
+  codeFilesTitle: 'Changed code files',
+  bundleFilesTitle: 'Changed bundle files (no code outside bundles changed)',
+  fileChange: {added: 'added', removed: 'removed', modified: 'modified'},
+  lines: (count) => n(count, 'line'),
+  otherFiles: (list) => `Other changed files: ${list}`,
+  category: {
+    code: 'code',
+    bundle: 'bundle',
+    types: 'types',
+    changelog: 'changelog',
+    docs: 'docs',
+    test: 'tests',
+    manifest: 'package.json',
+    other: 'other',
+  },
+  codeFilesChanged: (count) => `${n(count, 'code file')} changed`,
+  llmExcerpts: (given, cut) =>
+    `${n(given, 'diff excerpt')} given to the LLM${cut > 0 ? ` (${cut} in part)` : ''}`,
+  llmChangeCount: (count) =>
+    n(count, 'change', 'changes') + ' in the LLM summary',
+  partialDiff: '(partly seen)',
+  compactChangesNote:
+    'Shown as the shorter list of collected evidence to fit the comment.',
   direct: 'direct',
   transitive: 'transitive',
   kind: {
@@ -528,8 +665,8 @@ const en: Messages = {
   apiNoChanges: 'no public API changes',
   apiNoTypes: 'no type declarations, so the API was not compared',
   manifestScope: (count) => n(count, 'package.json change'),
-  excerptScope: (chars, files, toLlm) =>
-    `diff excerpts ${chars.toLocaleString('en-US')} chars (${n(files, 'file')}${toLlm === undefined ? '' : `, ${toLlm} given to the LLM`})`,
+  excerptScope: (chars, files) =>
+    `diff excerpts ${chars.toLocaleString('en-US')} chars collected (${n(files, 'file')})`,
   osvScope: (total, detailed, resolved) =>
     `${n(total, 'OSV id')} (${detailed} with details), ${resolved} resolved`,
   issuesScope: (count) =>

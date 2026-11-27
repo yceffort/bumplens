@@ -39,20 +39,38 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 > [!WARNING]
 > **Some changes have items a person should review.** Analyzed 2: 🟡 review 1, ✅ safe 1. Vulnerabilities overall: 1 resolved, 0 introduced, 1 remaining.
 >
-> - `path-to-regexp` 0.1.10 → 0.1.12, 🟡 review: still affected by GHSA-37ch-88jc-xwx2 (deterministic rule). Security change: 1 resolved, 0 introduced, 1 remaining. Lowest later version with no OSV match: `0.1.13` (7 of 7 later stable versions looked up, compatibility not checked).
+> - `path-to-regexp` 0.1.10 → 0.1.12, 🟡 review: still affected by GHSA-37ch-88jc-xwx2 (deterministic rule). Security change: 1 resolved, 0 introduced, 1 remaining. Lowest later version with no OSV match: `0.1.13` (7 of 7 later stable versions looked up, compatibility not checked). Main changes: path-to-regexp 0.1.12 tightens the backtracking guard for route parameters, which addresses a ReDoS but, per its releas….
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
-| Package | Version | Type | Verdict | Reason | Evidence |
-|---|---|---|---|---|---|
-| `path-to-regexp` | 0.1.10 → 0.1.12 | transitive, patch | 🟡 review | 1 remaining vulnerabilities | all collected |
-| `express` | 4.21.1 → 4.21.2 | direct, patch | ✅ safe | - | all collected |
+| Package | Version | Type | Main changes | Verdict | Reason | Evidence |
+|---|---|---|---|---|---|---|
+| `path-to-regexp` | 0.1.10 → 0.1.12 | transitive, patch | path-to-regexp 0.1.12 tightens the backtracking guard for route parameters, which addresses a ReDoS but, per its releas… | 🟡 review | 1 remaining vulnerabilities | all collected |
+| `express` | 4.21.1 → 4.21.2 | direct, patch | Express 4.21.2 only bumps path-to-regexp from 0.1.10 to 0.1.12, which the changelog says now throws on invalid route pa… | ✅ safe | - | all collected |
 
 <details><summary><b>path-to-regexp</b> 0.1.10 → 0.1.12: 🟡 review, 1 remaining vulnerabilities</summary>
 
+### What changed (0.1.10 → 0.1.12)
+
+**In one line**: path-to-regexp 0.1.12 tightens the backtracking guard for route parameters, which addresses a ReDoS but, per its release notes, rejects some previously valid paths, and 0.1.11 adds an explicit TypeError for path inputs that are not strings.
+
+#### ⚠️ May break existing code
+
+- Before, the backtrack guard for a parameter not preceded by a slash or dot was reset on each match to only the literal text since the previous match. Now that text accumulates across consecutive matches (escaped characters and literal dots advance pos explicitly) and resets only after a slash or format prefix. v0.1.12 states this improves backtracking protection and will break some previously valid paths. The excerpt does not show how backtrack is embedded in the final regex. _(behavior change)_ Evidence: `index.js:65-97`, [v0.1.12](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.12), [GHSA-rhx6-c78j-4q9w](https://osv.dev/vulnerability/GHSA-rhx6-c78j-4q9w)
+- Before, a path that was not an array or RegExp went straight to path.replace, so non-strings failed with a generic TypeError, while objects with a replace method (such as String wrapper objects) were still processed. Now any path whose typeof is not 'string' throws TypeError('path must be a string, array of strings, or regular expression'). This applies only when route paths are passed as non-primitive or non-string values. _(behavior change)_ Evidence: `index.js:65-97`, [v0.1.11](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.11)
+
+<details><summary>Change evidence (changelog, release notes, changed files, package.json)</summary>
+
+- The package ships no changelog.
+- **Release notes in range**: [v0.1.11](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.11), [v0.1.12](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.12)
+- **Changed code files**
+  - `index.js` (modified, 12 lines)
+
+</details>
+
 | Area | Verdict signals | What was collected |
 |---|---|---|
-| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 2 files changed (0 added, 0 removed), no type declarations, so the API was not compared, diff excerpts 1,022 chars (1 file, 1 given to the LLM) |
+| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 2 files changed (0 added, 0 removed), code 1, no type declarations, so the API was not compared, diff excerpts 1,022 chars collected (1 file), 1 diff excerpt given to the LLM, 2 changes in the LLM summary |
 | 🛡️ Known issues | 🟡 1 remaining vulnerabilities | 2 OSV ids (2 with details), 1 resolved, 7 of 7 later versions looked up, lowest without a match `0.1.13`, 0 upstream issue candidates (unconfirmed), 2 release notes in range, not deprecated |
 | 🎯 Our code | transitive, so usage is not scanned | shortest dependency path: root (.) → `express@4.21.2` → `path-to-regexp@0.1.12` |
 
@@ -107,32 +125,44 @@ flowchart LR
 
 ### LLM interpretation
 
-**In one line**: Patch bump of transitive path-to-regexp (via express@4.21.2) fixes one HIGH ReDoS but leaves another HIGH ReDoS unresolved and intentionally rejects some previously valid route paths; usage scanning was disabled, so our routes were not checked.
-
-#### Changes
-
-- 0.1.11 adds a TypeError when the path is not a string, an array of strings, or a RegExp (v0.1.11).
-- 0.1.12 changes how index.js accumulates the backtrack string and tracks position, to improve backtracking protection; the release notes say this will break some previously valid paths (v0.1.12).
-- Resolves the HIGH ReDoS advisory CVE-2024-52798 (GHSA-rhx6-c78j-4q9w).
-- No public API changes detected and no manifest changes recorded.
-
-#### Known issues
-
-- [GHSA-37ch-88jc-xwx2](https://osv.dev/vulnerability/GHSA-37ch-88jc-xwx2): HIGH ReDoS via multiple route parameters (GHSA-37ch-88jc-xwx2, aliases CVE-2024-45296 and CVE-2026-4867) still matches 0.1.12, so this upgrade does not fully remove ReDoS exposure in express routing.
-- [v0.1.12](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.12): The stricter backtracking protection is documented as breaking some previously valid paths, so express route patterns that compiled under 0.1.10 may now behave differently or fail to match.
-- [v0.1.11](https://github.com/pillarjs/path-to-regexp/releases/tag/v0.1.11): Passing a non-string, non-array, non-RegExp path now throws a TypeError instead of being coerced, which can surface as a startup crash if any route is registered with an unexpected value.
-
 #### Recommendation
 
-Take the upgrade, since it closes GHSA-rhx6-c78j-4q9w and is no worse than 0.1.10 on GHSA-37ch-88jc-xwx2, but have someone run the app's route and integration tests first. Specifically, check route patterns that use several parameters, optional segments, or custom capture groups against v0.1.12, and confirm no route is registered with a non-string value (v0.1.11). Because usage analysis was disabled, these checks are not covered by the evidence. Separately, evaluate retargeting to 0.1.13, the lowest later version with zero OSV matches; t…
+Usage scanning was disabled, so no call sites could be checked. This package arrives transitively through express@4.21.2, so review our Express route strings for segments with several parameters or parameters that follow literal text without a slash or dot (for example '/:a-:b'), and run the routing tests to confirm those routes still match. The upgrade resolves GHSA-rhx6-c78j-4q9w, but GHSA-37ch-88jc-xwx2 remains at 0.1.12. OSV: 0.1.13 reports 0.1.13 with zero OSV matches, which makes it a candidate to retarget to, though it is not ver…
 
 </details>
 
 <details><summary><b>express</b> 4.21.1 → 4.21.2: ✅ safe</summary>
 
+### What changed (4.21.1 → 4.21.2)
+
+**In one line**: Express 4.21.2 only bumps path-to-regexp from 0.1.10 to 0.1.12, which the changelog says now throws on invalid route path values and fixes its backtracking protection; Express's own code is unchanged.
+
+#### ⚠️ May break existing code
+
+- Before, express 4.21.1 used path-to-regexp 0.1.10. Express 4.21.2 pins 0.1.12, and the changelog says that from 0.1.11 on it throws an error on invalid path values. This happens at route registration (app or Router methods) when a path string is malformed. The notes do not say which values count as invalid, and the evidence has no diff of path-to-regexp. _(behavior change)_ Evidence: `package.json dependencies.path-to-regexp`, History.md 4.21.2, [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+
+#### bug fix
+
+- The 0.1.12 entry says path-to-regexp's backtracking protection was fixed, so the protection in 0.1.10 was flawed. This applies at runtime when request paths are matched against compiled route patterns. The notes do not say which patterns were affected or whether any generated route regex changes, and the evidence has no path-to-regexp diff. Evidence: `package.json dependencies.path-to-regexp`, History.md 4.21.2, [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+
+#### internal change
+
+- The release notes say a funding field was added to the manifest, but the manifest comparison only lists the path-to-regexp change. The changed-file list shows only the changelog and manifest files were modified, so Express's own library code is the same in both versions. This has no runtime effect. Evidence: [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2), `package.json dependencies.path-to-regexp`
+
+<details><summary>Change evidence (changelog, release notes, changed files, package.json)</summary>
+
+- **`History.md` entries for 4.21.2**
+  - 4.21.2: deps: path-to-regexp@0.1.12; Fix backtracking protection
+  - 4.21.2: deps: path-to-regexp@0.1.11; Throws an error on invalid path values
+- **Release notes in range**: [4.21.2](https://github.com/expressjs/express/releases/tag/4.21.2)
+- **package.json changes**
+  - `dependencies.path-to-regexp`: `"0.1.10"` → `"0.1.12"`
+
+</details>
+
 | Area | Verdict signals | What was collected |
 |---|---|---|
-| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 2 files changed (0 added, 0 removed), no type declarations, so the API was not compared, 1 package.json change, diff excerpts 312 chars (1 file, 1 given to the LLM) |
+| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 2 files changed (0 added, 0 removed), no type declarations, so the API was not compared, 1 package.json change, 3 changes in the LLM summary |
 | 🛡️ Known issues | none | 0 OSV ids (0 with details), 0 resolved, 10 upstream issue candidates (unconfirmed), 1 release note in range, not deprecated |
 | 🎯 Our code | none | 2 references (2 files), 0 use a changed declaration |
 
@@ -144,8 +174,6 @@ The deterministic rules found nothing to check.
 
 **Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
 
-- **package.json changes**
-  - `dependencies.path-to-regexp`: `"0.1.10"` → `"0.1.12"`
 - **2 references**
   - `src/routes.ts:1` `express`
   - `src/server.ts:1` `express`
@@ -163,32 +191,24 @@ The deterministic rules found nothing to check.
   - [#6381 Cannot get route-params from nested router](https://github.com/expressjs/express/issues/6381) (closed)
   - [#6517 Form data is returned in as strings, not in correct TS types](https://github.com/expressjs/express/issues/6517) (closed)
   - [#6275 Express.js 4.21.2 application runs twice on localhost](https://github.com/expressjs/express/issues/6275) (closed)
-- diff excerpts 312 chars collected, 0 files omitted, 1 file given to the LLM (prompt budget)
+- diff excerpts 0 chars collected, 0 files omitted, 0 files given to the LLM (prompt budget)
 
 ### LLM interpretation
 
-**In one line**: This patch release only bumps path-to-regexp from 0.1.10 to 0.1.12 and adds a funding field, with no public API changes, and the simple routes in our code are not affected.
-
-#### Changes
-
-- path-to-regexp dependency bumped from 0.1.10 to 0.1.12 (4.21.2, History.md excerpt): fixes backtracking protection and now throws an error on invalid path values.
-- Funding field added to package.json (4.21.2).
-- No exported API changes detected for the express specifier.
-- No OSV vulnerabilities resolved, remaining or introduced by this change according to the evidence.
-
 #### Known issues
 
-- [#6977 Update transitive dependency qs to &gt;= 6.14.1 to address CVE-2025-15284](https://github.com/expressjs/express/issues/6977): Reports that the qs version used by express@4.21.2 is affected by CVE-2025-15284 (arrayLimit bypass that can cause DoS through memory exhaustion). This upgrade does not change qs, so the exposure would be the same on 4.21.1 and 4.21.2. The evidence's OSV data lists no remaining vulnerability, so treat this as unconfirmed. v4.22.2 shows that 4.22.2 moves to qs@\~6.15.1.
-- [#7490 Bug: Minimal reproduction for router.use() sub-app prototype corruption (#7427)](https://github.com/expressjs/express/issues/7490): Prototype corruption when an express() sub-app is mounted with router.use(). Our snippets do not show a sub-app mounted on a router, and the issue is closed as a duplicate, so it is unlikely to apply.
+- [#6977 Update transitive dependency qs to &gt;= 6.14.1 to address CVE-2025-15284](https://github.com/expressjs/express/issues/6977): Reports that express 4.21.2 (the target) still pulls in qs below 6.14.1. That qs range lets bracket notation bypass arrayLimit and can exhaust memory. This bump does not touch qs, so it does not fix that. Express parses query strings by default, so it is relevant to our app. v4.22.2 shows 4.22.2 moves to qs@\~6.15.1. This is a search result, not a vulnerability confirmed by the evidence.
+- [#7490 Bug: Minimal reproduction for router.use() sub-app prototype corruption (#7427)](https://github.com/expressjs/express/issues/7490): Describes req/res prototypes not being restored when an express() sub-app is mounted with router.use(). The issue was closed as a duplicate and is not tied to this range. It only matters if we mount a sub-app on a Router, which the visible usage does not show.
+- [#6275 Express.js 4.21.2 application runs twice on localhost](https://github.com/expressjs/express/issues/6275): Reports an app running twice on localhost with ^4.21.2. It was closed with no confirmed defect in the evidence. Express's own code did not change in this range, so this bump is unlikely to be the cause.
 
 #### Impact on our code
 
-- `src/routes.ts:1`: Defines a static '/health' route on a Router. This is a valid path, so the new path-to-regexp validation that throws on invalid paths should not trigger here.
-- `src/server.ts:1`: Defines '/:id' on a Router. This is a standard named parameter, which stays valid under path-to-regexp 0.1.12, and the backtracking fix does not change matching for a single parameter.
+- `src/routes.ts:1`: Router().get('/health') uses a static path, which should not be an invalid path value under 0.1.12. The backtracking fix concerns parameter patterns, so matching for this route should not change. Only lines 3 to 5 are shown.
+- `src/server.ts:1`: users.get('/:id') uses a single named parameter, the standard 4.x syntax, so it should still register without throwing. Other routes in this file are not shown, and any unusual path strings there could now throw at startup.
 
 #### Recommendation
 
-Merge the upgrade to 4.21.2. As a separate follow-up, consider retargeting to a later 4.22.x release such as 4.22.2 (v4.22.2), which updates qs to address the concern in #6977. Skip 4.22.0 because it included an erroneous breaking change to the extended query parser that was reverted in 4.22.1 (v4.22.1). Later versions are retarget candidates only and have not been verified as compatible here.
+Accept 4.21.2. It only changes the path-to-regexp pin, and the visible routes ('/health', '/:id') use standard syntax. Boot the app or run the test suite once, because any invalid route path would now throw when routes are registered. Separately, #6977 says 4.21.2 still depends on qs below 6.14.1, and v4.22.2 shows 4.22.2 moves to qs@\~6.15.1. That makes 4.22.2 or later a retarget candidate, not a verified one: v4.22.2 also changes req.query array limits (up to 1000 items), so it needs its own review. Skip 4…
 
 </details>
 
@@ -204,4 +224,4 @@ Merge the upgrade to 4.21.2. As a separate follow-up, consider retargeting to a 
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 97ea855..34a6630, analyzed 2026-11-26 23:31 UTC</sub>
+<sub>bumplens, model: claude, package-lock.json, 97ea855..34a6630, analyzed 2026-11-27 02:19 UTC</sub>

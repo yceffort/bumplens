@@ -34,19 +34,85 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 > [!CAUTION]
 > **Some changes are risky and need a look before merging.** Analyzed 1: 🔴 risky 1.
 >
-> - `axios` 1.11.0 → 1.12.0, 🔴 risky: introduces GHSA-4hqw-qxg8-jxx2 and 3 more (deterministic rule). Security change: 1 resolved, 1 introduced, 31 remaining. Lowest later version with no OSV match: `1.20.0` (22 of 22 later stable versions looked up, compatibility not checked).
+> - `axios` 1.11.0 → 1.12.0, 🔴 risky: introduces GHSA-4hqw-qxg8-jxx2 and 3 more (deterministic rule). Security change: 1 resolved, 1 introduced, 31 remaining. Lowest later version with no OSV match: `1.20.0` (22 of 22 later stable versions looked up, compatibility not checked). Main changes: axios 1.12.0 reworks AxiosError (cause now typed unknown and attached non-enumerably, low-level error codes copied into….
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
-| Package | Version | Type | Verdict | Reason | Evidence |
-|---|---|---|---|---|---|
-| `axios` | 1.11.0 → 1.12.0 | direct, minor | 🔴 risky | 1 new vulnerabilities and 3 more | all collected |
+| Package | Version | Type | Main changes | Verdict | Reason | Evidence |
+|---|---|---|---|---|---|---|
+| `axios` | 1.11.0 → 1.12.0 | direct, minor | axios 1.12.0 reworks AxiosError (cause now typed unknown and attached non-enumerably, low-level error codes copied into… | 🔴 risky | 1 new vulnerabilities and 3 more | all collected |
 
 <details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 risky, 1 new vulnerabilities and 3 more</summary>
 
+### What changed (1.11.0 → 1.12.0)
+
+**In one line**: axios 1.12.0 reworks AxiosError (cause now typed unknown and attached non-enumerably, low-level error codes copied into code), percent-encodes \[ and \] in params, changes non-browser FormData Content-Type handling, and enforces maxContentLength on Node data: URLs.
+
+#### ⚠️ May break existing code
+
+- Before, AxiosError.from assigned \`cause\` as an ordinary enumerable property, passed \`code\` through as given (even undefined) and copied \`error.name\` as is. Now \`cause\` is non-enumerable and is set only if not already present. \`code\` falls back to the wrapped error's own code (e.g. ECONNREFUSED) when none is passed, and message and name default to 'Error'. This applies at runtime wherever axios wraps a low-level error. Serializing or spreading the error no longer includes \`cause\`, and \`error.code\` can now be set where it was undefined. _(behavior change)_ Evidence: `lib/core/AxiosError.js:89-106`, CHANGELOG.md 1.12.0
+- In both the ESM and CJS type declarations, \`AxiosError.cause\` was typed \`Error\`. It is now \`unknown\`, and a new optional \`event?: BrowserProgressEvent\` member is declared. TypeScript code that reads \`error.cause.message\` or passes \`error.cause\` where an Error is expected stops compiling until it narrows the value (e.g. \`instanceof Error\`). This is type-level only and applies to both the import and require entry points. _(behavior change, an API our code uses)_ Evidence: `index.d.ts:355-554`, `index.d.cts:16-474`, `axios: AxiosError changed`, CHANGELOG.md 1.12.0
+- The default params encoder used to turn \`%5B\` and \`%5D\` back into literal \`\[\` and \`\]\`. Those two replacements are removed, so brackets in serialized params are now sent percent-encoded. This applies whenever \`params\` produce keys or values containing brackets with the default serializer (e.g. array or nested params). Servers, proxies or signature checks that compare the raw query string will see a different URL. _(behavior change)_ Evidence: `lib/helpers/buildURL.js:16-22`, CHANGELOG.md 1.12.0
+- Outside standard browser environments, FormData requests previously had Content-Type normalized to \`multipart/form-data\` (keeping extra tokens, a React Native fix) unless it was explicitly false. Now the config step only acts when \`data.getHeaders\` is a function (e.g. the form-data package), copying just \`content-type\` and \`content-length\` from it. FormData without getHeaders gets no normalization. This applies to non-browser requests through the shared config resolution, which the fetch adapter uses. GHSA-4hqw-qxg8-jxx2 targets this getHeaders path. _(behavior change)_ Evidence: `lib/helpers/resolveConfig.js:10-43`, `lib/adapters/fetch.js:8-25` (partly seen), CHANGELOG.md 1.12.0, [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2)
+- The Node http adapter used to decode \`data:\` URLs without any size check. Now, when \`maxContentLength\` is a non-negative number, it estimates the decoded size up front and rejects with AxiosError ERR\_BAD\_RESPONSE ('maxContentLength size of N exceeded') when the limit is exceeded. This only affects Node requests to data: URLs with such a cap. When the option is -1 or unset, the old path runs. This is the fix for GHSA-4hjh-wcwx-xvwj. _(bug fix)_ Evidence: `lib/adapters/http.js:25-256`, `lib/helpers/estimateDataURLDecodedBytes.js:1-73`, CHANGELOG.md 1.12.0, [GHSA-4hjh-wcwx-xvwj](https://osv.dev/vulnerability/GHSA-4hjh-wcwx-xvwj)
+
+#### behavior change
+
+- The browser XHR adapter's onerror always rejected with the message 'Network Error'. It now uses \`event.message\` when the error event carries one, falls back to 'Network Error' otherwise, and attaches the event as \`err.event\` (null if absent). The ERR\_NETWORK code is unchanged. Only code that matches the exact message text could see a difference, and only when the event has a message. _(an API our code uses)_ Evidence: `lib/adapters/xhr.js:104-121`, `axios: AxiosError changed`, CHANGELOG.md 1.12.0
+
+#### new feature
+
+- The fetch adapter used to bind to the global fetch, Request and Response, checked once at module load. It now reads them from the global object and accepts per-request overrides via \`env.fetch\`, \`env.Request\` and \`env.Response\`. Adapter lookup now receives the request config, so the fetch adapter is resolved through \`getFetch(config)\`. This applies when the fetch adapter is selected. The fetch adapter diff is truncated (1 of 2 hunks shown), so the resolution details are not fully visible. Evidence: `lib/adapters/fetch.js:8-25` (partly seen), `lib/adapters/adapters.js:1-57`, `lib/core/dispatchRequest.js:46-52`, `index.d.ts:355-554`, CHANGELOG.md 1.12.0
+- Default JSON response parsing called \`JSON.parse(data)\`. It now calls \`JSON.parse(data, this.parseReviver)\`, driven by a new \`parseReviver\` config option. When the option is not set, the reviver is undefined and parsing is unchanged. GHSA-3w6x-2g7m-8v23 is a remaining advisory against this option. Evidence: `lib/defaults/index.js:111-117`, `index.d.ts:355-554`, CHANGELOG.md 1.12.0, [GHSA-3w6x-2g7m-8v23](https://osv.dev/vulnerability/GHSA-3w6x-2g7m-8v23)
+- \`AxiosResponse\` gains a third type parameter \`H = {}\`, and \`headers\` becomes \`H &amp; RawAxiosResponseHeaders \| AxiosResponseHeaders\`, which lets callers declare custom response header types. This is type-level only. With the default \`H\`, the headers type is equivalent to the previous one. Evidence: `index.d.ts:355-554`, `index.d.cts:16-474`, CHANGELOG.md 1.12.0
+- package.json \`exports\` gains two subpaths, \`./dist/browser/axios.cjs\` and \`./dist/node/axios.cjs\`, exposing the CommonJS bundles for direct import. The change is additive: no existing export entry is reported as changed or removed. Evidence: `package.json exports["./dist/browser/axios.cjs"]`, `package.json exports["./dist/node/axios.cjs"]`, CHANGELOG.md 1.12.0
+
+#### bug fix
+
+- \`isCancel\` used to narrow its argument to \`Cancel\`. It is now generic and narrows to \`CanceledError&lt;T&gt;\`, and \`CanceledError\` declares \`readonly name: "CanceledError"\`. This is type-level only: code inside an \`isCancel\` branch now sees AxiosError members instead of only those of \`Cancel\`. Evidence: `index.d.ts:355-554`, CHANGELOG.md 1.12.0
+
+#### internal change
+
+- utils.merge now reads a \`skipUndefined\` flag from its call context. When the flag is set, undefined values are not copied into the result. Without it, merging behaves as before. The diff does not show which caller passes the flag. The rest of the hunk is whitespace. Evidence: `lib/utils.js:148-642`
+
+<details><summary>Change evidence (changelog, release notes, changed files, package.json)</summary>
+
+- **`CHANGELOG.md` entries for 1.12.0**
+  - 1.12.0 Bug Fixes: adding build artifacts
+  - 1.12.0 Bug Fixes: dont add dist on release
+  - 1.12.0 Bug Fixes: fetch-adapter: set correct Content-Type for Node FormData (#6998)
+  - 1.12.0 Bug Fixes: node: enforce maxContentLength for data: URLs (#7011)
+  - 1.12.0 Bug Fixes: package exports (#5627)
+  - 1.12.0 Bug Fixes: params: removing '\[' and '\]' from URL encode exclude characters (#3316) (#5715)
+  - 1.12.0 Bug Fixes: release pr run
+  - 1.12.0 Bug Fixes: types: change the type guard on isCancel (#5595)
+  - 1.12.0 Features: adapter: surface low‑level network error details; attach original error via cause (#6982)
+  - 1.12.0 Features: fetch: add fetch, Request, Response env config variables for the adapter; (#7003)
+  - 1.12.0 Features: support reviver on JSON.parse (#5926) , closes #5924
+  - 1.12.0 Features: types: extend AxiosResponse interface to include custom headers type (#6782)
+- **Release notes in range**: [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)
+- **Changed code files**
+  - `lib/adapters/fetch.js` (modified, 335 lines)
+  - `lib/helpers/estimateDataURLDecodedBytes.js` (added, 74 lines)
+  - `lib/helpers/resolveConfig.js` (modified, 22 lines)
+  - `lib/adapters/xhr.js` (modified, 19 lines)
+  - `lib/adapters/http.js` (modified, 18 lines)
+  - `lib/core/AxiosError.js` (modified, 13 lines)
+  - `lib/adapters/adapters.js` (modified, 10 lines)
+  - `lib/utils.js` (modified, 10 lines)
+  - `lib/helpers/buildURL.js` (modified, 4 lines)
+  - `lib/core/dispatchRequest.js` (modified, 2 lines)
+  - … +2
+- Other changed files: types 2, bundle 6, docs 1, other 6
+- **package.json changes**
+  - `exports["./dist/browser/axios.cjs"]`: - → `"./dist/browser/axios.cjs"`
+  - `exports["./dist/node/axios.cjs"]`: - → `"./dist/node/axios.cjs"`
+
+</details>
+
 | Area | Verdict signals | What was collected |
 |---|---|---|
-| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 29 files changed (1 added, 0 removed), API `axios` import: 25 changes, API `axios` require: 23 changes, 2 package.json changes, diff excerpts 53,423 chars (16 files, 0 given to the LLM) |
+| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 29 files changed (1 added, 0 removed), code 12, bundle 6, types 2, docs 1, other 6, API `axios` import: 25 changes, API `axios` require: 23 changes, 2 package.json changes, diff excerpts 25,142 chars collected (15 files), 15 diff excerpts given to the LLM (2 in part), 12 changes in the LLM summary |
 | 🛡️ Known issues | 🔴 1 new vulnerabilities, 🟡 31 remaining vulnerabilities | 33 OSV ids (10 with details), 1 resolved, 22 of 22 later versions looked up, lowest without a match `1.20.0`, 10 upstream issue candidates (unconfirmed), 1 release note in range, not deprecated |
 | 🎯 Our code | 🟡 used `AxiosError` changed, 🟡 used `default` changed | 1 reference (1 file), 1 use a changed declaration |
 
@@ -71,9 +137,6 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 
 **Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
 
-- **package.json changes**
-  - `exports["./dist/browser/axios.cjs"]`: - → `"./dist/browser/axios.cjs"`
-  - `exports["./dist/node/axios.cjs"]`: - → `"./dist/node/axios.cjs"`
 - **Public API changes** (`axios`, import, bundled)
   - ⚠️ `AxiosError` changed \[cause changed, event added\]
   - ⚠️ `default` changed (via AxiosError, AxiosRequestConfig, AxiosResponse, BrowserProgressEvent, CanceledError, isCancel)
@@ -141,38 +204,25 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
   - [#7023 Does CVE-2025-58754(Axios DoS via data: URL) affect the 0.x.x versions?](https://github.com/axios/axios/issues/7023) (closed)
   - [#7012 Snyk: Allocation of Resources Without Limits or Throttling](https://github.com/axios/axios/issues/7012) (closed)
   - [#10604 axios@1.14.1 and axios@0.30.4 are compromised](https://github.com/axios/axios/issues/10604) (closed)
-- diff excerpts 53,423 chars collected, 4 files omitted, 0 files given to the LLM (prompt budget)
+- diff excerpts 25,142 chars collected, 0 files omitted, 15 files given to the LLM (prompt budget)
 
 ### LLM interpretation
 
-**In one line**: Upgrading axios to 1.12.0 likely breaks our TypeScript build because AxiosError.cause widened from Error to unknown, and the target keeps 31 known advisories and introduces one new one.
-
-#### Changes
-
-- AxiosError.cause type changed from Error to unknown, and a new optional event property (BrowserProgressEvent) was added (AxiosError); the default export changed through these types (default, default).
-- BrowserProgressEvent was removed from the require-condition type namespace (BrowserProgressEvent); we do not use it.
-- Package exports gained explicit browser and node CJS entry points.
-- Release notes list fetch adapter fixes (correct Content-Type for Node FormData), a Node-side enforcement fix and build artifact changes (v1.12.0).
-- Fixes the HIGH severity data URL decoding DoS through a new decoded size estimate (GHSA-4hjh-wcwx-xvwj).
-
 #### Known issues
 
-- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): Reports the AxiosError.cause relaxation from Error to unknown as a breaking type change; our code reads error.cause?.message directly.
-- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): Candidate report that AxiosError objects contain circular references since 1.12.0 and JSON.stringify throws; our error handler calls JSON.stringify(error). v1.18.1 later mentions safer AxiosError serialisation, which suggests a later fix but does not confirm one.
-- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): Candidate report of TypeScript build errors (RequestInfo not found) after 1.11.0 to 1.12.0; this would hit us if our tsconfig does not include DOM lib types. v1.12.1 mentions a types fix in 1.12.1.
-- [#7014 Cannot find DOM symbols when using Node](https://github.com/axios/axios/issues/7014): Same class of problem as #7016: RequestInfo and BodyInit missing when compiling for Node.
-- [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2): Introduced by this version: moderate fetch adapter header injection via inherited FormData getHeaders.
-- [GHSA-35jp-ww65-95wh](https://osv.dev/vulnerability/GHSA-35jp-ww65-95wh): One of 31 advisories still present at 1.12.0 (GHSA-35jp-ww65-95wh to GHSA-xx6v-rp6x-q39c), including HIGH prototype pollution gadgets (GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw) and a HIGH mergeConfig DoS (GHSA-43fc-jf86-j433).
+- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): Directly about the \`cause\` type relaxation from Error to unknown (AxiosError). Any TypeScript access to \`error.cause\` as an Error needs narrowing after the bump. Closed, so likely treated as intended.
+- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): Reports a circular reference when stringifying AxiosError since 1.12.0, which lines up with the AxiosError.from rework in lib/core/AxiosError.js. Relevant if errors are logged or serialized. The body is empty in the evidence, so the trigger is unconfirmed.
+- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): Reports TypeScript build failures on 1.12.0 with no details in the evidence. Possibly related to the type changes in index.d.ts and index.d.cts, but that link is a guess.
+- [#7054 Axios fetch adapter: Missing boundary when Content-Type is set manually with FormData](https://github.com/axios/axios/issues/7054): Fetch adapter FormData losing the multipart boundary when Content-Type is set manually. Relevant only if FormData is sent through the fetch adapter. Candidate tied to the FormData rework in lib/helpers/resolveConfig.js.
+- [#7018 Custom headers in interceptors.use for 1.12.0 version](https://github.com/axios/axios/issues/7018): Custom headers in interceptors on 1.12.0. The body is empty, so any connection to the AxiosResponse header typing in index.d.ts is unverified.
 
 #### Impact on our code
 
-- `src/client.ts:1`: Line 11 accesses error.cause?.message; with cause typed as unknown (AxiosError), TypeScript will reject this access, so the build is likely to fail until cause is narrowed (for example with an instanceof Error check).
-- `src/client.ts:1`: Line 10 calls JSON.stringify(error) on an AxiosError; if the circular reference candidate in #7205 applies, this logging line would throw inside the catch path and mask the original error.
-- `src/client.ts:1`: axios.create on line 3 is not shown to be affected by any evidence beyond the general default export type change (default).
+- `src/client.ts:1`: src/client.ts:1 builds an instance with axios.create and checks \`error instanceof AxiosError\`, a class whose types changed (AxiosError). The shown lines stop at the instanceof check, so it is unverified whether the catch body uses \`error.cause\` as an Error (now a compile error, #7059), compares \`error.code\` (which may now hold low-level codes like ECONNREFUSED, lib/core/AxiosError.js) or serializes the error (\`cause\` is no longer enumerable, #7205). If load() passes params containing brackets, the query string changes (lib/helpers/buildURL.js).
 
 #### Recommendation
 
-Do not merge 1.12.0 as is. Retarget to 1.20.0 or later, which is the lowest later version with zero OSV matches (a candidate only, not verified safe or compatible), and in the same change narrow error.cause before reading message and confirm JSON.stringify(error) does not throw (#7205) by running the type check and a test that exercises the error path.
+Do not treat 1.12.0 as the end state. It fixes GHSA-4hjh-wcwx-xvwj but introduces GHSA-4hqw-qxg8-jxx2 and leaves 31 advisories open, including the HIGH GHSA-35jp-ww65-95wh and GHSA-3g43-6gmg-66jw (OSV: 1.20.0 still shows 32 matches at 1.12.1). OSV: 1.20.0 lists 1.20.0 as the lowest later version with zero OSV matches. Treat it as a retarget candidate only: later release notes in the evidence are empty, so neither its changes nor its compatibility are verified. Whatever version lands, run tsc to catch \`cause\` typing at src/client.ts:1. Then review the src/client.ts:1 catch body for assumptions about \`cod…
 
 </details>
 
@@ -188,4 +238,4 @@ Do not merge 1.12.0 as is. Retarget to 1.20.0 or later, which is the lowest late
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 1673fb0..70b67b0, analyzed 2026-11-26 23:27 UTC</sub>
+<sub>bumplens, model: claude, package-lock.json, 1673fb0..70b67b0, analyzed 2026-11-27 02:20 UTC</sub>

@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest'
 
 import {buildPrompt, PROMPT_BUDGET} from '../../src/llm/prompt.ts'
-import {makeEvidence} from '../helpers.ts'
+import {makeEvidence, excerpt} from '../helpers.ts'
 
 const evidence = makeEvidence({
   usage: {
@@ -110,10 +110,9 @@ describe('buildPrompt', () => {
         status: 'ok',
         files: [],
         omitted: [],
-        excerpts: Array.from({length: 10}, (_, i) => ({
-          path: `f${i}.js`,
-          patch: 'x'.repeat(6000),
-        })),
+        excerpts: Array.from({length: 10}, (_, i) =>
+          excerpt(`f${i}.js`, 'x'.repeat(6000)),
+        ),
       },
     })
     const {user, excerpts} = buildPrompt(big, 'ko')
@@ -259,10 +258,9 @@ describe('buildPrompt', () => {
         status: 'ok',
         files: [],
         omitted: [],
-        excerpts: Array.from({length: 20}, (_, i) => ({
-          path: `f${i}`,
-          patch: 'x'.repeat(3000),
-        })),
+        excerpts: Array.from({length: 20}, (_, i) =>
+          excerpt(`f${i}`, 'x'.repeat(3000)),
+        ),
       },
       usage: {
         status: 'ok',
@@ -349,5 +347,293 @@ describe('buildPrompt', () => {
     expect(user).toContain('"id":"I8"')
     expect(refs.has('I8')).toBe(false)
     expect(refs.has('I9')).toBe(false)
+  })
+})
+
+describe('buildPrompt for what changed', () => {
+  const crowded = () =>
+    makeEvidence({
+      osv: {
+        status: 'ok',
+        fromOnly: [],
+        both: Array.from({length: 60}, (_, i) => ({
+          id: `GHSA-${i}`,
+          aliases: [],
+          url: `https://osv.dev/vulnerability/GHSA-${i}`,
+          summary: 's'.repeat(300),
+        })),
+        toOnly: [],
+        detailed: 10,
+      },
+      upstream: {
+        status: 'ok',
+        range: [
+          {
+            version: '1.1.0',
+            tag: 'v1.1.0',
+            url: 'https://x',
+            body: 'notes '.repeat(400),
+          },
+        ],
+        later: Array.from({length: 10}, (_, i) => ({
+          version: `1.${i + 2}.0`,
+          tag: `v1.${i + 2}.0`,
+          url: 'https://y',
+          body: 'later '.repeat(400),
+        })),
+        issues: Array.from({length: 10}, (_, i) => ({
+          number: i,
+          title: 't',
+          state: 'closed',
+          labels: [],
+          comments: 0,
+          url: 'https://z',
+          body: 'b'.repeat(500),
+        })),
+        issuesStatus: 'ok',
+      },
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p',
+            condition: 'import',
+            status: 'bundled',
+            unresolved: [],
+            changes: Array.from({length: 40}, (_, i) => ({
+              name: `e${i}`,
+              kind: 'changed' as const,
+              before: 'x'.repeat(500),
+              after: 'y'.repeat(500),
+            })),
+          },
+        ],
+      },
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          excerpt(
+            'lib/adapters/fetch.js',
+            `--- a/f\n+++ b/f\n${Array.from({length: 12}, (_, i) => `@@ -${i},1 +${i},1 @@\n-old ${'o'.repeat(600)}\n+new ${'n'.repeat(600)}`).join('\n')}\n`,
+            {hunks: 12, hunksShown: 12},
+          ),
+          excerpt(
+            'lib/core/AxiosError.js',
+            '--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n',
+          ),
+          excerpt('index.d.ts', '--- a/i\n+++ b/i\n@@ -1 +1 @@\n-x\n+y\n', {
+            category: 'types',
+          }),
+        ],
+      },
+      changelog: {
+        status: 'ok',
+        file: 'CHANGELOG.md',
+        versions: ['1.1.0'],
+        truncated: false,
+        entries: [
+          {version: '1.1.0', section: 'Bug Fixes', text: 'set Content-Type'},
+        ],
+      },
+      manifest: [
+        {
+          field: 'engines',
+          key: 'node',
+          kind: 'changed',
+          before: '>=14',
+          after: '>=18',
+        },
+      ],
+    })
+
+  it('keeps source excerpts when advisories, issues and API detail crowd the budget', () => {
+    const {user, refs, excerpts, excerptsCut} = buildPrompt(crowded(), 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {
+        id: string
+        path: string
+        truncated: boolean
+        hunks: number
+        hunksShown: number
+      }[]
+      changelog: {entries: {id: string}[]}
+      manifestChanges: {id: string}[]
+      releases: {inRange: {body: string}[]}
+    }
+    expect(data.diffExcerpts.map((x) => x.path)).toEqual([
+      'lib/adapters/fetch.js',
+      'lib/core/AxiosError.js',
+      'index.d.ts',
+    ])
+    expect(excerpts).toBe(3)
+    const fetch = data.diffExcerpts[0]!
+    expect(fetch.truncated).toBe(true)
+    expect(fetch.hunksShown).toBeLessThan(fetch.hunks)
+    expect(excerptsCut).toBe(1)
+    expect(refs.get(fetch.id)).toMatchObject({
+      kind: 'file',
+      label: `lib/adapters/fetch.js (${fetch.hunksShown}/12 hunks)`,
+    })
+    expect(refs.get(data.changelog.entries[0]!.id)?.kind).toBe('changelog')
+    expect(refs.get(data.manifestChanges[0]!.id)).toMatchObject({
+      kind: 'manifest',
+      short: 'engines.node',
+    })
+    expect(data.releases.inRange[0]!.body.length).toBeGreaterThan(1000)
+  })
+
+  it('marks later releases as outside the range and asks for changes, not a safety verdict first', () => {
+    const {system, refs} = buildPrompt(crowded(), 'en')
+    const kinds = [...refs.values()]
+      .filter((r) => r.label.startsWith('v1.'))
+      .map((r) => r.kind)
+    expect(kinds).toContain('release')
+    expect(kinds).toContain('release-later')
+    expect(system).toContain(
+      'what changed inside the package between the two versions',
+    )
+    expect(system).toContain('"changes"')
+    expect(system).not.toContain('diffSummary')
+  })
+
+  it('thins every excerpt before dropping one, and marks what it cut', () => {
+    const e = crowded()
+    e.registry.deprecated = 'd'.repeat(30_000)
+    e.upstream.range = Array.from({length: 25}, (_, i) => ({
+      version: `1.0.${i + 1}`,
+      tag: `v1.0.${i + 1}`,
+      url: 'https://x',
+      body: 'note '.repeat(1_300),
+    }))
+    e.changelog.entries = Array.from({length: 80}, (_, i) => ({
+      version: '1.1.0',
+      text: `entry ${i} ${'t'.repeat(150)}`,
+    }))
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string}[]
+      releases: {inRange: {body: string; truncated: boolean}[]}
+      changelog: {entries: unknown[]; truncated: boolean}
+    }
+    expect(data.diffExcerpts.map((x) => x.path)).toEqual([
+      'lib/adapters/fetch.js',
+      'lib/core/AxiosError.js',
+      'index.d.ts',
+    ])
+    expect(data.releases.inRange.every((r) => r.truncated)).toBe(true)
+    expect(data.changelog.entries.length).toBeLessThan(80)
+    expect(data.changelog.truncated).toBe(true)
+  })
+
+  it('gives file refs the lines they show and whether they are cut', () => {
+    const {refs} = buildPrompt(crowded(), 'en')
+    const fetch = [...refs.values()].find(
+      (r) => r.short === 'lib/adapters/fetch.js',
+    )
+    expect(fetch?.cut).toBe(true)
+    expect(fetch?.lines).toMatch(/^0-\d+$|^\d+(-\d+)?$/)
+    const small = [...refs.values()].find(
+      (r) => r.short === 'lib/core/AxiosError.js',
+    )
+    expect(small).toMatchObject({cut: false, lines: '1'})
+  })
+
+  it('caps a huge manifest change list instead of dropping source excerpts', () => {
+    const e = crowded()
+    e.manifest = Array.from({length: 900}, (_, i) => ({
+      field: 'exports',
+      key: `./sub/${i}`,
+      kind: 'added' as const,
+      after: {import: `./esm/sub/${i}.js`, require: `./cjs/sub/${i}.cjs`},
+    }))
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: unknown[]
+      manifestChanges: unknown[]
+      manifestOmitted: number
+    }
+    expect(data.diffExcerpts).toHaveLength(3)
+    expect(data.manifestChanges.length).toBeLessThanOrEqual(40)
+    expect(data.manifestOmitted).toBeGreaterThanOrEqual(860)
+  })
+
+  it('marks the changelog cut even when the last pass trims a short list', () => {
+    const e = makeEvidence({
+      changelog: {
+        status: 'ok',
+        file: 'CHANGELOG.md',
+        versions: ['1.1.0'],
+        truncated: false,
+        entries: Array.from({length: 15}, (_, i) => ({
+          version: '1.1.0',
+          text: `${i} ${'c'.repeat(3_000)}`,
+        })),
+      },
+    })
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      changelog: {entries: unknown[]; truncated: boolean}
+    }
+    expect(data.changelog.entries.length).toBeLessThan(15)
+    expect(data.changelog.truncated).toBe(true)
+  })
+
+  it('ends the shown line range where a single hunk is cut', () => {
+    const lines = Array.from(
+      {length: 600},
+      (_, i) => `+line ${i} ${'x'.repeat(40)}`,
+    )
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          excerpt(
+            'lib/big.js',
+            `--- a/lib/big.js\n+++ b/lib/big.js\n@@ -0,0 +1,600 @@\n${lines.join('\n')}\n`,
+          ),
+        ],
+      },
+    })
+    const {refs} = buildPrompt(e, 'en')
+    const big = [...refs.values()].find((r) => r.short === 'lib/big.js')
+    expect(big?.cut).toBe(true)
+    const [, end] = (big?.lines ?? '').split('-').map(Number)
+    expect(end).toBeGreaterThan(1)
+    expect(end).toBeLessThan(600)
+  })
+
+  it('counts every manifest change it leaves out and drops empty API groups', () => {
+    const e = crowded()
+    e.manifest = Array.from({length: 60}, (_, i) => ({
+      field: 'dependencies',
+      key: `dep-${i}`,
+      kind: 'changed' as const,
+      before: '1',
+      after: '2',
+    }))
+    e.api.diffs.push(
+      ...Array.from({length: 2000}, (_, i) => ({
+        specifier: `p/sub/${i}`,
+        condition: 'import' as const,
+        status: 'bundled' as const,
+        unresolved: [],
+        changes: [],
+      })),
+    )
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      manifestChanges: unknown[]
+      manifestOmitted: number
+      apiChanges: unknown[]
+      diffExcerpts: unknown[]
+    }
+    expect(data.manifestOmitted).toBe(60 - data.manifestChanges.length)
+    expect(data.apiChanges).toHaveLength(1)
+    expect(data.diffExcerpts).toHaveLength(3)
   })
 })

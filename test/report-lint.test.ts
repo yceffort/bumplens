@@ -75,7 +75,7 @@ function rich(): Report {
     llm: {
       verdict: 'review',
       headline: 'h',
-      diffSummary: ['d'],
+      changes: [],
       knownIssues: [{ref: 'I1', note: 'n'}],
       impact: [],
       recommendation: 'r',

@@ -1,6 +1,7 @@
 import type {PackageReport, Report} from './analyze.ts'
 import {type ExportChange, importDiagram, pathDiagram} from './diagrams.ts'
 import type {ApiChange} from './diff/api.ts'
+import type {FileCategory, FileChange} from './diff/files.ts'
 import {realSpecifier} from './evidence.ts'
 import {
   type LaterDeprecation,
@@ -10,7 +11,11 @@ import {
   type VulnGroup,
 } from './i18n.ts'
 import type {LaterOsv, Vuln} from './issues/osv.ts'
-import type {EvidenceRef} from './llm/prompt.ts'
+import {CHANGE_KINDS} from './llm/parse.ts'
+import {
+  CHANGE_EVIDENCE as CHANGE_EVIDENCE_KINDS,
+  type EvidenceRef,
+} from './llm/prompt.ts'
 import type {Bump} from './types.ts'
 import type {UsageSite} from './usage.ts'
 import {
@@ -79,7 +84,7 @@ export function escapeText(value: string): string {
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text.trim()).replace(/\b[AILRUV]\d+\b/g, (id) => {
+  return escapeText(text.trim()).replace(/\b[ACFILMRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
@@ -582,6 +587,17 @@ function axes(p: PackageReport, m: Messages): string[] {
       ),
     )
   }
+  const byCategory = (
+    ['code', 'bundle', 'types', 'docs', 'test', 'other'] as FileCategory[]
+  )
+    .map(
+      (c) => [c, e.files.files.filter((f) => f.category === c).length] as const,
+    )
+    .filter(([, count]) => count > 0)
+  if (byCategory.length > 0)
+    diffScope.push(
+      byCategory.map(([c, count]) => `${m.category[c]} ${count}`).join(', '),
+    )
   diffScope.push(...note(m.sources.files, e.files.status))
   const apiParts = e.api.diffs.flatMap((d) =>
     d.status === 'entry-removed'
@@ -607,10 +623,12 @@ function axes(p: PackageReport, m: Messages): string[] {
       m.excerptScope(
         e.files.excerpts.reduce((n, x) => n + x.patch.length, 0),
         e.files.excerpts.length,
-        p.llm ? p.promptExcerpts : undefined,
       ),
     )
+    if (p.llm)
+      diffScope.push(m.llmExcerpts(p.promptExcerpts, p.promptExcerptsCut ?? 0))
   }
+  if (p.llm) diffScope.push(m.llmChangeCount(p.llm.changes.length))
   const diffBlocked = blockedFor(['tarball', 'files', 'api'])
 
   const osv = e.osv
@@ -915,23 +933,6 @@ function severityTable(p: PackageReport, m: Messages): string[] {
 function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   const e = p.evidence
   const out: string[] = [statusLine(p, m), '']
-  if (e.manifest.length > 0) {
-    out.push(`- **${m.manifest}**`)
-    out.push(
-      ...capped(e.manifest, (c) => {
-        const field = !c.key
-          ? c.field
-          : c.key.startsWith('.')
-            ? `${c.field}["${c.key}"]`
-            : `${c.field}.${c.key}`
-        const before =
-          c.before === undefined ? '-' : code(JSON.stringify(c.before))
-        const after =
-          c.after === undefined ? '-' : code(JSON.stringify(c.after))
-        return `  - ${code(field)}: ${before} → ${after}`
-      }),
-    )
-  }
   for (const diff of e.api.diffs) {
     // Nothing to list: no changes, and either both sides have types or neither does.
     if (
@@ -1042,16 +1043,9 @@ function interpretation(p: PackageReport, m: Messages): string[] {
     const ref = refs.get(id) as EvidenceRef
     return ref.location ? code(ref.location) : link(ref.label, ref.url)
   }
-  const out = [
-    `**${m.headline}**: ${prose(p.llm.headline, p.refs)}`,
-    '',
-    `#### ${m.summary}`,
-    '',
-    ...p.llm.diffSummary.map((s) => `- ${prose(s, p.refs)}`),
-  ]
+  const out: string[] = []
   if (p.llm.knownIssues.length > 0) {
     out.push(
-      '',
       `#### ${m.knownIssues}`,
       '',
       ...p.llm.knownIssues.map(
@@ -1061,14 +1055,14 @@ function interpretation(p: PackageReport, m: Messages): string[] {
   }
   if (p.llm.impact.length > 0) {
     out.push(
-      '',
+      ...(out.length > 0 ? [''] : []),
       `#### ${m.impact}`,
       '',
       ...p.llm.impact.map((k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs)}`),
     )
   }
   out.push(
-    '',
+    ...(out.length > 0 ? [''] : []),
     `#### ${m.recommendation}`,
     '',
     prose(p.llm.recommendation, p.refs),
@@ -1076,11 +1070,245 @@ function interpretation(p: PackageReport, m: Messages): string[] {
   return out
 }
 
+const MAX_CHANGES_COMPACT = 5
+const COMPACT_CHANGES_CAP = 1_500
+const MAX_CODE_FILES = 10
+const MAX_CHANGELOG = 15
+
+/** A cited piece of evidence, in the reader's terms: a file, an export, a field, a changelog version, a release. */
+function citeRef(ref: EvidenceRef, m: Messages): string {
+  switch (ref.kind) {
+    case 'file':
+      return `${code(ref.lines ? `${ref.short}:${ref.lines}` : ref.short)}${ref.cut ? ` ${m.partialDiff}` : ''}`
+    case 'api':
+      return code(ref.label === ref.short ? ref.short : ref.label)
+    case 'manifest':
+      return code(ref.label)
+    case 'usage':
+      return code(ref.location ?? ref.short)
+    case 'release':
+    case 'release-later':
+    case 'vuln':
+    case 'issue':
+      return link(ref.label, ref.url)
+    default:
+      return escapeText(ref.short)
+  }
+}
+
+function manifestLine(
+  c: PackageReport['evidence']['manifest'][number],
+): string {
+  const field = !c.key
+    ? c.field
+    : c.key.startsWith('.')
+      ? `${c.field}["${c.key}"]`
+      : `${c.field}.${c.key}`
+  // Cut the value before wrapping it: cutting a code span drops its closing backtick.
+  const value = (v: unknown) =>
+    v === undefined ? '-' : code(clip(JSON.stringify(v), MAX_ENTRY))
+  return `${code(field)}: ${value(c.before)} → ${value(c.after)}`
+}
+
+/** Code files that changed, bundles only when no other code did, largest change first. */
+function codeFiles(p: PackageReport): {files: FileChange[]; bundles: boolean} {
+  const all = p.evidence.files.files
+  const code = all.filter((f) => f.category === 'code')
+  const pick =
+    code.length > 0 ? code : all.filter((f) => f.category === 'bundle')
+  return {
+    files: [...pick].sort(
+      (a, b) =>
+        (b.changedLines ?? 0) - (a.changedLines ?? 0) ||
+        a.path.localeCompare(b.path),
+    ),
+    bundles: code.length === 0 && pick.length > 0,
+  }
+}
+
+/**
+ * What the collected sources say changed, without the LLM: changelog entries in the range, release
+ * notes, the code files that changed and package.json. Shown on its own when there is no usable
+ * LLM summary, and folded under the summary otherwise.
+ */
+function changeSources(
+  p: PackageReport,
+  m: Messages,
+  compact: boolean,
+): string[] {
+  const e = p.evidence
+  const out: string[] = []
+  const cl = e.changelog
+  if (cl.status === 'ok') {
+    const limit = compact ? MAX_CHANGES_COMPACT : MAX_CHANGELOG
+    out.push(
+      `- **${m.changelogTitle(code(cl.file ?? 'CHANGELOG'), cl.versions.join(', '))}**`,
+    )
+    for (const entry of cl.entries.slice(0, limit))
+      out.push(
+        `  - ${escapeText(entry.version)}${entry.section ? ` ${escapeText(entry.section)}` : ''}: ${escapeText(entry.text)}`,
+      )
+    const more = cl.entries.length - limit
+    if (more > 0 || cl.truncated)
+      out.push(`  - … ${m.moreEntries(Math.max(more, 0), cl.truncated)}`)
+  } else
+    out.push(
+      `- ${
+        cl.status === 'none'
+          ? m.changelogNone
+          : cl.status === 'unparsed'
+            ? m.changelogUnparsed(code(cl.file ?? 'CHANGELOG'))
+            : m.changelogFailed
+      }`,
+    )
+  if (e.upstream.range.length > 0)
+    out.push(
+      `- **${m.releasesInRange}**: ${e.upstream.range
+        .slice(0, MAX_LIST)
+        .map((r) => `${link(r.tag, r.url)}${r.truncated ? ` ${m.cut}` : ''}`)
+        .join(', ')}`,
+    )
+  const {files, bundles} = codeFiles(p)
+  if (files.length > 0) {
+    const limit = compact ? MAX_CHANGES_COMPACT : MAX_CODE_FILES
+    out.push(`- **${bundles ? m.bundleFilesTitle : m.codeFilesTitle}**`)
+    for (const f of files.slice(0, limit))
+      out.push(
+        `  - ${code(f.path)} (${m.fileChange[f.change]}${f.changedLines === null ? '' : `, ${m.lines(f.changedLines)}`})`,
+      )
+    if (files.length > limit) out.push(`  - … +${files.length - limit}`)
+  }
+  const counts = (
+    ['types', 'bundle', 'docs', 'test', 'other'] as FileCategory[]
+  )
+    .filter((c) => !(bundles && c === 'bundle'))
+    .map(
+      (c) => [c, e.files.files.filter((f) => f.category === c).length] as const,
+    )
+    .filter(([, n]) => n > 0)
+  if (counts.length > 0)
+    out.push(
+      `- ${m.otherFiles(counts.map(([c, n]) => `${m.category[c]} ${n}`).join(', '))}`,
+    )
+  if (e.manifest.length > 0) {
+    const limit = compact ? MAX_WHERE : MAX_LIST
+    out.push(`- **${m.manifest}**`)
+    out.push(...e.manifest.slice(0, limit).map((c) => `  - ${manifestLine(c)}`))
+    if (e.manifest.length > limit)
+      out.push(`  - … +${e.manifest.length - limit}`)
+  }
+  return out
+}
+
+/** "What changed", first in every package's details, compact form included. */
+function changesSection(
+  p: PackageReport,
+  m: Messages,
+  compact: boolean,
+  tight = false,
+): string[] {
+  const head = ['', `### ${m.whatChanged(escapeText(versions(p.bump)))}`, '']
+  const changes = p.llm?.changes ?? []
+  const sources = (note: string) => [note, '', ...changeSources(p, m, compact)]
+  if (changes.length === 0)
+    return [
+      ...head,
+      ...sources(
+        p.llm
+          ? m.noLlmChanges
+          : p.llmError
+            ? m.llmChangesFailed
+            : m.llmChangesNone,
+      ),
+    ]
+  const refs = new Map(p.refs.map((r) => [r.id, r]))
+  const item = (c: (typeof changes)[number]) => {
+    const cited = c.refs
+      .map((id) => refs.get(id))
+      .filter((r) => r !== undefined)
+    const ours = cited.some((r) => r.kind === 'api' && r.used)
+    const notesOnly = cited
+      .filter((r) => CHANGE_EVIDENCE_KINDS.has(r.kind))
+      .every((r) => r.kind === 'changelog' || r.kind === 'release')
+    const tags = [
+      ...(c.breaking ? [m.changeKind[c.kind]] : []),
+      ...(ours ? [m.ourApi] : []),
+      ...(notesOnly ? [m.notesOnly] : []),
+    ]
+    // The same export changed under import and require reads the same; cite it once.
+    const shown = [...new Set(cited.map((r) => citeRef(r, m)))].slice(
+      0,
+      compact ? MAX_WHERE : undefined,
+    )
+    const basis = shown.length > 0 ? ` ${m.evidence}: ${shown.join(', ')}` : ''
+    const summary = prose(
+      compact ? clip(c.summary, MAX_ENTRY) : c.summary,
+      p.refs,
+    )
+    return `- ${summary}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
+  }
+  const list = [
+    `**${m.headline}**: ${prose((p.llm as {headline: string}).headline, p.refs)}`,
+    '',
+  ]
+  const limit = compact ? MAX_CHANGES_COMPACT : changes.length
+  let left = limit
+  const group = (title: string, items: typeof changes) => {
+    if (items.length === 0 || left <= 0) return
+    list.push(`#### ${title}`, '', ...items.slice(0, left).map(item), '')
+    left -= items.length
+  }
+  group(
+    m.breakingTitle,
+    changes.filter((c) => c.breaking),
+  )
+  for (const kind of CHANGE_KINDS)
+    group(
+      m.changeKind[kind],
+      changes.filter((c) => !c.breaking && c.kind === kind),
+    )
+  if (changes.length > limit) list.push(`… +${changes.length - limit}`, '')
+  if (compact) {
+    // The LLM list when it is short enough; otherwise whichever of the two is shorter, so the
+    // section still fits where the rest of the details do not.
+    const size = list.join('\n').length
+    const fallback = sources(m.compactChangesNote)
+    // Tight: the budget had no room for this package even compact; take the shorter one outright.
+    return [
+      ...head,
+      ...((tight || size > COMPACT_CHANGES_CAP) &&
+      fallback.join('\n').length < size
+        ? fallback
+        : list),
+    ]
+  }
+  return [
+    ...head,
+    ...list,
+    `<details><summary>${m.sourcesTitle}</summary>`,
+    '',
+    ...changeSources(p, m, false),
+    '',
+    '</details>',
+  ]
+}
+
+/** One line per package for the table: the LLM headline, else what the changelog or files say. */
+function changeHeadline(p: PackageReport, m: Messages): string {
+  if (p.llm && p.llm.changes.length > 0)
+    return clip(prose(p.llm.headline, p.refs), 120)
+  const first = p.evidence.changelog.entries[0]
+  if (first) return escapeText(clip(first.text, 100))
+  const {files} = codeFiles(p)
+  return files.length > 0 ? m.codeFilesChanged(files.length) : '-'
+}
+
 function details(
   p: PackageReport,
   m: Messages,
   opts: {
     compact: boolean
+    tight?: boolean
     codeUrl?: string
     reportPath: string
     diagrams: boolean
@@ -1089,6 +1317,8 @@ function details(
   const lead = leadOf(p)
   const lines = [
     `<details><summary><b>${html(p.bump.name)}</b> ${html(versions(p.bump))}: ${m.verdict[p.verdict]}${lead ? `, ${summaryHtml(leadText(lead, m, true))}` : ''}</summary>`,
+    ...changesSection(p, m, opts.compact, opts.tight),
+    // A blank line ends the HTML block of the folded sources, so the table renders as a table.
     '',
     ...axes(p, m),
     '',
@@ -1190,8 +1420,9 @@ function summaryBox(
           laterDeprecation(found),
         )
       : ''
+    const change = changeHeadline(p, m)
     lines.push(
-      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}`,
+      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}`,
     )
   }
   if (flagged.length > leads)
@@ -1232,11 +1463,11 @@ export function renderMarkdown(
   const rows = [
     ...packages.map((p) => {
       const lead = leadOf(p)
-      return `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
+      return `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${changeHeadline(p, m)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
     }),
     ...report.listed.map(
       (b) =>
-        `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - | - |`,
+        `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - | - | - |`,
     ),
   ]
   const generated = report.generatedAt
@@ -1245,7 +1476,7 @@ export function renderMarkdown(
   const footer = `<sub>bumplens, ${report.model ? `model: ${escapeText(report.model)}, ` : ''}${escapeText(report.lockfile)}, ${report.base.slice(0, 7)}..${report.head.slice(0, 7)}${generated}</sub>`
   const tableHead = [
     `| ${m.headers.join(' | ')} |`,
-    '|---|---|---|---|---|---|',
+    '|---|---|---|---|---|---|---|',
   ]
   const skippedLine =
     report.skipped.length > 0
@@ -1294,7 +1525,9 @@ export function renderMarkdown(
   }
   const placed: {p: PackageReport; block: string}[] = []
   for (const p of packages) {
-    const block = details(p, m, {compact: true, ...shared})
+    let block = details(p, m, {compact: true, ...shared})
+    if (used + block.length + 2 > budget)
+      block = details(p, m, {compact: true, tight: true, ...shared})
     if (used + block.length + 2 > budget) continue
     used += block.length + 2
     placed.push({p, block})
