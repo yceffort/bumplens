@@ -15,6 +15,7 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "smoke": "node scripts/smoke.ts",
+    "eval": "node scripts/eval.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings src test scripts && oxfmt --check src test scripts && rust-markdownlint",
     "format": "oxfmt src test scripts",

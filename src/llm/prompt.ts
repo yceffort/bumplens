@@ -603,8 +603,10 @@ export function buildPrompt(
         d.changes = d.changes.filter((c) => c.usedByUs)
     },
     () => {
+      // Six lines keep what our code does with the value around the import (a logged
+      // `JSON.stringify(error)`, say), which decides whether a change applies.
       for (const site of evidence.usage.sites) {
-        site.snippet = site.snippet.slice(0, 3)
+        site.snippet = site.snippet.slice(0, 6)
         keepCalls(site, 12)
       }
       for (const r of evidence.releases.later) r.body = ''
@@ -723,6 +725,8 @@ export function buildPrompt(
       evidence.changelog.truncated = true
     if (longest === evidence.releases.inRange)
       evidence.releases.inRangeOmitted++
+    // A site left out may be the one a change applies to.
+    if (longest === evidence.usage.sites) evidence.usage.complete = false
   }
   // Lists are empty but a single long string (a deprecation message, say) can still be too big.
   if (size() > PROMPT_BUDGET) {

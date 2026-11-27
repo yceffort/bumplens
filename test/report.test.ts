@@ -2163,4 +2163,240 @@ describe('what changed', () => {
     )
     expect(md).not.toContain('Merge it.')
   })
+
+  it('groups the changes it did not analyze under the upgrade that brought them, below the table', () => {
+    const bump = (
+      name: string,
+      extra: Partial<PackageReport['bump']>,
+    ): PackageReport['bump'] => ({
+      name,
+      kind: 'added',
+      change: 'none',
+      direct: false,
+      pairing: 'heuristic',
+      importNames: [],
+      importers: [],
+      dependents: [],
+      ...extra,
+    })
+    const md = renderMarkdown(
+      report([pkg('axios', 'review')], {
+        listed: [
+          bump('agent-base', {
+            to: '6.0.2',
+            dependents: ['https-proxy-agent@5.0.1'],
+            paths: [
+              [
+                '.',
+                'axios@1.1.0',
+                'https-proxy-agent@5.0.1',
+                'agent-base@6.0.2',
+              ],
+            ],
+          }),
+          bump('https-proxy-agent', {
+            to: '5.0.1',
+            dependents: ['axios@1.1.0'],
+            paths: [['.', 'axios@1.1.0', 'https-proxy-agent@5.0.1']],
+          }),
+          bump('left-pad', {
+            from: '1.0.0',
+            kind: 'removed',
+            paths: [['.', 'other@2.0.0', 'left-pad@1.0.0']],
+          }),
+          bump('new-dep', {to: '3.0.0', direct: true, importers: ['.']}),
+          bump('late', {
+            from: '1.0.0',
+            to: '1.1.0',
+            kind: 'upgrade',
+            change: 'minor',
+          }),
+        ],
+      }),
+    )
+    // The table lists what was analyzed; the rest is grouped by why it changed.
+    expect(md).not.toContain('| `agent-base` |')
+    expect(md).toContain(
+      [
+        '분석하지 않은 변경 5개:',
+        '',
+        '- `axios` 1.0.0 → 1.1.0 업그레이드로 새로 들어옴: `https-proxy-agent` 5.0.1, 그 하위 `agent-base` 6.0.2',
+        '- 새 직접 의존성: `new-dep` 3.0.0',
+        '- 분석 한도를 넘어 분석하지 않음: `late` 1.0.0 → 1.1.0',
+        '- 그 밖에 빠짐: `left-pad` 1.0.0',
+      ].join('\n'),
+    )
+  })
+
+  it('escapes a pipe in code only inside a table cell', () => {
+    const p = pkg('p', 'review')
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 1,
+      sites: [site('src/a.ts', 1, ['R'])],
+      usedBySpecifier: {p: ['R']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'R',
+            kind: 'changed',
+            before: 'type R = A',
+            after: 'type R = A | B',
+          },
+        ],
+      },
+    ]
+    p.llm = {
+      ...llm([
+        {
+          kind: 'behavior',
+          breaking: false,
+          applies: 'unknown',
+          title: 't',
+          summary: 's',
+          refs: [],
+        },
+      ]),
+      headline: 'type `R` became `A | B`',
+    }
+    const md = renderMarkdown(report([p]))
+    // A list item shows the type as written; GitHub would show the backslash of `\|` there.
+    expect(md).toContain(': `type R = A` → `type R = A | B`. ')
+    expect(md).not.toContain('A \\| B`. ')
+    // In the table the pipe is escaped, or it would end the cell.
+    expect(md).toContain('| type `R` became `A \\| B` |')
+  })
+
+  it('groups under an analyzed transitive upgrade too, tells its own removed dependencies, and caps the groups', () => {
+    const bump = (
+      name: string,
+      extra: Partial<PackageReport['bump']>,
+    ): PackageReport['bump'] => ({
+      name,
+      kind: 'added',
+      change: 'none',
+      direct: false,
+      pairing: 'heuristic',
+      importNames: [],
+      importers: [],
+      dependents: [],
+      ...extra,
+    })
+    const inner = pkg('inner', 'review')
+    inner.bump = {...inner.bump, direct: false}
+    const md = renderMarkdown(
+      report([pkg('axios', 'review'), inner], {
+        listed: [
+          // Below an upgrade that is not a direct dependency: found anywhere on the path.
+          bump('child', {
+            to: '1.0.0',
+            dependents: ['inner@1.1.0'],
+            paths: [['.', 'root@1.0.0', 'inner@1.1.0', 'child@1.0.0']],
+          }),
+          // A removed package has no dependents in the new lockfile: its path says whose it was.
+          bump('old-dep', {
+            from: '2.0.0',
+            kind: 'removed',
+            paths: [['.', 'axios@1.0.0', 'old-dep@2.0.0']],
+          }),
+        ],
+      }),
+    )
+    expect(md).toContain(
+      '- `inner` 1.0.0 → 1.1.0 업그레이드로 새로 들어옴: `child` 1.0.0',
+    )
+    expect(md).toContain(
+      '- `axios` 1.0.0 → 1.1.0 업그레이드로 빠짐: `old-dep` 2.0.0',
+    )
+
+    const many = Array.from({length: 14}, (_, i) => pkg(`p${i}`, 'review'))
+    const crowded = renderMarkdown(
+      report(many, {
+        listed: many.map((p, i) =>
+          bump(`dep${i}`, {
+            to: '1.0.0',
+            dependents: [`p${i}@1.1.0`],
+            paths: [['.', `p${i}@1.1.0`, `dep${i}@1.0.0`]],
+          }),
+        ),
+      }),
+    )
+    const lines = crowded
+      .split('\n')
+      .filter((l) => l.includes('업그레이드로 새로 들어옴'))
+    expect(lines).toHaveLength(10)
+    expect(crowded).toContain('- … +4 (bumplens-report.json에 전체 목록)')
+
+    // A lockfile rewrite: a hundred upgrades, ten new packages under each, within the comment budget.
+    const hundred = Array.from({length: 100}, (_, i) => pkg(`q${i}`, 'review'))
+    const flood = renderMarkdown(
+      report(hundred, {
+        listed: hundred.flatMap((_, i) =>
+          Array.from({length: 10}, (_, j) =>
+            bump(`d${i}-${j}-${'x'.repeat(40)}`, {
+              to: '1.0.0',
+              dependents: [`q${i}@1.1.0`],
+              paths: [
+                ['.', `q${i}@1.1.0`, `d${i}-${j}-${'x'.repeat(40)}@1.0.0`],
+              ],
+            }),
+          ),
+        ),
+      }),
+    )
+    expect(flood.length).toBeLessThanOrEqual(60_000)
+    expect(flood).toContain('| `q0` |')
+
+    // Ten groups with long names, each with its own and deeper dependencies, under a small budget.
+    const ten = Array.from({length: 10}, (_, i) => pkg(`r${i}`, 'review'))
+    const long = (i: number, j: number, deep: boolean) =>
+      bump(`${'n'.repeat(200)}-${i}-${j}`, {
+        to: `1.0.0-${'rc'.repeat(40)}`,
+        paths: [
+          deep
+            ? [
+                '.',
+                `r${i}@1.1.0`,
+                'mid@1.0.0',
+                `${'n'.repeat(200)}-${i}-${j}@1.0.0`,
+              ]
+            : ['.', `r${i}@1.1.0`, `${'n'.repeat(200)}-${i}-${j}@1.0.0`],
+        ],
+      })
+    const heavy = report(ten, {
+      listed: ten.flatMap((_, i) =>
+        Array.from({length: 20}, (_, j) => long(i, j, j >= 10)),
+      ),
+    })
+    expect(renderMarkdown(heavy, {budget: 8000}).length).toBeLessThanOrEqual(
+      8000,
+    )
+    expect(renderMarkdown(heavy).length).toBeLessThanOrEqual(60_000)
+  })
+
+  it('points to the full report when names inside a group are left out', () => {
+    const md = renderMarkdown(
+      report([pkg('axios', 'review')], {
+        listed: Array.from({length: 11}, (_, i) => ({
+          name: `new-${i}`,
+          to: '1.0.0',
+          kind: 'added' as const,
+          change: 'none' as const,
+          direct: true,
+          pairing: 'exact' as const,
+          importNames: [],
+          importers: ['.'],
+          dependents: [],
+        })),
+      }),
+    )
+    expect(md).toContain('- 새 직접 의존성: `new-0` 1.0.0')
+    expect(md).toContain('- 전체 목록: bumplens-report.json')
+  })
 })

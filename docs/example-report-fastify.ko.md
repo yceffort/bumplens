@@ -61,42 +61,42 @@ export const auth = fp(plugin, {name: 'auth', fastify: '5.x'})
 > [!WARNING]
 > **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 1개: 🟡 검토 필요 1.
 >
-> - `fastify` 5.12.4 → 5.12.8, 🟡 검토 필요: 사용 중인 `FastifyPluginAsync` 선언 변경 외 1건 (결정론적 규칙). 보안 변화: 해소 2, 신규 0, 남음 0. 주요 변경: HTTP/2 트레일러 미처리 예외 수정, 헤더 propertyNames enum/const 소문자화, 오류 상태코드 400\~599 제한.
+> - `fastify` 5.12.4 → 5.12.8, 🟡 검토 필요: 사용 중인 `FastifyPluginAsync` 선언 변경 외 1건 (결정론적 규칙). 보안 변화: 해소 2, 신규 0, 남음 0. 주요 변경: HTTP/2 트레일러 예외 수정, 헤더 propertyNames enum 소문자화, 에러 코드 400\~599 제한.
 >
 > 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
 
 | 패키지 | 버전 | 구분 | 주요 변경 | 판정 | 사유 | 근거 수집 |
 |---|---|---|---|---|---|---|
-| `fastify` | 5.12.4 → 5.12.8 | 직접, patch | HTTP/2 트레일러 미처리 예외 수정, 헤더 propertyNames enum/const 소문자화, 오류 상태코드 400\~599 제한 | 🟡 검토 필요 | 쓰는 `FastifyPluginAsync` 선언 변경 외 1건 | release 일부만 |
+| `fastify` | 5.12.4 → 5.12.8 | 직접, patch | HTTP/2 트레일러 예외 수정, 헤더 propertyNames enum 소문자화, 에러 코드 400\~599 제한 | 🟡 검토 필요 | 쓰는 `FastifyPluginAsync` 선언 변경 외 1건 | release 일부만 |
 
 ### `fastify` 5.12.4 → 5.12.8
 
-**판단**: 🟡 검토 필요. 실제 HTTP/2 연결에서 src/server.ts:22 트레일러가 정상 전송되고 `tsc --noEmit`이 통과하면 그대로 병합해도 됩니다. 취약점 2건이 해소되는 업그레이드입니다.
+**판단**: 🟡 검토 필요. HTTP/2 경로에서 `server-timing` 트레일러가 정상 수신되고, `tsc --noEmit`이 통과하며, 우리 에러의 상태 코드가 400\~599 범위임을 확인한 뒤 병합하면 됩니다.
 
 #### 올리기 전에 확인할 것
 
-1. **HTTP/2로 `server-timing` 트레일러가 오는지 확인**: src/server.ts:5이 `http2: true`이고 src/server.ts:22가 `reply.trailer`를 쓰므로 바뀐 HTTP/2 트레일러 처리를 그대로 탑니다. 수정 hunk가 diff에 보이지 않아 트레일러 누락이나 순서 변화가 없는지는 실행으로만 확인할 수 있습니다. `inject()`가 아니라 `listen` 후 `http2.connect`로 src/server.ts:22가 있는 라우트를 호출해 `trailers` 이벤트에 `server-timing`이 오고 `transfer-encoding`이 없는지 테스트하십시오. 스트림 페이로드라면 본문이 끝까지 오는지도 보십시오. 근거: `src/server.ts:5`, `src/server.ts:22`, `test/http2/plain.test.js:69-82` (일부만 봄), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `test/reply-trailers.test.js:5-14` (일부만 봄)
-2. **`tsc --noEmit`로 플러그인과 서버 코드 타입 확인**: FastifyPluginAsync, default은 시그니처 문자열은 같지만 참조하는 `FastifyInstance`, `HTTPMethods`, `FastifyRouterOptions` 쪽 타입이 바뀌었습니다. 보이는 변경(`addresses()` 반환형, shorthand 훅의 `this`)은 우리 호출과 무관하지만 인스턴스 타입 diff는 일부만 보입니다. src/plugins/auth.ts:1 플러그인과 src/server.ts:1 서버 파일에 `tsc --noEmit`을 돌려 새 타입 오류가 없는지 확인하십시오. 근거: `fastify: FastifyPluginAsync changed`, `fastify: default changed`, `types/instance.d.ts:131-135` (일부만 봄), `types/route.d.ts:47-73`, `src/plugins/auth.ts:1`, `src/server.ts:1`
-3. **throw하는 오류의 `statusCode`가 400\~599인지 확인**: 사용처 스캔은 throw 문을 보지 않으므로 src/plugins/auth.ts:7 훅이나 src/server.ts:9 핸들러가 `statusCode`나 `status`를 붙인 오류를 던지는지는 증거에 없습니다. 그런 오류가 있으면 400\~599 밖의 값은 이제 500이 되고, `statusCode`가 범위 밖이면 `status`가 쓰입니다. 코드 전체에서 `statusCode`와 `.status =` 할당을 검색해 범위 밖 값이나 둘을 함께 쓰는 곳이 있는지 확인하십시오. 근거: `lib/error-status.js:7-14`, [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `src/plugins/auth.ts:7`, `src/server.ts:9`
+1. **HTTP/2에서 `server-timing` 트레일러 수신 확인**: src/server.ts:5의 `http2: true` 서버에서 src/server.ts:22가 트레일러를 보냅니다. 트레일러 응답 처리 방식이 바뀌어(`transfer-encoding` 미사용, 스트림이면 종료 후 전송) 클라이언트나 프록시가 트레일러를 기대와 다르게 받을 수 있습니다. test/http2/plain.test.js처럼 `node:http2` 클라이언트로 해당 라우트를 호출해 `trailers` 이벤트에 `server-timing`이 오고 서버가 살아 있는지 확인하십시오. 근거: `src/server.ts:5`, `src/server.ts:22`, `test/http2/plain.test.js:69-82` (일부만 봄), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), [GHSA-4mh8-r7rc-xpvc](https://osv.dev/vulnerability/GHSA-4mh8-r7rc-xpvc)
+2. **우리 에러의 `statusCode`, `status`가 400\~599인지 확인**: src/server.ts:9 라우트 핸들러를 비롯해 우리 코드가 던지는 에러에 600 이상의 `statusCode`가 있으면 이제 500으로 응답됩니다. `statusCode`가 범위 밖이고 `status`가 범위 안이면 `status`가 쓰입니다. 스캔은 핸들러 본문의 throw를 보지 못하므로, 저장소에서 `statusCode`와 `status` 대입을 검색해 값을 확인하십시오. 근거: `src/server.ts:9`, `lib/error-status.js:7-14`, `test/reply-error.test.js:246-262` (일부만 봄)
+3. **`tsc --noEmit`으로 타입 변경 영향 확인**: src/plugins/auth.ts:1이 쓰는 `FastifyPluginAsync`(FastifyPluginAsync)와 src/server.ts:1가 쓰는 기본 export(default)가 `FastifyInstance` 등 참조 타입 변경으로 바뀐 것으로 표시됐습니다. 타입 diff는 일부만 보입니다(types/instance.d.ts). 우리 호출에 `addresses()`는 없지만 플러그인 인자 `app`의 타입이 달라졌으므로, `tsc --noEmit`(또는 프로젝트의 타입 검사 명령)이 통과하는지 확인하십시오. 근거: `fastify: FastifyPluginAsync changed`, `fastify: default changed`, `src/plugins/auth.ts:1`, `src/server.ts:1`, `types/instance.d.ts:131-135` (일부만 봄)
 
 #### 무엇이 바뀌었나
 
 - **⚠️ 깨질 수 있는 변경**
-  - 오류 상태코드: `statusCode`/`status`를 400\~599만 인정, 그 외 500
-  - 헤더 스키마 `propertyNames`: `enum`/`const` 값을 소문자로 정규화 _(보이는 사용처에는 해당 없음)_
-  - 타입: `addresses()` 반환형에 소켓 경로 `string` 추가 _(우리 코드가 쓰는 API)_
-  - `reply.mediaType`: `raw.setHeader`로 넣은 content-type도 반영 _(보이는 사용처에는 해당 없음)_
-  - HTTP `QUERY` 요청: 본문이 비어도 더 이상 오류 아님 _(보이는 사용처에는 해당 없음)_
-  - `reply.header`의 `set-cookie` 배열: 저장 대신 복사 _(보이는 사용처에는 해당 없음, 릴리즈 노트 기준)_
+  - 헤더 스키마: `propertyNames`의 `enum`/`const` 값을 이제 소문자화 _(보이는 사용처에는 해당 없음)_
+  - 에러 상태 코드: 400\~599 밖의 값은 이제 500으로 대체
+  - 타입: `addresses()` 반환 타입에 문자열(소켓 경로)이 추가됨 _(우리 코드가 쓰는 API)_
 - **새 기능**
-  - 새 기능: `routerOptions.compile` 옵션과 `onClose` disposable 훅 _(보이는 사용처에는 해당 없음)_
+  - `routerOptions.compile`: find-my-way 컴파일 모드를 켜는 새 옵션 _(보이는 사용처에는 해당 없음)_
 - **버그 수정**
-  - `http2` 사용 시 `reply.trailer`: 미처리 예외 제거, `transfer-encoding` 미설정 _(우리 코드 해당: `src/server.ts:5`)_
-  - 스트림 응답의 트레일러: 스트림이 실제로 끝난 뒤 전송
-  - 헤더 전송 후 오류(예: `handlerTimeout` 스트림): 응답 중단으로 크래시 방지
-  - 커스텀 content type parser: 동기 throw를 포착하도록 수정 _(보이는 사용처에는 해당 없음, 릴리즈 노트 기준)_
+  - `http2: true` 트레일러 응답: 처리 안 된 예외 수정, `transfer-encoding` 미사용 _(우리 코드 해당: `src/server.ts:5`)_
+  - 헤더 전송 후 에러: 새 에러 응답 대신 진행 중인 응답을 중단
+  - 스트림 응답 트레일러: 스트림이 실제로 끝난 뒤 전송
+  - 커스텀 콘텐츠 타입 파서: 동기적으로 던진 예외를 이제 가둠 _(보이는 사용처에는 해당 없음)_
+  - `reply.mediaType`: 이제 원본 응답에 설정된 `content-type`도 반영 _(보이는 사용처에는 해당 없음)_
+  - `QUERY` 요청: 본문이 비어도 더 이상 에러를 내지 않음 _(보이는 사용처에는 해당 없음)_
 - **내부 변경**
-  - 내부: find-my-way `^9.10.0` 요구와 파싱, 검증 경로 성능 개선
+  - `find-my-way` 의존 범위: `^9.6.0`에서 `^9.10.0`으로 상향
+  - 본문 파싱과 검증 내부: content-type 캐시 FIFO화, 중복 읽기 제거
 
 <details><summary><b>fastify</b> 5.12.4 → 5.12.8: 🟡 검토 필요, 쓰는 <code>FastifyPluginAsync</code> 선언 변경 외 1건</summary>
 
@@ -104,27 +104,27 @@ export const auth = fp(plugin, {name: 'auth', fastify: '5.x'})
 
 #### ⚠️ 깨질 수 있는 변경
 
-- **오류 상태코드: `statusCode`/`status`를 400\~599만 인정, 그 외 500**: 이전에는 오류의 `statusCode || status` 값이 400 이상이면 그대로 써서 600 같은 값도 넘어갔고, `statusCode`가 400 미만의 참값이면 `status`를 보지 않고 500이 됐습니다. 이제 `statusCode`가 400\~599면 그것을, 아니면 `status`가 400\~599면 그것을, 둘 다 아니면 500을 씁니다. 응답 상태코드가 아직 설정되지 않았거나 200인 상태에서 오류로 응답할 때 적용됩니다. _(동작 변경)_ 근거: `lib/error-status.js:7-14`, `test/reply-error.test.js:246-262` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
-- **헤더 스키마 `propertyNames`: `enum`/`const` 값을 소문자로 정규화**: 이전에는 `headers` 스키마의 `propertyNames` 안 `enum`/`const` 값이 대소문자 그대로 컴파일되어, 소문자로 들어오는 실제 헤더 이름과 맞지 않아 거부 목록이 우회될 수 있었습니다. 이제 `propertyNames` 안에서만 이 값들을 소문자로 바꾸고, 그 안에 `$ref`가 있어 정규화가 닿지 않으면 `FSTSEC003` 경고를 냅니다. 대소문자를 섞어 적은 거부 목록이 이제 실제로 요청을 거부합니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: `lib/validation.js:71-82` (일부만 봄), `docs/Reference/Validation-and-Serialization.md:168-177` (일부만 봄), `test/schema-validation.test.js:1922-1933` (일부만 봄), `lib/warnings.js:8-12` (일부만 봄), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [GHSA-389g-gv7q-r4x8](https://osv.dev/vulnerability/GHSA-389g-gv7q-r4x8), `src/server.ts:9`
-- **타입: `addresses()` 반환형에 소켓 경로 `string` 추가**: `FastifyInstance.addresses()` 반환형이 `AddressInfo[]`에서 `Array<AddressInfo | string>`으로 바뀌어, 결과의 `port` 등을 바로 읽던 TypeScript 코드는 타입 오류가 날 수 있습니다. 라우트 shorthand 옵션의 훅은 이제 `this` 타입을 유지하고 `RouteShorthandOptions`에 `logSerializers`가 추가됐으며, 릴리즈 노트는 라우트 조회 메서드 타입 제한도 밝힙니다. 인스턴스 타입 diff는 일부 hunk만 보입니다. _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `types/instance.d.ts:131-135` (일부만 봄), `types/route.d.ts:47-73`, `test/types/route.tst.ts:59-71` (일부만 봄), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `fastify: FastifyPluginAsync changed`, `fastify: default changed`
-- **`reply.mediaType`: `raw.setHeader`로 넣은 content-type도 반영**: 이전에는 `reply.mediaType`이 Fastify가 관리하는 응답 헤더만 읽어 `reply.raw.setHeader('content-type', ...)`로 설정한 값을 보지 못했습니다. 이제 `reply.getHeader('content-type')`를 거쳐 raw 응답 헤더까지 읽습니다. `mediaType`을 읽는 코드에만 해당합니다. _(버그 수정, 보이는 사용처에는 해당 없음)_ 근거: `lib/reply.js:96-100` (일부만 봄), `test/reply-media-type.test.js:130-140` (일부만 봄), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), `src/plugins/auth.ts:8`, `src/server.ts:22`
-- **HTTP `QUERY` 요청: 본문이 비어도 더 이상 오류 아님**: 5.12.6 릴리즈 노트에 따르면 이전에는 `QUERY` 메서드 요청의 본문이 비어 있으면 오류가 났고, 이제는 오류로 처리하지 않습니다. `FST_ERR_ROUTE_MISSING_CONTENT`는 더 이상 던져지지 않으며 v6까지 export만 유지됩니다. `QUERY` 라우트를 둔 경우에만 해당합니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), `lib/handle-request.js:7-11` (일부만 봄), `lib/errors.js:461-465`, `docs/Reference/Routes.md:33-37` (일부만 봄), `src/server.ts:9`
-- **`reply.header`의 `set-cookie` 배열: 저장 대신 복사**: 5.12.6 릴리즈 노트에 따르면 이전에는 `reply.header('set-cookie', array)`에 넘긴 배열을 그대로 저장해 호출 뒤 그 배열을 바꾸면 응답 헤더에도 반영됐고, 이제는 복사본을 저장합니다. 해당 hunk는 diff에 보이지 않습니다. 넘긴 배열을 나중에 수정하던 코드에만 해당합니다. _(버그 수정, 보이는 사용처에는 해당 없음, 릴리즈 노트 기준)_ 근거: [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), `src/plugins/auth.ts:8`, `src/server.ts:22`
+- **헤더 스키마: `propertyNames`의 `enum`/`const` 값을 이제 소문자화**: 이전에는 `schema.headers`의 `propertyNames` 안 `enum`/`const` 값이 대소문자 그대로 남았습니다. 그래서 정식 표기(예: `X-Api-Key`)로 쓴 거부 목록이 소문자인 실제 헤더 이름과 맞지 않았습니다(GHSA-389g-gv7q-r4x8). 이제 `propertyNames` 하위 스키마 안의 문자열 값만 소문자로 바꾸므로, 그동안 통과하던 요청이 거부될 수 있습니다. `propertyNames`에 `$ref`를 쓰면 정규화가 닿지 않는다는 `FSTSEC003` 경고가 나옵니다. lib/validation.js는 12개 hunk 중 1개만 보입니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: `lib/validation.js:71-82` (일부만 봄), `docs/Reference/Validation-and-Serialization.md:168-177` (일부만 봄), `test/schema-validation.test.js:1922-1933` (일부만 봄), `lib/warnings.js:8-12` (일부만 봄), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [GHSA-389g-gv7q-r4x8](https://osv.dev/vulnerability/GHSA-389g-gv7q-r4x8), `src/server.ts:9`
+- **에러 상태 코드: 400\~599 밖의 값은 이제 500으로 대체**: 이전에는 에러의 `statusCode`(없으면 `status`)가 400 이상이면 그대로 써서 600 같은 값도 응답 코드가 됐습니다. 이제 `statusCode`, 그다음 `status` 순으로 400\~599 안의 값만 쓰고, 둘 다 범위 밖이면 500을 씁니다. 따라서 `statusCode`가 범위 밖이고 `status`가 범위 안이면 `status`가 쓰입니다. 응답 코드가 아직 정해지지 않았거나 200인 상태에서 에러를 처리할 때 적용됩니다. _(동작 변경)_ 근거: `lib/error-status.js:7-14`, `test/reply-error.test.js:246-262` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
+- **타입: `addresses()` 반환 타입에 문자열(소켓 경로)이 추가됨**: `FastifyInstance.addresses()`의 반환 타입이 `AddressInfo[]`에서 `Array<AddressInfo | string>`으로 바뀌었습니다. 결과를 바로 `AddressInfo`로 쓰던 TypeScript 코드는 타입 검사에서 실패할 수 있습니다. 라우트 단축 메서드 훅의 `this` 타입이 복원됐고 `RouteShorthandOptions`에 `logSerializers`가 추가됐습니다(types/route.d.ts). FastifyPluginAsync, default은 선언 문자열은 같고 참조 타입 변경으로 바뀐 것으로 표시됐으며, types/instance.d.ts는 4개 hunk 중 1개만 보입니다. _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `types/instance.d.ts:131-135` (일부만 봄), `types/route.d.ts:47-73`, `test/types/route.tst.ts:59-71` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `fastify: FastifyPluginAsync changed`, `fastify: default changed`, `src/plugins/auth.ts:1`, `src/server.ts:1`
 
 #### 새 기능
 
-- **새 기능: `routerOptions.compile` 옵션과 `onClose` disposable 훅**: `routerOptions.compile: true`를 주면 find-my-way의 compiler 모드를 쓰며, 이를 위해 라우팅 함수가 bind된 `router.lookup` 대신 매번 `router.lookup`을 호출하도록 바뀌었습니다. `addHook('onClose', resource)`에 `Symbol.asyncDispose`나 `Symbol.dispose`를 구현한 객체를 넘기면 서버 종료 시 그 메서드를 호출합니다. 옵션을 켜거나 그런 객체를 등록할 때만 동작합니다. _(보이는 사용처에는 해당 없음)_ 근거: `fastify.d.ts:98-102`, `lib/route.js:113-120` (일부만 봄), `docs/Reference/Server.md:44-48` (일부만 봄), `test/router-compile.test.js:1-14` (일부만 봄), `docs/Reference/Hooks.md:481-490` (일부만 봄), `test/close-disposable.test.js:1-23` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `src/server.ts:5`, `src/plugins/auth.ts:7`
+- **`routerOptions.compile`: find-my-way 컴파일 모드를 켜는 새 옵션**: `routerOptions.compile`(boolean)을 주면 find-my-way의 컴파일 모드를 씁니다(fastify.d.ts 타입, test/router-compile.test.js 테스트). 이를 위해 라우팅 함수가 `router.lookup.bind(router)`에서, 호출할 때마다 `router.lookup`을 찾는 화살표 함수로 바뀌었습니다. 이 부분은 옵션과 상관없이 모든 사용자에게 적용됩니다(lib/route.js). 기본값은 보여진 diff에서 확인하지 못했습니다. _(보이는 사용처에는 해당 없음)_ 근거: `fastify.d.ts:98-102`, `lib/route.js:113-120` (일부만 봄), `test/router-compile.test.js:1-14` (일부만 봄), `docs/Reference/Server.md:44-48` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `src/server.ts:5`
 
 #### 버그 수정
 
-- **`http2` 사용 시 `reply.trailer`: 미처리 예외 제거, `transfer-encoding` 미설정**: 이전에는 `http2: true` 서버에서 트레일러가 있는 응답이 처리되지 않은 예외를 일으켜 서비스 거부로 이어질 수 있었습니다(5.12.5 릴리즈 노트 기준). 추가된 테스트는 HTTP/2에서 `reply.trailer`를 쓴 응답에 `transfer-encoding` 헤더가 붙지 않음을 검증합니다. 수정 코드가 담긴 hunk는 diff에 보이지 않아 정확한 변경 지점은 확인하지 못했습니다. _(우리 코드 해당: `src/server.ts:5`)_ 근거: `test/http2/plain.test.js:69-82` (일부만 봄), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [GHSA-4mh8-r7rc-xpvc](https://osv.dev/vulnerability/GHSA-4mh8-r7rc-xpvc), `src/server.ts:5`, `src/server.ts:22`
-- **스트림 응답의 트레일러: 스트림이 실제로 끝난 뒤 전송**: 5.12.8 릴리즈 노트에 따르면 이전에는 스트림 페이로드에 붙인 트레일러가 스트림이 실제로 끝나기 전에 전송될 수 있었고, 이제 스트림 종료 뒤에 전송됩니다. 해당 reply hunk는 보이지 않고 추가된 테스트도 실제 HTTP 연결로 트레일러를 받는 헬퍼 부분만 보여, 세부 동작은 diff로 확인하지 못했습니다. 스트림을 반환하는 라우트에서 `reply.trailer`를 쓸 때만 해당합니다. 근거: [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `test/reply-trailers.test.js:5-14` (일부만 봄), `src/server.ts:22`
-- **헤더 전송 후 오류(예: `handlerTimeout` 스트림): 응답 중단으로 크래시 방지**: 회귀 테스트 주석에 따르면 이전에는 헤더를 이미 보낸 스트림 응답이 `handlerTimeout`에 걸리면 오류 응답을 새로 쓰려다 잡히지 않은 `ERR_HTTP_HEADERS_SENT`로 서버가 죽을 수 있었습니다. 이제 fallback 오류 처리에서 `reply.raw.headersSent`나 `destroyed`가 참이면 새 응답 대신 진행 중인 응답을 중단합니다. 5.12.8 릴리즈 노트는 이를 GHSA-3qgw-9275-xf8w 수정으로 밝히며, hunk가 잘려 중단 방식의 세부는 보이지 않습니다. 근거: `lib/error-handler.js:34-39` (일부만 봄), `test/handler-timeout.test.js:203-209` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
-- **커스텀 content type parser: 동기 throw를 포착하도록 수정**: 5.12.8 릴리즈 노트는 커스텀 content type parser가 동기적으로 throw한 예외를 Fastify가 포착하도록 고쳤다고 밝힙니다. 해당 hunk가 보이지 않아 이전에 예외가 어떻게 전파됐는지와 지금 어떤 응답이 되는지는 diff로 확인하지 못했습니다. `addContentTypeParser`로 파서를 등록한 경우에만 해당합니다. _(보이는 사용처에는 해당 없음, 릴리즈 노트 기준)_ 근거: [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `src/plugins/auth.ts:1`, `src/server.ts:1`
+- **`http2: true` 트레일러 응답: 처리 안 된 예외 수정, `transfer-encoding` 미사용**: 이전에는 `http2: true` 서버에서 `reply.trailer()`를 쓴 응답이 처리되지 않은 예외를 일으킬 수 있었습니다(GHSA-4mh8-r7rc-xpvc). v5.12.5은 5.12.5에서 이를 고쳤다고 명시합니다. 추가된 테스트(test/http2/plain.test.js)는 HTTP/2 트레일러 응답이 `transfer-encoding`을 쓰지 않는지 검증합니다. 수정 코드 자체는 보여진 diff 구간에 없어 구현 세부는 확인하지 못했습니다. _(우리 코드 해당: `src/server.ts:5`)_ 근거: [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), `test/http2/plain.test.js:69-82` (일부만 봄), [GHSA-4mh8-r7rc-xpvc](https://osv.dev/vulnerability/GHSA-4mh8-r7rc-xpvc), `src/server.ts:5`, `src/server.ts:22`
+- **헤더 전송 후 에러: 새 에러 응답 대신 진행 중인 응답을 중단**: v5.12.8의 보안 수정과 회귀 테스트(test/handler-timeout.test.js)에 따른 변경입니다. 이전에는 헤더를 이미 보낸 스트리밍 응답에서 `handlerTimeout`이 만료되면, 에러 응답을 쓰려다 잡히지 않은 `ERR_HTTP_HEADERS_SENT`로 서버가 죽을 수 있었습니다. 이제 기본 에러 처리 경로에서 `reply.raw.headersSent` 또는 `reply.raw.destroyed`가 참이면 새 응답을 쓰지 않고 진행 중인 응답을 중단합니다. lib/error-handler.js hunk가 잘려 중단 방식의 세부는 보이지 않습니다. 근거: `lib/error-handler.js:34-39` (일부만 봄), `test/handler-timeout.test.js:203-209` (일부만 봄), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
+- **스트림 응답 트레일러: 스트림이 실제로 끝난 뒤 전송**: v5.12.8는 스트림 페이로드의 트레일러를 스트림이 실제로 끝난 뒤 보내도록 고쳤다고 적고 있습니다. 이전 동작(끝나기 전에 전송될 수 있었음)은 노트 제목으로만 알 수 있습니다. test/reply-trailers.test.js는 테스트 헬퍼 부분만 보여 구현은 확인하지 못했습니다. `reply.trailer()`와 스트림 응답을 함께 쓸 때만 해당합니다. 근거: [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `test/reply-trailers.test.js:5-14` (일부만 봄), `src/server.ts:22`
+- **커스텀 콘텐츠 타입 파서: 동기적으로 던진 예외를 이제 가둠**: v5.12.8는 커스텀 콘텐츠 타입 파서가 동기적으로 던진 예외를 가두도록 고쳤다고 적고 있습니다. 보여진 lib/content-type-parser.js 구간(7개 hunk 중 2개)에는 이 처리 코드가 없습니다. 그래서 이전에 어떻게 실패했고 이제 어떤 응답이 나가는지는 노트로만 알 수 있습니다. `addContentTypeParser`로 등록한 파서에만 해당합니다. _(보이는 사용처에는 해당 없음)_ 근거: [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `lib/content-type-parser.js:141-214` (일부만 봄), `src/plugins/auth.ts:1`, `src/server.ts:1`
+- **`reply.mediaType`: 이제 원본 응답에 설정된 `content-type`도 반영**: 이전에는 Fastify 내부 헤더 저장소(`kReplyHeaders`)의 `content-type`만 읽었습니다. 그래서 `reply.raw.setHeader()`로 설정한 값이 반영되지 않았습니다. 이제 `this.getHeader('content-type')`로 읽으며, test/reply-media-type.test.js 테스트는 `reply.raw.setHeader()`로 설정한 값이 `reply.mediaType`에 나타나는지 검증합니다. `reply.mediaType`을 읽는 코드에만 해당합니다. _(보이는 사용처에는 해당 없음)_ 근거: `lib/reply.js:96-100` (일부만 봄), `test/reply-media-type.test.js:130-140` (일부만 봄), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), `src/plugins/auth.ts:7`, `src/plugins/auth.ts:8`, `src/server.ts:22`
+- **`QUERY` 요청: 본문이 비어도 더 이상 에러를 내지 않음**: v5.12.6에 따르면 이전에는 `QUERY` 메서드 요청의 본문이 비어 있으면 에러가 났습니다. 이제 `FST_ERR_ROUTE_MISSING_CONTENT`를 던지지 않으며, 이 에러 코드는 v6까지 export로만 남습니다(lib/errors.js). `QUERY` 라우트에만 해당합니다. _(보이는 사용처에는 해당 없음)_ 근거: `lib/handle-request.js:7-11` (일부만 봄), `lib/errors.js:461-465`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), `src/server.ts:9`
 
 #### 내부 변경
 
-- **내부: find-my-way `^9.10.0` 요구와 파싱, 검증 경로 성능 개선**: 의존성 `find-my-way` 범위가 `^9.6.0`에서 `^9.10.0`으로 올라갔습니다. content-type 캐시를 LRU에서 FIFO로 바꾸고 커스텀 파서 조회 결과도 캐시하며, 릴리즈 노트 기준으로 문자열 본문을 청크마다가 아니라 한 번에 디코딩하고, 검증 시 요청 부분을 한 번만 읽고, 요청 child logger 레벨을 다시 설정하지 않도록 했습니다. 모든 사용자에게 같게 적용됩니다. 근거: `package.json dependencies.find-my-way`, `lib/content-type-parser.js:141-214` (일부만 봄), `lib/content-type.js:62-68` (일부만 봄), `test/content-parser.test.js:769-779` (일부만 봄), `test/internals/validation.test.js:11-20` (일부만 봄), `test/custom-parser.4.test.js:7-15` (일부만 봄), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
+- **`find-my-way` 의존 범위: `^9.6.0`에서 `^9.10.0`으로 상향**: 라우터 의존성의 하한이 올라가 설치 시 9.10.0 이상이 쓰입니다. 모든 라우트 매칭에 쓰이는 패키지지만, 그 버전 사이의 변경 내용은 증거에 없습니다. 새 `routerOptions.compile` 옵션 때문에 올린 것으로 보이나 이는 추정입니다. 근거: `package.json dependencies.find-my-way`
+- **본문 파싱과 검증 내부: content-type 캐시 FIFO화, 중복 읽기 제거**: 파싱된 content-type 캐시가 LRU에서 FIFO로 바뀌었습니다(lib/content-type.js). 파서 완료 콜백은 `AsyncResource.bind()` 대신 `runInAsyncScope()`로 요청의 비동기 컨텍스트를 이어 갑니다(lib/content-type-parser.js, test/content-type-parser-async-context.test.js). 문자열 본문은 청크마다가 아니라 한 번에 디코딩하고(v5.12.6, test/content-parser.test.js), 검증 때 요청의 각 부분을 한 번만 읽습니다(v5.12.5, test/internals/validation.test.js). 모든 사용자에게 같은 성능 변경입니다. 근거: `lib/content-type.js:62-68` (일부만 봄), `lib/content-type-parser.js:141-214` (일부만 봄), `test/content-type-parser-async-context.test.js:1-10` (일부만 봄), `test/content-parser.test.js:769-779` (일부만 봄), `test/internals/validation.test.js:11-20` (일부만 봄), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
 
 <details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>
 
@@ -229,14 +229,15 @@ flowchart LR
 
 #### 알려진 이슈
 
-- [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): `0.0.0.0`에 바인드할 때 `os.networkInterfaces()` 예외로 프로세스가 죽을 수 있다는 미확인 후보입니다. src/server.ts:27은 `host` 없이 `port`만 넘기므로 코드 기준으로는 해당하지 않지만, 배포 시 `0.0.0.0`으로 바인드하도록 바꿀 계획이 있으면 고려하십시오.
-- [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): 라우터 단계 오류가 훅과 `setErrorHandler`, 요청 로그를 우회한다는 미확인 후보이며, 본문 일부상 5.9.0부터 있던 동작이라 이번 업그레이드로 새로 생기는 문제는 아닙니다. src/server.ts:9의 `:id`가 `maxParamLength`(기본 100)를 넘는 요청은 src/plugins/auth.ts:7 훅과 src/server.ts:5 로거를 거치지 않을 수 있습니다.
+- [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): `0.0.0.0`에 바인딩할 때 주소 로깅 중 `os.networkInterfaces()` 예외로 프로세스가 죽을 수 있다는 미해결 보고입니다(후보이며 확인된 결함 아님). src/server.ts:27은 `port`만 넘기므로, 배포 환경에서 `0.0.0.0`로 바인딩하는 경우에만 해당될 수 있습니다.
+- [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): 라우터 단계 에러(`FST_ERR_MAX_PARAM_LENGTH`, `FST_ERR_BAD_URL`)가 훅, `setErrorHandler`, 요청 로그를 거치지 않는다는 미해결 보고입니다. src/server.ts:9의 `:id` 라우트와 src/server.ts:5의 `logger: true`에서 이런 요청이 로그에 남지 않을 수 있습니다. 다만 본문상 5.9.0부터 5.12.6에도 있던 문제라 이번 업그레이드로 새로 생긴 것은 아닙니다.
 
 #### 우리 코드 영향
 
-- `src/server.ts:22`: src/server.ts:5의 HTTP/2 서버에서 src/server.ts:22 트레일러 응답은 GHSA-4mh8-r7rc-xpvc에 해당하던 경로이며 이번에 수정됩니다. 응답 처리 코드가 바뀌었고 hunk가 보이지 않으므로 트레일러 전송을 실제 HTTP/2 연결로 확인해야 하며, 페이로드가 스트림이면 트레일러가 스트림 종료 뒤로 옮겨집니다.
-- `src/plugins/auth.ts:1`: `FastifyPluginAsync`가 참조하는 `FastifyInstance` 타입이 바뀌었습니다. 보이는 변경은 src/plugins/auth.ts:6, src/plugins/auth.ts:7, src/plugins/auth.ts:8 호출과 무관하지만 타입 diff가 잘려 있어 타입 검사로 확인해야 합니다.
-- `src/server.ts:9`: `headers` 스키마에 `propertyNames`가 없어 GHSA-389g-gv7q-r4x8 수정에 따른 거부 동작 변화는 닿지 않습니다. 이 라우트에서 던지는 오류가 있다면 상태코드 400\~599 제한이 적용됩니다.
+- `src/server.ts:22`: GHSA-4mh8-r7rc-xpvc의 HTTP/2 트레일러 예외가 수정된 경로입니다. 트레일러 전송 방식이 바뀌었고, 이 라우트가 스트림을 반환한다면 트레일러가 스트림 종료 후 나갑니다.
+- `src/server.ts:5`: `http2: true`이므로 GHSA-4mh8-r7rc-xpvc 수정과 test/http2/plain.test.js의 `transfer-encoding` 변경 조건에 해당합니다. `routerOptions`를 넘기지 않아 새 `compile` 옵션과는 무관합니다.
+- `src/server.ts:9`: `schema.headers`에 `type`, `properties`, `required`만 있고 `propertyNames`가 없어 GHSA-389g-gv7q-r4x8 변경은 해당하지 않습니다. 핸들러가 범위 밖 `statusCode`를 가진 에러를 던지면 이제 500으로 응답됩니다.
+- `src/plugins/auth.ts:1`: `FastifyPluginAsync`가 참조 타입 변경으로 바뀐 것으로 표시돼(FastifyPluginAsync) 플러그인 인자 `app`의 타입 검사 결과가 달라질 수 있습니다.
 
 </details>
 
@@ -252,4 +253,4 @@ flowchart LR
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 5359fa8..88024ae, 분석 2026-11-27 07:41 UTC</sub>
+<sub>bumplens, model: claude, package-lock.json, 5359fa8..88024ae, 분석 2026-11-27 08:50 UTC</sub>

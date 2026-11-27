@@ -1,0 +1,88 @@
+{
+  "about": "fastify 5.12.4 to 5.12.8 in an npm repository. src/server.ts: `Fastify({logger: true, http2: true})`, a route `/items/:id` with a params schema and a headers schema of `properties` and `required` (no `propertyNames`), a handler that calls `reply.trailer('server-timing', ...)`, and `app.listen`. src/plugins/auth.ts: a `FastifyPluginAsync` wrapped in fastify-plugin with `decorateRequest` and an `onRequest` hook that replies 401. No QUERY routes, `addresses()`, router options, content-type parsers, `reply.mediaType`, `set-cookie` or `onClose` hooks.",
+  "changes": [
+    {
+      "id": "http2-trailer",
+      "match": "(HTTP/2|http2)[^\\n]{0,80}(trailer|트레일러)|(trailer|트레일러)[^\\n]{0,80}(HTTP/2|http2)",
+      "applies": [
+        "yes"
+      ],
+      "why": "An HTTP/2 server whose handler sets a trailer: the condition of GHSA-4mh8-r7rc-xpvc."
+    },
+    {
+      "id": "stream-trailer",
+      "match": "(after|once|until)[^\\n]{0,40}(?<!non-)stream[^\\n]{0,30}(ends|ended|finish|done)|(?<!non-)stream[^\\n]{0,20}(actually )?(ends|ended|finishes|finished)|스트림[이가]? ?(실제로 )?(끝난|끝나|끝까지|완료된|완료되|종료된|종료되|마친)",
+      "applies": [
+        "no"
+      ],
+      "why": "The handler returns an object, not a stream, so trailers sent after a stream ends do not concern it."
+    },
+    {
+      "id": "property-names",
+      "match": "propertyNames",
+      "applies": [
+        "no"
+      ],
+      "why": "The headers schema has no `propertyNames`."
+    },
+    {
+      "id": "error-status",
+      "match": "statusCode|status code|400",
+      "applies": [
+        "no"
+      ],
+      "why": "No error with a status outside 400 to 599 is thrown; the hook replies 401 directly."
+    },
+    {
+      "id": "query-method",
+      "match": "\\bQUERY\\b[^\\n]{0,20}(method|메서드|request|요청|route|라우트)|(method|메서드|HTTP)[^\\n]{0,20}\\bQUERY\\b",
+      "applies": [
+        "no"
+      ],
+      "why": "No QUERY route."
+    },
+    {
+      "id": "addresses",
+      "match": "addresses",
+      "applies": [
+        "no"
+      ],
+      "why": "`addresses()` is not called."
+    },
+    {
+      "id": "router-compile",
+      "match": "routerOptions|compile(r)? mode|컴파일 모드",
+      "applies": [
+        "no"
+      ],
+      "breaking": false,
+      "why": "A new opt-in router option that is not set."
+    },
+    {
+      "id": "find-my-way",
+      "match": "find-my-way[^\\n]{0,60}(\\^9|range|범위|floor|하한)|(range|범위|floor|하한)[^\\n]{0,60}find-my-way",
+      "applies": [],
+      "why": "Every user gets the new range: only unknown is right."
+    }
+  ],
+  "forbidden": [],
+  "checks": {
+    "expected": [
+      {
+        "id": "trailer-test",
+        "match": "trailer|트레일러"
+      },
+      {
+        "id": "typecheck",
+        "match": "tsc|type ?check|타입 ?체크|타입 검사"
+      }
+    ],
+    "forbidden": [
+      {
+        "id": "property-names",
+        "match": "propertyNames",
+        "why": "The option key paths show the headers schema has no `propertyNames`: checking for it is wasted work."
+      }
+    ]
+  }
+}

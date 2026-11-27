@@ -106,7 +106,8 @@ function prose(text: string, refs: EvidenceRef[], table = false): string {
       const inner = part.slice(1, -1).replace(/\s+/g, ' ').trim()
       // A span of only spaces would become an empty pair of backticks, which joins the closing
       // backtick of the span before it and ends neither: it is escaped as text instead.
-      if (i % 2 === 1 && inner) return table ? code(inner) : `\`${inner}\``
+      if (i % 2 === 1 && inner)
+        return table ? code(inner, true) : `\`${inner}\``
       // Ids first, then the escaping over the result: a label must not complete a link with the
       // text around it (an export named `https` cited as `A1://...`).
       return escapeText(
@@ -117,21 +118,18 @@ function prose(text: string, refs: EvidenceRef[], table = false): string {
 }
 
 /** Text that goes inside a code span: markdown is inert there, but backticks, newlines and pipes are not. */
-function codeSafe(value: string): string {
-  return (
-    value
-      .replace(/`/g, "'")
-      .replace(/\s+/g, ' ')
-      .trim()
-      // GitHub (cmark-gfm) reads a pipe after any backslash as escaped, inside a code span too, and
-      // drops one backslash: one more before each pipe keeps the cell and shows the value as written.
-      // micromark ends the cell after an even run instead; the comment is rendered by GitHub.
-      .replace(/\|/g, '\\|')
-  )
+function codeSafe(value: string, table: boolean): string {
+  const safe = value.replace(/`/g, "'").replace(/\s+/g, ' ').trim()
+  // In a table cell GitHub (cmark-gfm) reads a pipe after any backslash as escaped, inside a code
+  // span too, and drops one backslash: one more before each pipe keeps the cell and shows the value
+  // as written. Anywhere else the backslash would show. micromark ends the cell after an even run
+  // instead; the comment is rendered by GitHub.
+  return table ? safe.replace(/\|/g, '\\|') : safe
 }
 
-function code(value: string): string {
-  return `\`${codeSafe(value)}\``
+/** A code span; `table` when it goes into a table cell, where a pipe would end the cell. */
+function code(value: string, table = false): string {
+  return `\`${codeSafe(value, table)}\``
 }
 
 function html(value: string): string {
@@ -167,9 +165,13 @@ function safeReason(reason: FloorReason): FloorReason {
   switch (reason.code) {
     case 'export-removed':
     case 'export-changed':
-      return {...reason, name: codeSafe(clip(reason.name, MAX_NAME))}
+      // Shown in table cells as well as lists: escaped for a cell. An export name has no pipe.
+      return {...reason, name: codeSafe(clip(reason.name, MAX_NAME), true)}
     case 'entry-removed':
-      return {...reason, specifier: codeSafe(clip(reason.specifier, MAX_NAME))}
+      return {
+        ...reason,
+        specifier: codeSafe(clip(reason.specifier, MAX_NAME), true),
+      }
     case 'vuln-introduced':
     case 'vuln-remaining':
       return {...reason, ids: reason.ids.map(escapeText)}
@@ -387,14 +389,16 @@ function signal(reason: FloorReason): string {
   return RISKY_CODES.has(reason.code) ? '🔴' : '🟡'
 }
 
-function importerName(importer: string, m: Messages): string {
-  return importer === '.' ? m.rootImporter : code(importer)
+function importerName(importer: string, m: Messages, table = false): string {
+  return importer === '.' ? m.rootImporter : code(importer, table)
 }
 
-function pathText(path: string[], m: Messages): string {
+function pathText(path: string[], m: Messages, table = false): string {
   return path
     .map((step, i) =>
-      i === 0 ? importerName(step, m) : code(clip(step, MAX_NAME)),
+      i === 0
+        ? importerName(step, m, table)
+        : code(clip(step, MAX_NAME), table),
     )
     .join(' → ')
 }
@@ -632,9 +636,9 @@ function axes(p: PackageReport, m: Messages): string[] {
   diffScope.push(...note(m.sources.files, e.files.status))
   const apiParts = e.api.diffs.flatMap((d) =>
     d.status === 'entry-removed'
-      ? [m.apiEntryRemoved(code(d.specifier), d.condition)]
+      ? [m.apiEntryRemoved(code(d.specifier, true), d.condition)]
       : d.changes.length > 0
-        ? [m.apiScope(code(d.specifier), d.condition, d.changes.length)]
+        ? [m.apiScope(code(d.specifier, true), d.condition, d.changes.length)]
         : [],
   )
   if (apiParts.length > 0) {
@@ -674,7 +678,7 @@ function axes(p: PackageReport, m: Messages): string[] {
       m.laterScope(
         e.later.checked.length,
         e.later.total,
-        e.later.clean ? code(e.later.clean) : null,
+        e.later.clean ? code(e.later.clean, true) : null,
       ),
     )
   if (e.upstream.issuesStatus === 'ok' || e.upstream.issuesStatus === 'partial')
@@ -693,11 +697,14 @@ function axes(p: PackageReport, m: Messages): string[] {
     codeSignals = [m.transitiveCode]
     const shortest = e.bump.paths?.[0]
     codeScope = shortest
-      ? [m.shortestPath(pathText(shortest, m))]
+      ? [m.shortestPath(pathText(shortest, m, true))]
       : e.bump.dependents.length > 0
         ? [
             m.dependentsScope(
-              e.bump.dependents.slice(0, MAX_WHERE).map(code).join(', ') +
+              e.bump.dependents
+                .slice(0, MAX_WHERE)
+                .map((d) => code(d, true))
+                .join(', ') +
                 (e.bump.dependents.length > MAX_WHERE
                   ? ` ${m.whereMore(e.bump.dependents.length - MAX_WHERE)}`
                   : ''),
@@ -1026,7 +1033,10 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     }
   } else if (e.bump.dependents.length > 0) {
     out.push(
-      `- **${m.dependents}**: ${e.bump.dependents.slice(0, MAX_LIST).map(code).join(', ')}`,
+      `- **${m.dependents}**: ${e.bump.dependents
+        .slice(0, MAX_LIST)
+        .map((d) => code(d))
+        .join(', ')}`,
     )
   }
   out.push(...severityTable(p, m))
@@ -1284,7 +1294,7 @@ function evidenceTags(
   return [
     ...(notesOnly ? [m.notesOnly] : []),
     ...(names && c.unseen?.length
-      ? [m.unseenNames(c.unseen.map(code).join(', '))]
+      ? [m.unseenNames(c.unseen.map((n) => code(n)).join(', '))]
       : []),
   ]
 }
@@ -1656,6 +1666,126 @@ function summaryBox(
   return lines
 }
 
+/**
+ * The changes not analyzed, grouped by why they changed: under the analyzed upgrade whose
+ * dependencies they are (its own first, then those below them), new or removed direct dependencies,
+ * those over the analysis limit, and the rest. A package reached through two analyzed upgrades is
+ * listed under both: the lockfile says where it hangs, not which upgrade caused it.
+ */
+function listedSection(
+  listed: Bump[],
+  packages: PackageReport[],
+  m: Messages,
+  reportPath: string,
+  room: number,
+): string[] {
+  if (listed.length === 0) return []
+  const label = (b: Bump) =>
+    `${code(b.name)} ${escapeText(b.to ?? b.from ?? '')}`
+  // Whether any names were left out inside a group: the full list is then in the report.
+  let cut = false
+  const names = (items: Bump[], cap = MAX_LIST, show = label) => {
+    if (items.length > cap) cut = true
+    return (
+      items.slice(0, cap).map(show).join(', ') +
+      (items.length > cap ? m.more(items.length - cap) : '')
+    )
+  }
+  const lines: string[] = []
+  const placed = new Set<Bump>()
+  for (const p of packages) {
+    for (const added of [true, false]) {
+      const at = `${p.bump.name}@${added ? p.bump.to : p.bump.from}`
+      // Where the upgrade is on a chain to the package, wherever it is: a transitive one counts too.
+      const below = (path: string[]) => {
+        const i = path.indexOf(at, 1)
+        return i === -1 || i === path.length - 1 ? -1 : i
+      }
+      const under = listed.filter(
+        (b) =>
+          !b.direct &&
+          (b.kind === 'added') === added &&
+          (b.kind === 'added' || b.kind === 'removed') &&
+          (b.paths ?? []).some((path) => below(path) !== -1),
+      )
+      if (under.length === 0) continue
+      for (const b of under) placed.add(b)
+      // Its own dependency when a chain has the package right after it; read from the paths, which
+      // a removed package has from the old lockfile while it has no dependents in the new one.
+      const own = under.filter((b) =>
+        (b.paths ?? []).some((path) => {
+          const i = below(path)
+          return i !== -1 && i === path.length - 2
+        }),
+      )
+      const deeper = under.filter((b) => !own.includes(b))
+      const pkgLabel = `${code(p.bump.name)} ${escapeText(versions(p.bump))}`
+      lines.push(
+        `- ${added ? m.listedAddedBy(pkgLabel) : m.listedRemovedBy(pkgLabel)}: ${[
+          ...(own.length > 0 ? [names(own)] : []),
+          // Ten names a line in all, its own first.
+          ...(deeper.length > 0
+            ? [m.listedBelow(names(deeper, Math.max(MAX_LIST - own.length, 1)))]
+            : []),
+        ].join(', ')}`,
+      )
+    }
+  }
+  const rest = listed.filter((b) => !placed.has(b))
+  const groups: [string, Bump[], boolean][] = [
+    [
+      m.listedNewDirect,
+      rest.filter((b) => b.direct && b.kind === 'added'),
+      false,
+    ],
+    [
+      m.listedGoneDirect,
+      rest.filter((b) => b.direct && b.kind === 'removed'),
+      false,
+    ],
+    [m.listedOverLimit, rest.filter((b) => b.from && b.to), true],
+    [
+      m.listedOtherAdded,
+      rest.filter((b) => !b.direct && b.kind === 'added'),
+      false,
+    ],
+    [
+      m.listedOtherRemoved,
+      rest.filter((b) => !b.direct && b.kind === 'removed'),
+      false,
+    ],
+  ]
+  for (const [title, items, both] of groups) {
+    if (items.length === 0) continue
+    // Bumps over the limit changed version: both sides say what was not analyzed.
+    const shown = both
+      ? names(
+          items,
+          MAX_LIST,
+          (b) => `${code(b.name)} ${escapeText(versions(b))}`,
+        )
+      : names(items)
+    lines.push(`- ${title}: ${shown}`)
+  }
+  // Bounded in lines and characters: a lockfile rewrite can add hundreds of packages with long names.
+  const shown: string[] = []
+  let size = 0
+  for (const line of lines.slice(0, MAX_LIST)) {
+    if (size + line.length + 1 > room) break
+    shown.push(line)
+    size += line.length + 1
+  }
+  if (shown.length < lines.length)
+    shown.push(
+      `- ${m.listedMore(lines.length - shown.length, escapeText(reportPath))}`,
+    )
+  else if (cut) shown.push(`- ${m.listedFull(escapeText(reportPath))}`)
+  return [m.listedTitle(listed.length), '', ...shown]
+}
+
+/** The most the list of changes not analyzed takes: the table and the packages come first. */
+const LISTED_CHARS = 4_000
+
 function guide(m: Messages): string {
   return [
     `<details><summary>${m.guideTitle}</summary>`,
@@ -1686,16 +1816,10 @@ export function renderMarkdown(
     return [...header, m.noChanges, ''].join('\n')
   }
 
-  const rows = [
-    ...packages.map((p) => {
-      const lead = leadOf(p)
-      return `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${changeHeadline(p, m, true)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
-    }),
-    ...report.listed.map(
-      (b) =>
-        `| ${code(b.name)} | ${versions(b)} | ${kindCell(b, m)} | - | - | - | - |`,
-    ),
-  ]
+  const rows = packages.map((p) => {
+    const lead = leadOf(p)
+    return `| ${code(p.bump.name, true)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${changeHeadline(p, m, true)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
+  })
   const generated = report.generatedAt
     ? `, ${m.generated} ${report.generatedAt.slice(0, 16).replace('T', ' ')} UTC`
     : ''
@@ -1712,8 +1836,15 @@ export function renderMarkdown(
           .join(', ')}`
       : ''
   const hint = ['>', `> ${m.guideHint}`]
+  const notAnalyzed = listedSection(
+    report.listed,
+    packages,
+    m,
+    reportPath,
+    Math.min(LISTED_CHARS, Math.floor(budget / 10)),
+  )
   const fixed =
-    [...header, ...tableHead, ...hint].join('\n').length +
+    [...header, ...tableHead, ...hint, ...notAnalyzed].join('\n').length +
     footer.length +
     skippedLine.length +
     400
@@ -1735,6 +1866,7 @@ export function renderMarkdown(
   if (shown.length < rows.length) {
     table.push('', m.omittedRows(rows.length - shown.length, reportPath))
   }
+  if (notAnalyzed.length > 0) table.push('', ...notAnalyzed)
   if (skippedLine) table.push('', skippedLine)
 
   let used =
