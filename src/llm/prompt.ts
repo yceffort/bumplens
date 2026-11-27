@@ -1,4 +1,4 @@
-import {type Excerpt, hunkOrder} from '../diff/files.ts'
+import {type Excerpt, hunkOrder, leadingLines} from '../diff/files.ts'
 import type {PackageEvidence} from '../evidence.ts'
 import {LANGUAGE_NAME, type Language} from '../i18n.ts'
 import {floorFor, usedFor} from '../verdict.ts'
@@ -34,6 +34,8 @@ const EXCERPT_SHARE = Math.floor(PROMPT_BUDGET * 0.5)
 /** A file's share in the first round, at most, and the least a file is given before it is left out. */
 const EXCERPT_FIRST = 1_500
 const EXCERPT_FLOOR = 500
+/** Of a cut first hunk, at least this much past the file header, or the file is left out. */
+const EXCERPT_BODY = 150
 /** The most one file shows, as much as the collection keeps of it. */
 const EXCERPT_MAX = 8_000
 
@@ -135,7 +137,11 @@ function shownLines(patch: string): string | undefined {
  */
 function trimPatch(patch: string, max: number): string {
   if (patch.length <= max) return patch
+  const cut = '… (hunk cut)\n'
   const [head, ...hunks] = patch.split(/\n(?=@@)/)
+  // Text without hunk headers is cut by lines like one hunk.
+  if (hunks.length === 0)
+    return `${leadingLines(head as string, max - cut.length)}${cut}`
   let out = `${head}\n`
   let shown = 0
   for (const hunk of hunks) {
@@ -144,12 +150,7 @@ function trimPatch(patch: string, max: number): string {
     shown++
   }
   if (shown > 0) return out
-  const lines = (hunks[0] ?? '').split('\n')
-  for (const line of lines) {
-    if (out.length + line.length + 40 > max) break
-    out += `${line}\n`
-  }
-  return `${out}… (hunk cut)\n`
+  return `${out}${leadingLines(hunks[0] as string, max - out.length - cut.length)}${cut}`
 }
 
 function truncate(text: string, max: number): string {
@@ -176,6 +177,10 @@ function pooled(id: string, x: Excerpt): Pooled {
   return {id, x, head: head as string, hunks, order: hunkOrder(hunks)}
 }
 
+function headerLength(p: Pooled): number {
+  return p.head ? p.head.length + 1 : 0
+}
+
 /** The header and the first `n` hunks in room order, shown in file order. */
 function render(p: Pooled, n: number): string {
   const picked = p.order.slice(0, n).sort((a, b) => a - b)
@@ -191,22 +196,30 @@ function render(p: Pooled, n: number): string {
  */
 function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
   const files = pool.filter((p) => p.hunks.length > 0)
+  // The room left once every header is paid for, split evenly for the first round.
+  const headers = files.reduce((n, p) => n + headerLength(p), 0)
   const share = Math.max(
     EXCERPT_FLOOR,
-    Math.min(EXCERPT_FIRST, Math.floor(room / Math.max(files.length, 1))),
+    Math.min(
+      EXCERPT_FIRST,
+      Math.floor((room - headers) / Math.max(files.length, 1)),
+    ),
   )
   const shown = new Map<Pooled, {n: number; patch: string; cut: boolean}>()
   let used = 0
   for (const p of files) {
     const whole = render(p, 1)
-    if (whole.length <= share && used + whole.length <= room) {
+    // The share is for the hunk: a long path's header comes on top, not out of it.
+    const cap = headerLength(p) + share
+    if (whole.length <= cap && used + whole.length <= room) {
       shown.set(p, {n: 1, patch: whole, cut: false})
       used += whole.length
       continue
     }
-    const max = Math.min(share, room - used)
-    if (max < EXCERPT_FLOOR) continue
+    const max = Math.min(cap, room - used)
+    if (max - headerLength(p) < EXCERPT_BODY) continue
     const patch = trimPatch(whole, max)
+    if (p.head && !patch.includes('\n@@')) continue
     shown.set(p, {n: 1, patch, cut: true})
     used += patch.length
   }
@@ -232,13 +245,15 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
   for (const p of files) {
     const s = shown.get(p)
     if (!s?.cut) continue
+    const first = render(p, 1)
     const patch = trimPatch(
-      render(p, 1),
+      first,
       Math.min(EXCERPT_MAX, s.patch.length + room - used),
     )
     if (patch.length <= s.patch.length) continue
     used += patch.length - s.patch.length
-    shown.set(p, {...s, patch})
+    // Grown to the whole hunk, it is no longer cut.
+    shown.set(p, {n: 1, patch, cut: patch !== first})
   }
   return files.flatMap((p) => {
     const s = shown.get(p)
@@ -602,16 +617,24 @@ export function buildPrompt(
   // never below a little of every file they show, so the code evidence thins before any of it goes.
   const excerptChars = () =>
     evidence.diffExcerpts.reduce((n, x) => n + x.patch.length, 0)
+  // Within the files shown now: a file the first fit left out must not take the room of one it kept.
+  const shownPool = () => {
+    const ids = new Set(evidence.diffExcerpts.map((x) => x.id))
+    return pool.filter((p) => ids.has(p.id))
+  }
   const refit = (floor: number) => {
+    const files = shownPool()
     for (let i = 0; i < 8 && size() > PROMPT_BUDGET; i++) {
       const room = Math.max(floor, excerptChars() - (size() - PROMPT_BUDGET))
       if (room >= excerptChars()) return
-      evidence.diffExcerpts = fitExcerpts(pool, room)
+      evidence.diffExcerpts = fitExcerpts(files, room)
     }
   }
+  // Enough for each shown file's first hunk, up to a floor's worth past its header: every one stays.
   refit(
-    evidence.diffExcerpts.reduce(
-      (n, x) => n + Math.min(x.patch.length, EXCERPT_FLOOR),
+    shownPool().reduce(
+      (n, p) =>
+        n + Math.min(render(p, 1).length, headerLength(p) + EXCERPT_FLOOR),
       0,
     ),
   )
@@ -660,6 +683,8 @@ export function buildPrompt(
         r.code === 'deprecated' ? {...r, message: truncate(r.message, 300)} : r,
       )
   }
+  // Set before the excerpts grow into what is left, so the count cannot push the prompt over.
+  evidence.manifestOmitted = e.manifest.length - evidence.manifestChanges.length
   // Room the rest leaves goes back to the excerpts, a hunk at a time: the budget is not left unused
   // while a file shows only its first hunk.
   for (let i = 0; i < 4; i++) {
@@ -667,7 +692,12 @@ export function buildPrompt(
     if (spare < EXCERPT_FLOOR) break
     const before = evidence.diffExcerpts
     const had = excerptChars()
-    evidence.diffExcerpts = fitExcerpts(pool, had + spare)
+    // More room may bring in files the earlier fits left out, but never at the cost of one shown.
+    const grown = fitExcerpts(pool, had + spare)
+    const kept = new Set(grown.map((x) => x.id))
+    evidence.diffExcerpts = before.every((x) => kept.has(x.id))
+      ? grown
+      : fitExcerpts(shownPool(), had + spare)
     // JSON escaping makes a patch longer in the prompt than in characters: trim back what overshoots.
     refit(had)
     if (excerptChars() <= had || size() > PROMPT_BUDGET) {
@@ -702,9 +732,6 @@ export function buildPrompt(
       })
     }
   }
-  if (payload === evidence)
-    evidence.manifestOmitted =
-      e.manifest.length - evidence.manifestChanges.length
   const user = JSON.stringify(payload)
   // Offer only the ids the model can still see, so a trimmed item cannot be cited. Read them from
   // the evidence items themselves: package text in the payload could contain an id-like string.

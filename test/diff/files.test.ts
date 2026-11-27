@@ -4,7 +4,7 @@ import {dirname, join} from 'node:path'
 
 import {describe, expect, it} from 'vitest'
 
-import {categorize, diffFiles} from '../../src/diff/files.ts'
+import {categorize, diffFiles, hunkOrder} from '../../src/diff/files.ts'
 
 function tree(files: Record<string, string | Buffer>): string {
   const root = mkdtempSync(join(tmpdir(), 'bumplens-files-'))
@@ -159,6 +159,37 @@ describe('diffFiles hunk order', () => {
       hunksShown: 2,
       truncated: false,
     })
+  })
+})
+
+describe('hunkOrder', () => {
+  it('counts a hunk as import-only only when every changed line is a whole import statement', () => {
+    const h = (...lines: string[]) => ['@@ -1,1 +1,1 @@', ...lines].join('\n')
+    expect(
+      hunkOrder([
+        h("+import a from './a.js'", "-import {b} from 'b'"),
+        h('+run()'),
+      ]),
+    ).toEqual([1, 0])
+    expect(
+      hunkOrder([
+        h("+import dep from 'dep'; export const timeout = 0;"),
+        h('+run()'),
+      ]),
+    ).toEqual([0, 1])
+    expect(
+      hunkOrder([h("+const x = require('x'); x.go()"), h('+run()')]),
+    ).toEqual([0, 1])
+    expect(
+      hunkOrder([
+        h(
+          "+export * from './x.js'",
+          "+} from './y.js'",
+          "+const {a} = require('a')",
+        ),
+        h('+run()'),
+      ]),
+    ).toEqual([1, 0])
   })
 })
 

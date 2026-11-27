@@ -183,8 +183,9 @@ async function patchFor(
 }
 
 /** Only import, require and re-export lines change: the hunk says what a file uses, not what it does. */
+// One whole statement per line: `import x from 'y'; run()` changes code too.
 const IMPORT_LINE =
-  /^\s*(?:import\s+[\w{*'"$]|export\s+(?:\*|\{[^}]*\})\s*from\s|\}\s*from\s+['"]|(?:const|let|var)\s+[\w${}\s,:]+=\s*require\(\s*['"][^'"]+['"]\s*\)[;,]?\s*$)/
+  /^\s*(?:import\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*(?:from\s+)?['"][^'"]+['"]|export\s+(?:type\s+)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s+['"][^'"]+['"]|\}\s*from\s+['"][^'"]+['"]|(?:const|let|var)\s+(?:[\w$]+|\{[^}]*\})\s*=\s*require\(\s*['"][^'"]+['"]\s*\))\s*;?\s*$/
 function importOnly(hunk: string): boolean {
   const changed = hunk
     .split('\n')
@@ -203,6 +204,26 @@ export function hunkOrder(hunks: string[]): number[] {
 }
 
 const header = (path: string) => `--- a/${path}\n+++ b/${path}\n`
+
+/**
+ * The leading lines of a hunk that fit `room` characters. When not one line past its `@@` header
+ * fits (a minified line, say), that line cut short, so a cut hunk never shows only its header.
+ */
+export function leadingLines(hunk: string, room: number): string {
+  const lines = hunk.split('\n')
+  let kept = ''
+  let count = 0
+  for (const line of lines) {
+    if (kept.length + line.length + 1 > room) break
+    kept += `${line}\n`
+    count++
+  }
+  const header = lines[0]?.startsWith('@@') ? 1 : 0
+  const left = room - kept.length - 2
+  if (count <= header && count < lines.length && left > 20)
+    kept += `${(lines[count] as string).slice(0, left)}…\n`
+  return kept
+}
 
 /**
  * Whole hunks while they fit `cap`, code before imports, shown in file order; when even the first
@@ -227,13 +248,10 @@ function fit(
     picked.push(i)
   }
   if (picked.length === 0 && hunks.length > 0) {
-    const room = cap - header(path).length - 40
-    const lines = (hunks[order[0] as number] as string).split('\n')
-    let kept = ''
-    for (const line of lines) {
-      if (kept.length + line.length + 1 > room) break
-      kept += `${line}\n`
-    }
+    const kept = leadingLines(
+      hunks[order[0] as number] as string,
+      cap - header(path).length - 40,
+    )
     return {
       patch: `${header(path)}${kept}… (hunk cut)\n`,
       hunksShown: 1,
