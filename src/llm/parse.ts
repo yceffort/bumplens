@@ -62,6 +62,27 @@ const VERDICTS = new Set(['safe', 'review', 'risky'])
 const NAME = /[A-Za-z_$][\w$]*/g
 /** Literals and names this short say nothing about whether the evidence backs a change. */
 const NOT_NAMES = new Set(['true', 'false', 'null', 'undefined'])
+/** JavaScript's own globals and their members (`JSON.stringify`, `then`): no package has to name them. */
+const BUILTIN_NAMES = (() => {
+  const out = new Set<string>()
+  const add = (value: unknown) => {
+    if (!value || (typeof value !== 'object' && typeof value !== 'function'))
+      return
+    for (const key of Object.getOwnPropertyNames(value))
+      out.add(key.toLowerCase())
+  }
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    out.add(name.toLowerCase())
+    try {
+      const value = (globalThis as Record<string, unknown>)[name]
+      add(value)
+      add((value as {prototype?: unknown} | undefined)?.prototype)
+    } catch {
+      // A getter that throws outside its environment names nothing more.
+    }
+  }
+  return out
+})()
 const MAX_UNSEEN = 3
 
 /**
@@ -96,7 +117,8 @@ function unseenNames(text: string, seen: Set<string>): string[] {
       if (
         name.length >= 3 &&
         !NOT_NAMES.has(name) &&
-        !seen.has(name.toLowerCase())
+        !seen.has(name.toLowerCase()) &&
+        !BUILTIN_NAMES.has(name.toLowerCase())
       )
         out.add(name)
   return [...out].slice(0, MAX_UNSEEN)

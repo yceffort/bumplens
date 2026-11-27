@@ -2045,7 +2045,7 @@ describe('what changed', () => {
     )
   })
 
-  it('marks in the open list a change only the notes back, and names the evidence never mentions', () => {
+  it('marks a change only the notes back, and names the evidence never mentions in the details only', () => {
     const p = pkg('axios', 'review', {
       refs,
       llm: llm([
@@ -2069,10 +2069,12 @@ describe('what changed', () => {
       ]),
     })
     const md = renderMarkdown(report([p]))
-    const tags = '_(릴리즈 노트 기준, 근거에서 찾지 못한 이름: `duration`)_'
-    expect(md).toContain(`  - \`response.duration\` added ${tags}\n`)
+    // The open list keeps what bears on the decision; the name warning is in the details.
+    expect(md).toContain('  - `response.duration` added _(릴리즈 노트 기준)_\n')
     expect(md).toContain('  - fetch: cache kept\n')
-    expect(md).toContain(`- **\`response.duration\` added**: s ${tags}`)
+    expect(md).toContain(
+      '- **`response.duration` added**: s _(릴리즈 노트 기준, 근거에서 찾지 못한 이름: `duration`)_',
+    )
   })
 
   it('opens with the verdict and what to check before merging, then what changed', () => {
@@ -2154,8 +2156,11 @@ describe('what changed', () => {
       refs,
       llm: {...llm([]), verdict: 'safe', recommendation: 'Merge it.'},
     })
-    expect(renderMarkdown(report([p]))).toMatch(
-      /\*\*판단\*\*: 🟡 검토 필요, [^\n]+\. Merge it\.\n/,
+    const md = renderMarkdown(report([p]))
+    // The LLM's advice to merge would contradict the verdict the rules set: their reason stands.
+    expect(md).toMatch(
+      /\*\*판단\*\*: 🟡 검토 필요, [^\n]+\. LLM의 판정\(✅ 안전\)보다 규칙의 판정이 높습니다\. 병합 전에 이 사유부터 확인하십시오\.\n/,
     )
+    expect(md).not.toContain('Merge it.')
   })
 })

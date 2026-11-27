@@ -339,6 +339,13 @@ describe('scanUsage follows values that come from the package', () => {
       "app.get('/h', {schema: {headers: {type: 'object', properties: {'x-api-key': {type: 'string'}}, required: ['x-api-key']}, params: {type: 'object'}}}, async () => 1)",
       '',
     ].join('\n'),
+    'src/keys.ts': [
+      "import Fastify from 'fastify'",
+      'const app = Fastify()',
+      "app.get('/r', {schema: {response: {200: ok}}}, h)",
+      "app.get('/s', {...base, [name]: 1, url: '/s'}, h)",
+      '',
+    ].join('\n'),
     'src/many.ts': [
       "import Fastify from 'fastify'",
       `Fastify({${Array.from({length: 20_000}, (_, i) => `k${i}: ${i}`).join(', ')}})`,
@@ -533,9 +540,10 @@ describe('scanUsage follows values that come from the package', () => {
   it('keeps the first option keys of a huge object and stops there', async () => {
     const usage = await scan('fastify')
     const site = usage.sites.find((s) => s.file === 'src/many.ts')!
-    expect(site.calls?.[0]?.options).toEqual(
-      Array.from({length: 12}, (_, i) => `k${i}`),
-    )
+    expect(site.calls?.[0]?.options).toEqual([
+      ...Array.from({length: 12}, (_, i) => `k${i}`),
+      '…',
+    ])
   })
 
   it('does not follow a require binding assigned again', async () => {
@@ -704,6 +712,15 @@ describe('scanUsage follows values that come from the package', () => {
       'schema.headers.properties',
       'schema.headers.required',
       'schema.params.type',
+    ])
+  })
+
+  it('records numeric keys, and marks options it could not read with a last …', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/keys.ts')!
+    expect(site.calls?.slice(1).map((c) => c.options)).toEqual([
+      ['schema', 'schema.response', 'schema.response.200'],
+      ['url', '…'],
     ])
   })
 })

@@ -270,7 +270,7 @@ describe('parseLlmResponse', () => {
     expect(
       change(
         '`response.duration` added',
-        'set to `true` by `createInstance()` with `Accept-Encoding`, and `inventedApi(x)`, `ab`, `otherMissing.duration`',
+        'set to `true` by `createInstance()` with `Accept-Encoding`, kept out of `JSON.stringify(error)` and `Object.keys`, and `inventedApi(x)`, `ab`, `otherMissing.duration`',
         evidence,
       )?.unseen,
     ).toEqual(['inventedApi', 'otherMissing'])

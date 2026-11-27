@@ -1265,11 +1265,15 @@ function appliesTag(
   return m.appliesYes(site ? code(site.location ?? site.short) : '')
 }
 
-/** Tags every change carries, open list and details alike: what backs it and what it names. */
+/**
+ * What backs a change and, in the details, the names it uses that the evidence lacks: a warning to
+ * check there, kept out of the open list people decide from.
+ */
 function evidenceTags(
   c: ChangeItem,
   refs: Map<string, EvidenceRef>,
   m: Messages,
+  names: boolean,
 ): string[] {
   const backing = c.refs
     .map((id) => refs.get(id))
@@ -1279,7 +1283,9 @@ function evidenceTags(
     backing.every((r) => r?.kind === 'changelog' || r?.kind === 'release')
   return [
     ...(notesOnly ? [m.notesOnly] : []),
-    ...(c.unseen?.length ? [m.unseenNames(c.unseen.map(code).join(', '))] : []),
+    ...(names && c.unseen?.length
+      ? [m.unseenNames(c.unseen.map(code).join(', '))]
+      : []),
   ]
 }
 
@@ -1306,7 +1312,7 @@ function changesSection(
       ...(c.breaking ? [m.changeKind[c.kind]] : []),
       ...(ours ? [m.ourApi] : []),
       ...(applies ? [applies] : []),
-      ...evidenceTags(c, refs, m),
+      ...evidenceTags(c, refs, m, true),
     ]
     // The same export changed under import and require reads the same; cite it once.
     const shown = [...new Set(cited.map((r) => citeRef(r, m)))].slice(
@@ -1425,7 +1431,7 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
       const tags = [
         ...(ours && c.applies !== 'yes' ? [m.ourApi] : []),
         ...(applies ? [applies] : []),
-        ...evidenceTags(c, refs, m),
+        ...evidenceTags(c, refs, m, false),
       ]
       out.push(
         `  - ${prose(c.title, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}`,
@@ -1448,17 +1454,19 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
 
 /** A package in the comment: its open change list, then its folded details. */
 /**
- * Whether it can merge: the verdict, and the LLM's condition for merging. When the rules set a
- * stricter verdict than the LLM's, or there is no LLM, the rules' reason comes with it.
+ * Whether it can merge: the verdict with the LLM's condition for merging. When the rules set a
+ * stricter verdict than the LLM's, their reason stands instead, since the LLM's advice to merge
+ * would contradict it; without an LLM, the rules' reason is all there is.
  */
 function decision(p: PackageReport, m: Messages): string {
   const lead = leadOf(p)
-  const rules =
-    lead && (!p.llm || p.llm.verdict !== p.verdict)
-      ? `, ${leadText(lead, m, false)}`
-      : ''
-  const advice = p.llm?.recommendation.trim()
-  return `**${m.decision}**: ${m.verdict[p.verdict]}${rules}.${advice ? ` ${prose(advice, p.refs)}` : ''}`
+  const head = `**${m.decision}**: ${m.verdict[p.verdict]}`
+  const rules = lead ? `, ${leadText(lead, m, false)}` : ''
+  if (!p.llm) return `${head}${rules}.`
+  if (p.llm.verdict !== p.verdict)
+    return `${head}${rules}. ${m.rulesStricter(m.verdict[p.llm.verdict])}`
+  const advice = p.llm.recommendation.trim()
+  return `${head}.${advice ? ` ${prose(advice, p.refs)}` : ''}`
 }
 
 const MAX_CHECKS_TIGHT = 3

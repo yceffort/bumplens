@@ -620,9 +620,10 @@ function scanFile(
     }
     const written = node.getText(source).replace(/\s+/g, ' ')
     // Key paths of object arguments, level by level (`schema`, then `schema.headers`, then
-    // `schema.headers.properties`): enough to show, then no more looking, as an object can have
-    // thousands of keys.
+    // `schema.headers.properties`), at most MAX_OPTIONS; a last `…` when some could not be read (a
+    // spread, a computed key) or did not fit, so their absence is never taken as proof.
     const options = new Set<string>()
+    let left = false
     const objects: {
       value: ts.ObjectLiteralExpression
       path: string
@@ -633,13 +634,27 @@ function scanFile(
       if (ts.isObjectLiteralExpression(value))
         objects.push({value, path: '', depth: 1})
     }
-    for (let i = 0; i < objects.length && options.size < MAX_OPTIONS; i++) {
+    for (
+      let i = 0;
+      i < objects.length && !(left && options.size >= MAX_OPTIONS);
+      i++
+    ) {
       const {value, path, depth} = objects[i] as (typeof objects)[number]
       for (const prop of value.properties) {
-        if (options.size >= MAX_OPTIONS) break
         const name = prop.name
-        if (!name || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name)))
+        if (
+          options.size >= MAX_OPTIONS ||
+          !name ||
+          !(
+            ts.isIdentifier(name) ||
+            ts.isStringLiteralLike(name) ||
+            ts.isNumericLiteral(name)
+          )
+        ) {
+          left = true
+          if (options.size >= MAX_OPTIONS) break
           continue
+        }
         const key = `${path}${name.text}`
         options.add(key)
         if (depth >= MAX_OPTION_DEPTH || !ts.isPropertyAssignment(prop))
@@ -655,7 +670,7 @@ function scanFile(
         written.length > CALL_TEXT
           ? `${written.slice(0, CALL_TEXT - 1)}…`
           : written,
-      options: [...options],
+      options: left ? [...options, '…'] : [...options],
     })
   }
   if (rooted) {

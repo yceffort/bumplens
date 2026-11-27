@@ -46,6 +46,7 @@ export interface Messages {
   evidenceOk: string
   changesTitle: string
   decision: string
+  rulesStricter: (llm: string) => string
   beforeMerge: string
   noInterpretation: string
   changeDetails: (versions: string) => string
@@ -237,6 +238,8 @@ const ko: Messages = {
   evidenceOk: '모두 수집됨',
   changesTitle: '무엇이 바뀌었나',
   decision: '판단',
+  rulesStricter: (llm) =>
+    `LLM의 판정(${llm})보다 규칙의 판정이 높습니다. 병합 전에 이 사유부터 확인하십시오.`,
   beforeMerge: '올리기 전에 확인할 것',
   noInterpretation: '위의 판단과 확인할 것 외에 LLM이 덧붙인 해석은 없습니다.',
   changeDetails: (versions) => `변경 상세 (${versions})`,
@@ -532,6 +535,8 @@ const en: Messages = {
   evidenceOk: 'all collected',
   changesTitle: 'What changed',
   decision: 'Verdict',
+  rulesStricter: (llm) =>
+    `The rules set a stricter verdict than the LLM (${llm}): check this reason before merging.`,
   beforeMerge: 'Before merging, check',
   noInterpretation:
     'The LLM added nothing beyond the verdict and the checks above.',
