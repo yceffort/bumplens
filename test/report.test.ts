@@ -1763,4 +1763,29 @@ describe('what changed', () => {
     expect(line?.match(/`/g)).toHaveLength(6)
     expect(line).toContain('`"<img src=x onerror=alert(1)>"`')
   })
+
+  it('retries with the shorter list before leaving a package out', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm(
+        Array.from({length: 5}, (_, i) => ({
+          kind: 'behavior' as const,
+          breaking: false,
+          summary: `change ${i} ${'x'.repeat(180)}`,
+          refs: ['F1', 'C1', 'R1'],
+        })),
+      ),
+    })
+    // Find a budget where the compact form with the LLM list does not fit but the shorter one does.
+    let found = false
+    for (let budget = 1500; budget < 4000 && !found; budget += 50) {
+      const md = renderMarkdown(report([p]), {budget})
+      if (md.includes('더 짧은 수집 근거 목록')) {
+        found = true
+        expect(md.length).toBeLessThanOrEqual(budget)
+        expect(md).toContain('<b>axios</b>')
+      }
+    }
+    expect(found).toBe(true)
+  })
 })

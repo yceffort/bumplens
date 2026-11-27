@@ -34,6 +34,36 @@ const EXCERPT_SHARE = Math.floor(PROMPT_BUDGET * 0.5)
 const EXCERPT_FIRST = 1_500
 const EXCERPT_MAX = 6_000
 
+const MAX_MANIFEST = 40
+const MANIFEST_VALUE = 300
+
+/** Install scripts and dependencies first, the exports map last. */
+function manifestRank(field: string): number {
+  const order = [
+    'scripts',
+    'dependencies',
+    'peerDependencies',
+    'optionalDependencies',
+    'engines',
+    'type',
+    'main',
+    'module',
+    'bin',
+    'types',
+    'typings',
+    'sideEffects',
+    'exports',
+  ]
+  const i = order.indexOf(field)
+  return i === -1 ? order.length : i
+}
+
+/** A manifest value as is, or its JSON cut with an ellipsis when long. */
+function capValue(value: unknown): unknown {
+  const json = JSON.stringify(value)
+  return json.length > MANIFEST_VALUE ? truncate(json, MANIFEST_VALUE) : value
+}
+
 /** Evidence kinds that can establish that something changed; usage sites and advisories cannot. */
 export const CHANGE_EVIDENCE = new Set<EvidenceRef['kind']>([
   'file',
@@ -70,12 +100,26 @@ function hunkCount(patch: string): number {
 
 /** The lines of the newer file a patch shows, from its hunk headers: `12-40`, or undefined. */
 function shownLines(patch: string): string | undefined {
-  const spans = [...patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)]
-    .map((m) => [Number(m[1]), Number(m[1]) + Number(m[2] ?? 1) - 1] as const)
-    .filter(([start, end]) => end >= start)
+  // Count the newer file's lines each shown hunk really carries, so a cut hunk ends where it is cut.
+  const spans: [number, number][] = []
+  let start = 0
+  let count = -1
+  const close = () => {
+    if (count > 0) spans.push([start, start + count - 1])
+  }
+  for (const line of patch.split('\n')) {
+    const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+    if (header) {
+      close()
+      start = Number(header[1])
+      count = 0
+    } else if (count >= 0 && (line.startsWith(' ') || line.startsWith('+')))
+      count++
+  }
+  close()
   if (spans.length === 0) return undefined
-  const first = (spans[0] as readonly [number, number])[0]
-  const last = (spans.at(-1) as readonly [number, number])[1]
+  const first = (spans[0] as [number, number])[0]
+  const last = (spans.at(-1) as [number, number])[1]
   return first === last ? `${first}` : `${first}-${last}`
 }
 
@@ -228,22 +272,30 @@ export function buildPrompt(
           }
         : {}),
     },
-    manifestChanges: e.manifest.map((m) => {
-      // Subpath keys of exports start with a dot; brackets keep them readable.
-      const field = !m.key
-        ? m.field
-        : m.key.startsWith('.')
-          ? `${m.field}["${m.key}"]`
-          : `${m.field}.${m.key}`
-      return {
-        id: ref('M', {
-          kind: 'manifest',
-          label: `package.json ${field}`,
-          short: field,
-        }),
-        ...m,
-      }
-    }),
+    // The most consequential manifest changes first, a capped number of them, long values cut: an
+    // exports map with hundreds of subpaths must not crowd out the code.
+    manifestChanges: [...e.manifest]
+      .sort((a, b) => manifestRank(a.field) - manifestRank(b.field))
+      .slice(0, MAX_MANIFEST)
+      .map((m) => {
+        // Subpath keys of exports start with a dot; brackets keep them readable.
+        const field = !m.key
+          ? m.field
+          : m.key.startsWith('.')
+            ? `${m.field}["${m.key}"]`
+            : `${m.field}.${m.key}`
+        return {
+          id: ref('M', {
+            kind: 'manifest',
+            label: `package.json ${field}`,
+            short: field,
+          }),
+          ...m,
+          ...(m.before === undefined ? {} : {before: capValue(m.before)}),
+          ...(m.after === undefined ? {} : {after: capValue(m.after)}),
+        }
+      }),
+    manifestOmitted: Math.max(0, e.manifest.length - MAX_MANIFEST),
     changelog: {
       status: e.changelog.status,
       ...(e.changelog.file ? {file: e.changelog.file} : {}),
@@ -300,6 +352,7 @@ export function buildPrompt(
         body: r.body,
         truncated: r.truncated ?? false,
       })),
+      inRangeOmitted: 0,
       // Outside the range: context for what comes next, never evidence of what this change does.
       later: e.upstream.later.map((r) => ({
         id: ref('R', {
@@ -513,6 +566,12 @@ export function buildPrompt(
     const longest = lists().reduce((a, b) => (b.length > a.length ? b : a))
     if (longest.length === 0) break
     longest.pop()
+    // Whatever goes, the model is told that the list it sees is not complete.
+    if (longest === evidence.changelog.entries)
+      evidence.changelog.truncated = true
+    if (longest === evidence.manifestChanges) evidence.manifestOmitted++
+    if (longest === evidence.releases.inRange)
+      evidence.releases.inRangeOmitted++
   }
   // Lists are empty but a single long string (a deprecation message, say) can still be too big.
   if (size() > PROMPT_BUDGET) {

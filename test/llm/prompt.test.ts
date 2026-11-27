@@ -541,4 +541,70 @@ describe('buildPrompt for what changed', () => {
     )
     expect(small).toMatchObject({cut: false, lines: '1'})
   })
+
+  it('caps a huge manifest change list instead of dropping source excerpts', () => {
+    const e = crowded()
+    e.manifest = Array.from({length: 900}, (_, i) => ({
+      field: 'exports',
+      key: `./sub/${i}`,
+      kind: 'added' as const,
+      after: {import: `./esm/sub/${i}.js`, require: `./cjs/sub/${i}.cjs`},
+    }))
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: unknown[]
+      manifestChanges: unknown[]
+      manifestOmitted: number
+    }
+    expect(data.diffExcerpts).toHaveLength(3)
+    expect(data.manifestChanges.length).toBeLessThanOrEqual(40)
+    expect(data.manifestOmitted).toBeGreaterThanOrEqual(860)
+  })
+
+  it('marks the changelog cut even when the last pass trims a short list', () => {
+    const e = makeEvidence({
+      changelog: {
+        status: 'ok',
+        file: 'CHANGELOG.md',
+        versions: ['1.1.0'],
+        truncated: false,
+        entries: Array.from({length: 15}, (_, i) => ({
+          version: '1.1.0',
+          text: `${i} ${'c'.repeat(3_000)}`,
+        })),
+      },
+    })
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      changelog: {entries: unknown[]; truncated: boolean}
+    }
+    expect(data.changelog.entries.length).toBeLessThan(15)
+    expect(data.changelog.truncated).toBe(true)
+  })
+
+  it('ends the shown line range where a single hunk is cut', () => {
+    const lines = Array.from(
+      {length: 600},
+      (_, i) => `+line ${i} ${'x'.repeat(40)}`,
+    )
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          excerpt(
+            'lib/big.js',
+            `--- a/lib/big.js\n+++ b/lib/big.js\n@@ -0,0 +1,600 @@\n${lines.join('\n')}\n`,
+          ),
+        ],
+      },
+    })
+    const {refs} = buildPrompt(e, 'en')
+    const big = [...refs.values()].find((r) => r.short === 'lib/big.js')
+    expect(big?.cut).toBe(true)
+    const [, end] = (big?.lines ?? '').split('-').map(Number)
+    expect(end).toBeGreaterThan(1)
+    expect(end).toBeLessThan(600)
+  })
 })

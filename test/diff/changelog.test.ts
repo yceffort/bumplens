@@ -127,4 +127,35 @@ describe('readChangelog', () => {
     ).toBe(false)
     expect(range.truncated).toBe(true)
   })
+
+  it('keeps code spans as written and reads rst changelogs', () => {
+    const range = readChangelog(
+      dir({
+        'CHANGELOG.rst': [
+          '2.0.0',
+          '=====',
+          '',
+          '- **core:** guard `__proto__` keys and match `src/**/*.js` only',
+          '',
+          '1.0.0',
+          '=====',
+          '',
+          '- first',
+        ].join('\n'),
+      }),
+      '1.0.0',
+      '2.0.0',
+    )
+    expect(range).toMatchObject({
+      status: 'ok',
+      file: 'CHANGELOG.rst',
+      versions: ['2.0.0'],
+    })
+    expect(range.entries).toEqual([
+      {
+        version: '2.0.0',
+        text: 'core: guard `__proto__` keys and match `src/**/*.js` only',
+      },
+    ])
+  })
 })

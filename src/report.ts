@@ -1205,6 +1205,7 @@ function changesSection(
   p: PackageReport,
   m: Messages,
   compact: boolean,
+  tight = false,
 ): string[] {
   const head = ['', `### ${m.whatChanged(escapeText(versions(p.bump)))}`, '']
   const changes = p.llm?.changes ?? []
@@ -1272,9 +1273,11 @@ function changesSection(
     // section still fits where the rest of the details do not.
     const size = list.join('\n').length
     const fallback = sources(m.compactChangesNote)
+    // Tight: the budget had no room for this package even compact; take the shorter one outright.
     return [
       ...head,
-      ...(size > COMPACT_CHANGES_CAP && fallback.join('\n').length < size
+      ...((tight || size > COMPACT_CHANGES_CAP) &&
+      fallback.join('\n').length < size
         ? fallback
         : list),
     ]
@@ -1305,6 +1308,7 @@ function details(
   m: Messages,
   opts: {
     compact: boolean
+    tight?: boolean
     codeUrl?: string
     reportPath: string
     diagrams: boolean
@@ -1313,7 +1317,7 @@ function details(
   const lead = leadOf(p)
   const lines = [
     `<details><summary><b>${html(p.bump.name)}</b> ${html(versions(p.bump))}: ${m.verdict[p.verdict]}${lead ? `, ${summaryHtml(leadText(lead, m, true))}` : ''}</summary>`,
-    ...changesSection(p, m, opts.compact),
+    ...changesSection(p, m, opts.compact, opts.tight),
     ...axes(p, m),
     '',
     `### ${m.checks}`,
@@ -1519,7 +1523,9 @@ export function renderMarkdown(
   }
   const placed: {p: PackageReport; block: string}[] = []
   for (const p of packages) {
-    const block = details(p, m, {compact: true, ...shared})
+    let block = details(p, m, {compact: true, ...shared})
+    if (used + block.length + 2 > budget)
+      block = details(p, m, {compact: true, tight: true, ...shared})
     if (used + block.length + 2 > budget) continue
     used += block.length + 2
     placed.push({p, block})

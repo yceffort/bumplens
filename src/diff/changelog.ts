@@ -27,7 +27,9 @@ export interface ChangelogRange {
 const MAX_BYTES = 1024 * 1024
 const MAX_ENTRIES = 80
 const MAX_TEXT = 300
-const FILE = /^(changelog|changes|history|releases?)(\.(md|markdown|txt))?$/i
+/** The same names the file categorizer treats as changelogs, so a categorized one is also read. */
+const FILE =
+  /^(changelog|changes|history|releases?)(\.(md|markdown|txt|rst))?$/i
 /** Sections that list people, not changes. */
 const NOISE = /contributors|thanks|acknowledg/i
 
@@ -42,10 +44,18 @@ function versionOf(heading: string): string | null {
 
 /** Plain text of a list item: link targets, commit hashes and emphasis markers removed. */
 function plain(text: string): string {
+  // Code spans keep their text as written: `__proto__` and `src/**/*.js` must survive.
   return text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\(\s*\b[0-9a-f]{7,40}\b\s*\)/g, '')
-    .replace(/\*\*|__/g, '')
+    .split(/(`[^`]*`)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part
+            .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/\(\s*\b[0-9a-f]{7,40}\b\s*\)/g, '')
+            .replace(/\*\*|__/g, ''),
+    )
+    .join('')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -113,7 +123,7 @@ export function readChangelog(
     const setext =
       !atx &&
       line.trim() &&
-      /^\s*(=+|-+)\s*$/.test(next) &&
+      /^\s*(=+|-+|~+)\s*$/.test(next) &&
       next.trim().length >= 3
     const heading = atx ? (atx[2] as string) : setext ? line : null
     if (heading !== null) {
