@@ -152,6 +152,22 @@ describe('eval case patterns', () => {
       expect(scored.found).toEqual(['http2-trailer', 'stream-trailer'])
       expect(scored.appliesWrong).toEqual([])
     }
+    // Saying the HTTP/2 fix is for replies that are not streams is not the stream fix.
+    const http2 = score(
+      {
+        ...result,
+        changes: [
+          change(
+            'HTTP/2 trailers no longer throw on non-stream replies',
+            'yes',
+          ),
+        ],
+      },
+      fastify,
+    )
+    expect(http2.found).toContain('http2-trailer')
+    expect(http2.found).not.toContain('stream-trailer')
+    expect(http2.appliesWrong).toEqual([])
   })
 
   it('scores the axios stack change, not a change only about cause being non-enumerable', () => {

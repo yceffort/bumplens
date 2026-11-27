@@ -11,7 +11,7 @@
     },
     {
       "id": "stream-trailer",
-      "match": "(stream|스트림)[^\\n]{0,80}(trailer|트레일러)|(trailer|트레일러)[^\\n]{0,80}(stream|스트림)",
+      "match": "(after|once|until)[^\\n]{0,40}stream[^\\n]{0,30}(ends|ended|finish|done)|stream[^\\n]{0,20}(actually )?(ends|ended|finishes|finished)|스트림[^\\n]{0,30}(끝|종료|마친)",
       "applies": [
         "no"
       ],
