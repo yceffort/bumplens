@@ -8,11 +8,212 @@ bumplens는 npm 의존성 버전을 바꾸는 PR을 검토하는 도구입니다
 
 예시 리포트는 [axios 1.11.0 → 1.12.0](docs/example-report.ko.md)(타입 변경, 새 취약점, 후속 버전 제안이 있는 직접 의존성)과 [express 4.21.1 → 4.21.2](docs/example-report-express.ko.md)(의존 경로 그림이 있는 전이 의존성 path-to-regexp 업데이트)를 참고하세요.
 
+<!-- example:start -->
+
+## 예시: axios 1.16.0 → 1.21.1
+
+pnpm 12 저장소에서 axios를 1.16.0에서 1.21.1로 올린 PR에 bumplens가 남기는 댓글입니다. `src/client.ts`와 `src/retry.ts` 두 파일이 axios를 쓰고, 실제 npm registry, OSV, GitHub를 조회했으며 LLM은 `claude -p --tools "" --strict-mcp-config`를 썼습니다. CLI로 실행해 사용처는 경로로만 나오고, GitHub Action에서는 분석한 커밋의 해당 줄 링크가 됩니다. 패키지 상세는 댓글에서처럼 접혀 있습니다.
+
+<!-- markdownlint-disable MD024 MD033 -->
+
+### bumplens 의존성 변경 분석
+
+> [!WARNING]
+> **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 1개: 🟡 검토 필요 1. 분석하지 않은 변경 4개.
+>
+> - `axios` 1.16.0 → 1.21.1, 🟡 검토 필요: 사용 중인 `AxiosError` 선언 변경 외 3건 (결정론적 규칙). 보안 변화: 해소 20, 신규 0, 남음 0.
+>
+> 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
+
+| 패키지 | 버전 | 구분 | 판정 | 사유 | 근거 수집 |
+|---|---|---|---|---|---|
+| `axios` | 1.16.0 → 1.21.1 | 직접, minor | 🟡 검토 필요 | 쓰는 `AxiosError` 선언 변경 외 3건 | 모두 수집됨 |
+| `agent-base` | - → 6.0.2 | 전이, 추가 | - | - | - |
+| `debug` | - → 4.4.3 | 전이, 추가 | - | - | - |
+| `https-proxy-agent` | - → 5.0.1 | 전이, 추가 | - | - | - |
+| `ms` | - → 2.1.3 | 전이, 추가 | - | - | - |
+
+<details><summary><b>axios</b> 1.16.0 → 1.21.1: 🟡 검토 필요, 쓰는 <code>AxiosError</code> 선언 변경 외 3건</summary>
+
+| 축 | 판정 근거 | 수집한 범위 |
+|---|---|---|
+| 📦 변경 내용 | 판정에 직접 쓰지 않음 (LLM 해석 참고) | 파일 61개 변경 (추가 9, 삭제 4), API `axios` import 조건 44개 변경, API `axios` require 조건 38개 변경, package.json 3건, diff 발췌 58,328자 (파일 26개, LLM에 0개 전달) |
+| 🛡️ 알려진 이슈 | 없음 | OSV ID 20개 (상세 10개 조회), 해소 20, upstream 이슈 후보 10개 (확정 아님), 범위 안 릴리즈 노트 8개, deprecated 아님 |
+| 🎯 우리 코드 | 🟡 쓰는 `AxiosError` 선언 변경, 🟡 쓰는 `create` 선언 변경, 🟡 쓰는 `default` 선언 변경, 외 1건 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 2개 |
+
+#### 확인할 것
+
+- `AxiosError` 선언이 바뀌었습니다 (import): `…class AxiosError<T = unknown, D = any> extends Error` → `…class AxiosError<T = unknown, D = any, P = any> extends Error`, `config` 변경 (`config?: InternalAxiosRequestConfig<D>;` → `config?: InternalAxiosRequestConfig<D, P>;`), `constructor` 변경 (`…config?: InternalAxiosRequestConfig<D>, request?: any, response?: AxiosResponse<T, D>);` → `…config?: InternalAxiosRequestConfig<D, P>, request?: any, response?: AxiosResponse<T, D, {}, P>);`), `from` 변경 (`static from<T = unknown, D = any>(error: Error \| unknown, code?: string, config?: InternalAxiosRequ…` → `static from<T = unknown, D = any, P = any>(error: Error \| unknown, code?: string, config?: Internal…`), 외 1건. 쓰는 곳: `src/client.ts:1`, `src/retry.ts:1`. 타입 검사와 이 경로의 동작을 확인하세요.
+- `isCancel` 선언이 바뀌었습니다 (import): `export function isCancel<T = any>(value: any): value is CanceledError<T>;` → `export function isCancel<T = any, D = any, P = any>(value: any): value is CanceledError<T, D, P>;`. 쓰는 곳: `src/retry.ts:1`. 타입 검사와 이 경로의 동작을 확인하세요.
+- `AxiosError` 선언이 바뀌었습니다 (require): `type AxiosError<T = unknown, D = any> = InternalAxiosError<T, D>;` → `type AxiosError<T = unknown, D = any, P = any> = InternalAxiosError<T, D, P>;`. 쓰는 곳: `src/client.ts:1`, `src/retry.ts:1`. 타입 검사와 이 경로의 동작을 확인하세요.
+- `default` 선언이 바뀌었습니다 (require): `declare namespace axios { type AxiosError<T = unknown, D = any> = InternalAxiosError<T, D>; interfa…` → `declare namespace axios { interface AxiosResponseDefault { readonly [axiosResponseDefault]: true; }…`. 쓰는 곳: `src/client.ts:1`. 타입 검사와 이 경로의 동작을 확인하세요.
+- `create` 선언은 같고 참조하는 타입(Axios, AxiosDefaults, AxiosHeaderParameters 외 24건)이 바뀌었습니다 (import). 쓰는 곳: `src/client.ts:1`. 그 타입을 쓰는 부분을 확인하세요.
+- `default` 선언은 같고 참조하는 타입(Axios, AxiosDefaults, AxiosError 외 25건)이 바뀌었습니다 (import). 쓰는 곳: `src/client.ts:1`. 그 타입을 쓰는 부분을 확인하세요.
+
+#### 바뀐 선언과 import 관계
+
+```mermaid
+flowchart LR
+  subgraph ours["우리 코드"]
+    n1["src/client.ts"]
+    n2["src/retry.ts"]
+  end
+  subgraph pkg["axios 1.16.0 → 1.21.1"]
+    n3["AxiosError [import] (변경)"]:::changed
+    n4["AxiosError [require] (변경)"]:::changed
+    n5["default [require] (변경)"]:::changed
+    n6["isCancel (변경)"]:::changed
+    n7["create (참조 타입 변경)"]:::via
+    n8["default [import] (참조 타입 변경)"]:::via
+  end
+  n1 --> n3
+  n1 --> n4
+  n1 --> n5
+  n1 --> n7
+  n1 --> n8
+  n2 --> n3
+  n2 --> n6
+  n2 --> n4
+  classDef importer fill:#f6f8fa,stroke:#57606a,color:#24292f
+  classDef target fill:#fff8c5,stroke:#9a6700,color:#4d2d00
+  classDef removed fill:#ffebe9,stroke:#cf222e,color:#82071e
+  classDef changed fill:#fff8c5,stroke:#9a6700,color:#4d2d00
+  classDef via fill:#ddf4ff,stroke:#0969da,color:#0a3069
+```
+
+- `src/client.ts`: `AxiosError [import]` 변경, `AxiosError [require]` 변경, `default [require]` 변경, `create` 참조 타입 변경, `default [import]` 참조 타입 변경
+- `src/retry.ts`: `AxiosError [import]` 변경, `AxiosError [require]` 변경, `isCancel` 변경
+
+#### 판정 근거
+
+- 사용 중인 `AxiosError` 선언 변경
+- 사용 중인 `create` 선언 변경
+- 사용 중인 `default` 선언 변경
+- 사용 중인 `isCancel` 선언 변경
+
+#### 수집된 사실
+
+**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 수집됨
+
+- **package.json 변화**
+  - `dependencies.follow-redirects`: `"^1.16.0"` → `"^1.16.2"`
+  - `dependencies.form-data`: `"^4.0.5"` → `"^4.0.6"`
+  - `dependencies.https-proxy-agent`: - → `"^5.0.1"`
+- **공개 API 변화** (`axios`, import, bundled)
+  - ⚠️ `AxiosError` changed \[config changed, constructor changed, from changed, response changed\]
+  - ⚠️ `create` changed (via Axios, AxiosDefaults, AxiosHeaderParameters, AxiosHeaderParser, AxiosHeaders, AxiosHeaders.parseParameters, AxiosInstance, AxiosInterceptorManager, AxiosRequestConfig, AxiosRequestConfig.P, AxiosResponse, AxiosResponse.H, AxiosResponse.T, AxiosResponseDefault, AxiosResponseHeaders, AxiosResponseResult, CancelToken, CreateAxiosDefaults, CreateAxiosDefaults.P, CustomParamsSerializer, HttpStatusCode, InternalAxiosRequestConfig, P, ParamsSerializerOptions, R, RawAxiosResponseHeaders, TransitionalOptions)
+  - ⚠️ `default` changed (via Axios, AxiosDefaults, AxiosError, AxiosError.P, AxiosHeaderParameters, AxiosHeaders, AxiosHeaders.parseParameters, AxiosInstance, AxiosRequestConfig, AxiosResponse, AxiosResponseDefault, AxiosResponseResult, AxiosStatic, Cancel, CancelStatic, CancelToken, CanceledError, CanceledError.D, CanceledError.P, ContentType, CreateAxiosDefaults, HttpStatusCode, InternalAxiosRequestConfig, P, getAdapter, isAxiosError, isCancel, mergeConfig)
+  - ⚠️ `isCancel` changed
+  - `Axios` changed \[delete changed, get changed, head changed, options changed, patch changed, patchForm changed, post changed, postForm changed, put changed, putForm changed, query changed, request changed\]
+  - `AxiosAdapter` changed (via AxiosHeaders, AxiosPromise, AxiosRequestConfig, AxiosRequestConfig.P, AxiosResponse, AxiosResponse.P, CancelToken, CustomParamsSerializer, D, HttpStatusCode, InternalAxiosRequestConfig, InternalAxiosRequestConfig.P, P, ParamsSerializerOptions, TransitionalOptions)
+  - `AxiosDefaults` changed
+  - `AxiosHeaderParameters` added
+  - `AxiosHeaderValue` changed (via AxiosHeaderParameters, AxiosHeaders, AxiosHeaders.parseParameters)
+  - `AxiosHeaders` changed \[get changed, parseParameters added, set changed, toJSON changed, toString added\]
+  - … +34
+- **공개 API 변화** (`axios`, require, bundled)
+  - ⚠️ `AxiosError` changed
+  - ⚠️ `default` changed
+  - `AxiosAdapter` changed (via AxiosHeaders, D, HttpStatusCode, P, axios.AxiosPromise, axios.AxiosRequestConfig, axios.AxiosRequestConfig.P, axios.AxiosResponse, axios.AxiosResponse.P, axios.CancelToken, axios.CustomParamsSerializer, axios.InternalAxiosRequestConfig, axios.InternalAxiosRequestConfig.P, axios.ParamsSerializerOptions, axios.TransitionalOptions)
+  - `AxiosAdapterConfig` changed (via D, P, axios.AxiosPromise, axios.AxiosRequestConfig, axios.AxiosResponse, axios.InternalAxiosRequestConfig, axios.InternalAxiosRequestConfig.P)
+  - `AxiosDefaults` changed
+  - `AxiosHeaderParameters` added
+  - `AxiosHeaderValue` changed (via AxiosHeaders, AxiosHeaders.parseParameters, axios.AxiosHeaderParameters)
+  - `AxiosInstance` changed \[() changed\]
+  - `AxiosInterceptorHandler` changed (via AxiosHeaders, HttpStatusCode, axios.AxiosRequestConfig, axios.AxiosRequestConfig.P, axios.CancelToken, axios.CustomParamsSerializer, axios.InternalAxiosRequestConfig, axios.InternalAxiosRequestConfig.P, axios.ParamsSerializerOptions, axios.TransitionalOptions)
+  - `AxiosInterceptorManager` changed (via AxiosHeaders, axios.AxiosRequestConfig, axios.AxiosResponse, axios.AxiosResponse.P, axios.InternalAxiosRequestConfig, axios.InternalAxiosRequestConfig.P)
+  - … +28
+- **참조 지점 2개**
+  - `src/client.ts:1` `axios`
+  - `src/retry.ts:1` `axios`
+- **취약점 심각도**
+
+  | 구분 | CRITICAL | HIGH | MODERATE | LOW | 미확인 |
+  |---|---|---|---|---|---|
+  | 해소 | 0 | 3 | 7 | 0 | 10 |
+
+  OSV ID 기준입니다. 상세는 20개 중 10개만 조회해 나머지는 심각도 미확인입니다.
+
+- **이번 변경으로 벗어나는 취약점**
+  - [GHSA-3pq3-5fj3-cg6v](https://osv.dev/vulnerability/GHSA-3pq3-5fj3-cg6v) (HIGH): Axios: HTTP/2 adapter bypasses configured DNS lookup and proxy controls
+  - [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3) (MODERATE): Axios: Excessive recursion in formDataToJSON can cause denial of service
+  - [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx) (MODERATE): Axios: CIDR-form NO\_PROXY entries are ignored, causing proxy exclusion bypass for internal IP ranges
+  - [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2) (MODERATE): Axios: Fetch Adapter Header Injection via Inherited FormData getHeaders
+  - [GHSA-542g-h47m-68v8](https://osv.dev/vulnerability/GHSA-542g-h47m-68v8) (HIGH): Axios: Denial of Service via Unhandled 'error' Event in HTTP/2 ClientHttp2Session Initialization
+  - [GHSA-7q8q-rj6j-mhjq](https://osv.dev/vulnerability/GHSA-7q8q-rj6j-mhjq) (MODERATE): Axios: Nested axios option objects can consume polluted prototype values
+  - [GHSA-9fr6-4gfg-395g](https://osv.dev/vulnerability/GHSA-9fr6-4gfg-395g) (MODERATE): Axios: Prototype-Pollution Gadget in the Default Instance Allows Inherited Object.prototype.method to Override HTTP Method
+  - [GHSA-f4gw-2p7v-4548](https://osv.dev/vulnerability/GHSA-f4gw-2p7v-4548) (MODERATE): Axios: NO\_PROXY bypass for 0.0.0.0 local addresses in axios
+  - [GHSA-gcfj-64vw-6mp9](https://osv.dev/vulnerability/GHSA-gcfj-64vw-6mp9) (HIGH): Axios Node HTTP adapter can use an inherited proxy after interceptor config cloning
+  - [GHSA-hcpx-6fm6-wx23](https://osv.dev/vulnerability/GHSA-hcpx-6fm6-wx23) (MODERATE): Axios form serializer maxDepth bypass via {} metatoken
+  - … +10
+- 대상 버전 배포 후 17일
+- **범위 안 릴리즈 노트**: [v1.16.1](https://github.com/axios/axios/releases/tag/v1.16.1), [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
+- **관련 이슈 후보**
+  - [#11495 AxiosHeaders#toString() joins multi-value headers on one line, merging Set-Cookie values](https://github.com/axios/axios/issues/11495) (open)
+  - [#11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493) (open)
+  - [#11505 Fetch adapter times out after 1 ms when timeout exceeds 2^31-1 ms](https://github.com/axios/axios/issues/11505) (open)
+  - [#11450 maxRate transfers stall when the system clock moves backwards](https://github.com/axios/axios/issues/11450) (open)
+  - [#11460 Node HTTP multipart serializer does not normalize line endings in field names](https://github.com/axios/axios/issues/11460) (open)
+  - [#11494 Default transformRequest matches Content-Type media types case-sensitively](https://github.com/axios/axios/issues/11494) (open)
+  - [#11446 fetch adapter: stream responses without a body leave the abort listener and timeout timer behind](https://github.com/axios/axios/issues/11446) (open)
+  - [#11448 http adapter: a form-data request canceled while its length is computed is still sent](https://github.com/axios/axios/issues/11448) (open)
+  - [#11463 In-flight HTTP upload cancellation leaves an adapter-created Blob reader open](https://github.com/axios/axios/issues/11463) (open)
+  - [#11440 http adapter: req.setTimeout(0) via follow-redirects leaves a socket destroy listener that breaks other clients sharing http.globalAgent (socket hang up)](https://github.com/axios/axios/issues/11440) (open)
+- diff 발췌 58,328자 수집, 생략 26개 파일, LLM에는 0개 파일 전달 (프롬프트 예산)
+
+#### LLM 해석
+
+**한 줄 요약**: 취약점 20건(HIGH 등급 GHSA-3pq3-5fj3-cg6v, GHSA-542g-h47m-68v8, GHSA-gcfj-64vw-6mp9 포함)이 해소되고 남거나 새로 생기는 취약점은 없습니다. 사용 중인 타입 변경은 기본값이 있는 제네릭 추가라 호환될 것으로 보이지만, AxiosError 직렬화와 validateStatus 동작 변경은 확인이 필요합니다.
+
+##### 변경 요약
+
+- AxiosError에 기본값이 any인 세 번째 제네릭 P가 추가되었고, config와 response 타입도 이를 따르도록 바뀌었습니다(AxiosError, AxiosError). 타입 인자를 생략하는 기존 사용은 그대로 호환될 것으로 보입니다.
+- isCancel에 기본값이 있는 제네릭 D와 P가 추가되었습니다(isCancel). create와 default는 시그니처 텍스트가 같고, 참조하는 타입의 변경만 전파되었습니다(create, default, default).
+- 1.18.1에서 AxiosError#cause가 non-enumerable로 바뀌어 직렬화 결과가 달라졌습니다(v1.18.1).
+- 1.18.0에서 validateStatus 설정 의미가 개선되었다고 하지만, 릴리즈 노트 발췌가 잘려 있어 세부 내용은 확인되지 않습니다(v1.18.0).
+- 1.21.0에 헤더 기본값 인식 방식을 바꾸는 breaking change가 있습니다. 평범한 객체가 아닌 클래스 인스턴스를 헤더 기본값으로 쓰는 경우에 해당합니다(v1.21.0).
+- 의존성 하한이 올라갔습니다. follow-redirects는 CVE 수정을 위해 ^1.16.2로(v1.21.1), form-data는 ^4.0.6으로(v1.19.0) 바뀌었고, https-proxy-agent ^5.0.1이 새 의존성으로 추가되었습니다.
+- 보안: GHSA-3pq3-5fj3-cg6v부터 GHSA-xj6q-8x83-jv6g까지 20건이 이 버전에서 해소되며, remaining과 introduced는 모두 비어 있습니다.
+- 배포 번들의 일부 소스맵 파일이 제거되었습니다.
+
+##### 알려진 이슈
+
+- [#11440 http adapter: req.setTimeout(0) via follow-redirects leaves a socket destroy listener that breaks other clients sharing http.globalAgent (socket hang up)](https://github.com/axios/axios/issues/11440): 본문에 따르면 v1.13.2부터 있던 문제라 이번 업그레이드로 새로 생긴 것은 아닙니다. 다만 src/client.ts:1의 axios.create는 timeout 없이 기본 maxRedirects로 동작하므로, Node 환경에서 http.globalAgent를 다른 클라이언트와 공유한다면 여전히 해당될 수 있습니다.
+
+##### 우리 코드 영향
+
+- `src/client.ts:1`: JSON.stringify(error)의 출력에서 cause가 빠지는 등 로그 내용이 달라질 수 있습니다(v1.18.1). 반대로, 순환 cause 때문에 직렬화가 실패해 11번 줄의 throw까지 가지 못하던 경우는 개선됩니다. error.cause?.message는 non-enumerable 속성이어도 그대로 읽힙니다. axios.create에는 baseURL만 넘기므로 v1.21.0의 헤더 기본값 변경과는 무관해 보입니다.
+- `src/retry.ts:1`: isCancel과 error.response.status 접근은 새로 추가된 제네릭이 모두 기본값을 가지므로 타입상 호환됩니다(isCancel, AxiosError). 다만 재시도 판단이 어떤 응답이 에러로 reject되는지에 달려 있으므로, v1.18.0의 validateStatus 의미 변경이 기본 동작을 바꾸었는지 확인해야 합니다.
+
+##### 권장 조치
+
+해소되는 보안 취약점이 많아 업그레이드를 권장합니다. 머지 전에 세 가지를 확인해 주십시오. 첫째, 타입체크를 실행해 AxiosError와 isCancel의 제네릭 변경이 컴파일에 문제를 일으키지 않는지 봅니다. 둘째, v1.18.0 릴리즈 노트 원문에서 기본 validateStatus 동작이 바뀌었는지 확인합니다(src/retry.ts:1의 재시도 로직이 여기에 의존합니다). 셋째, src/client.ts:1의 JSON.stringify(error) 로그 형식이 달라져도 모니터링이나 알림에 지장이 없는지 봅니다. 이와 함께 lockfile에 https-proxy-agent가 새로 들어오는 점도 검토해 주십시오.
+
+</details>
+
+<details><summary>이 리포트 읽는 법</summary>
+
+- **판정**: ✅ 안전은 수집한 근거에서 위험 신호를 찾지 못했다는 뜻이며 안전을 보증하지 않습니다. 🟡 검토 필요는 사람이 확인할 항목이 있다는 뜻, 🔴 위험은 그대로 올리면 문제가 될 근거가 있다는 뜻, ⚪ 판정 없음은 판정할 근거가 없다는 뜻입니다.
+- **판정 규칙**: 결정론적 규칙(쓰는 export의 제거나 선언 변경, 쓰는 경로의 타입 entry 사라짐, 새로 생기거나 남는 취약점, deprecated)이 하한을 정합니다. 최종 판정은 이 하한보다 낮아지지 않습니다. 하한이 없으면 LLM 판정을 쓰고, 둘 다 없으면 판정 없음입니다. 배포물, 파일 diff, API, 사용처, 취약점 조회 중 하나라도 실패하면 안전 판정을 줄 수 없습니다.
+- **근거 수집**: 수집됨은 조회가 성공했다는 뜻이지 문제가 없다는 뜻이 아닙니다. 일부만은 결과 일부가 빠졌다는 뜻입니다.
+- **참조 지점**: git이 추적하는 JS, TS 파일에서 이 패키지를 가리키는 `import`, `export from`, `require()`, `import()` 문의 수입니다. 실제 실행 경로나 취약점 도달 가능성을 뜻하지 않습니다.
+- **취약점**: OSV ID 단위로 셉니다. 해소는 이번 변경으로 벗어나는 것, 남음은 두 버전 모두 해당하는 것, 신규는 대상 버전에만 해당하는 것입니다.
+- **이슈 후보**: 대상 버전이 언급된 upstream 이슈입니다. 그 버전의 결함으로 확인된 것이 아니고, closed가 해결을 뜻하지도 않습니다.
+- **LLM 해석**: 수집한 근거를 LLM이 읽고 쓴 추정입니다. 링크와 코드 위치는 bumplens가 근거 ID로 직접 만듭니다.
+
+</details>
+
+<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, 분석 2026-11-26 23:56 UTC</sub>
+
+<!-- markdownlint-enable MD024 MD033 -->
+
+<!-- example:end -->
+
 ## 판정 방식
 
 사실은 코드로 먼저 모으고, LLM은 그 사실을 해석하는 데만 씁니다.
 
-1. **버전 변경**: base 커밋과 `HEAD`의 `pnpm-lock.yaml`(lockfileVersion 9)이나 `package-lock.json`(lockfileVersion 2, 3)을 읽습니다. direct 변경은 importer 단위로, transitive 변경은 lockfile의 부모 연결로 짝짓습니다.
+1. **버전 변경**: base 커밋과 `HEAD`의 `pnpm-lock.yaml`(lockfileVersion 9. pnpm 9부터 12까지가 쓰는 형식이고, pnpm 12가 앞에 붙이는 패키지 매니저 문서는 건너뜁니다)이나 `package-lock.json`(lockfileVersion 2, 3)을 읽습니다. direct 변경은 importer 단위로, transitive 변경은 lockfile의 부모 연결로 짝짓습니다.
 2. **diff**: 두 버전을 `npm pack`으로 받아 `package.json`(dependencies, peer, engines, exports, 설치 스크립트), 바뀐 파일, 공개 타입(`import`와 `require` 조건별 `.d.ts`, class와 interface 멤버, export가 참조하는 내부 타입까지)을 비교합니다.
 3. **알려진 이슈**: OSV 취약점을 "이번 변경으로 벗어남", "여전히 남음", "새로 생김"으로 나누고, 대상 버전의 `deprecated` 여부, 같은 major의 이후 버전, 범위 안의 upstream GitHub 릴리즈 노트, 대상 버전을 언급한 upstream 이슈(후보로 표시)를 모읍니다. 대상 버전에 취약점이 남아 있으면 같은 major의 이후 안정 버전(최대 30개)을 OSV에 한 번에 조회해, 매칭이 없는 가장 낮은 버전을 바꿀 후보로 제안합니다. npm에 deprecated 표시가 있으면 함께 보여 줍니다. 호환성은 확인하지 않으므로 대상을 바꾼 뒤 다시 분석하세요.
 4. **영향도**: git이 추적하는 JS, TS 파일에서 그 패키지의 `import`, `export from`, `require()`, `import()`를 찾고, namespace나 default 바인딩에서 쓰는 멤버까지 모읍니다.
@@ -28,6 +229,17 @@ LLM은 근거를 ID로만 인용합니다. 링크와 코드 위치는 bumplens�
 4. **이 리포트 읽는 법**(접힘, 맨 아래): 판정 단계의 뜻, 하한과 LLM의 결합 방식, "수집됨", "참조 지점", "이슈 후보"가 뜻하는 것과 뜻하지 않는 것.
 
 다이어그램은 github.com(Mermaid 12.3.0)이 그리는 flowchart 문법만 씁니다. 사내 GHES에서 코드로 보이면 `diagrams: false`로 끄세요. 댓글이 예산을 넘으면 요약 상자와 표는 남기고, 패키지 상세는 세 축 표와 확인할 것만 남긴 축약형으로 먼저 줄인 뒤에야 생략합니다.
+
+## 지원하는 패키지 매니저
+
+같은 변경(axios 1.16.0 → 1.21.1)을 각 버전으로 lockfile에 담아 bumplens가 같은 결과를 내는지 테스트로 확인합니다(`test/lockfile/matrix.test.ts`).
+
+| 패키지 매니저 | 확인한 버전 | lockfile |
+|---|---|---|
+| npm | 7.24.2, 8.19.4, 9.9.4, 10.9.11, 11.21.3, 12.2.3 | `package-lock.json` lockfileVersion 2, 3 |
+| pnpm | 9.15.9, 10.34.9, 11.29.0, 12.23.0 | `pnpm-lock.yaml` lockfileVersion 9 (pnpm 12가 앞에 붙이는 패키지 매니저 문서 포함) |
+
+npm 6 이하(lockfileVersion 1), pnpm 8 이하(lockfileVersion 6 이하), yarn, bun은 지원하지 않습니다.
 
 ## LLM 연동
 
@@ -122,6 +334,8 @@ jobs:
 
 ## 개발
 
+pnpm 12(`packageManager`)를 쓰고 기본 정책을 그대로 둡니다. 버전을 고를 때 범위 안에 배포된 지 하루가 지난 버전이 있으면 그것을 고릅니다. 없으면(하루가 안 된 버전을 정확히 지정한 경우 포함) pnpm이 하루 미만 버전을 `pnpm-workspace.yaml`의 `minimumReleaseAgeExclude`에 예외로 적고 받아들이므로, 그런 변경은 리뷰에서 확인하세요. 이미 있는 lockfile을 설치할 때(`--frozen-lockfile`, CI)는 예외에 없는 하루 미만 버전을 거부합니다. esbuild의 설치 스크립트는 실행하지 않습니다(`allowBuilds`).
+
 ```sh
 pnpm install
 pnpm check   # typecheck, oxlint, oxfmt, rust-markdownlint, vitest
@@ -131,3 +345,7 @@ BUMPLENS_E2E=1 pnpm test   # axios 실제 패키지 E2E 포함
 ```
 
 릴리즈: `package.json`의 `version`을 올리는 PR을 merge하면 됩니다. release workflow가 `v<version>` 태그와 자동 생성 노트가 붙은 GitHub Release를 만들고, `v<major>`, `v<major>.<minor>` 태그를 옮깁니다.
+
+## 라이선스
+
+[MIT](LICENSE)

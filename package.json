@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "Analyze npm dependency bump PRs: diff summary, known issues, and impact on your code",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "bumplens": "dist/cli.js"
@@ -11,7 +11,7 @@
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "build": "node scripts/build.ts",
     "smoke": "node scripts/smoke.ts",
