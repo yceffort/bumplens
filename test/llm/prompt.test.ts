@@ -636,4 +636,75 @@ describe('buildPrompt for what changed', () => {
     expect(data.apiChanges).toHaveLength(1)
     expect(data.diffExcerpts).toHaveLength(3)
   })
+
+  const hunk = (start: number, marker: string, size: number) =>
+    `@@ -${start},2 +${start},2 @@\n-${marker} old ${'o'.repeat(size / 2 - 12)}\n+${marker} new ${'n'.repeat(size / 2 - 12)}`
+
+  it('shows the code hunk of every file instead of only its imports', () => {
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: Array.from({length: 20}, (_, i) =>
+          excerpt(
+            `lib/f${i}.js`,
+            `--- a/lib/f${i}.js\n+++ b/lib/f${i}.js\n@@ -1,1 +1,2 @@\n import a from './a.js'\n+import b${i} from './b${i}.js'\n${hunk(40, `body${i}`, 1_400)}\n`,
+            {hunks: 2, hunksShown: 2},
+          ),
+        ),
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string; patch: string}[]
+    }
+    expect(data.diffExcerpts).toHaveLength(20)
+    for (const [i, x] of data.diffExcerpts.entries())
+      expect(x.patch).toContain(`+body${i} new`)
+  })
+
+  it('gives the budget the rest leaves to the excerpts, past their first share', () => {
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: Array.from({length: 5}, (_, f) =>
+          excerpt(
+            `lib/g${f}.js`,
+            `--- a/lib/g${f}.js\n+++ b/lib/g${f}.js\n${Array.from({length: 10}, (_, h) => hunk(h * 10 + 1, `g${f}h${h}`, 600)).join('\n')}\n`,
+            {hunks: 10, hunksShown: 10},
+          ),
+        ),
+      },
+    })
+    const {user, excerptsCut} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {patch: string; hunksShown: number}[]
+    }
+    // 30,000 characters of diff, more than the 20,000 first share: all of it fits the budget.
+    expect(data.diffExcerpts.reduce((n, x) => n + x.hunksShown, 0)).toBe(50)
+    expect(excerptsCut).toBe(0)
+  })
+
+  it('thins the excerpts by about as much as the budget is over, not far more', () => {
+    const e = crowded()
+    e.files.excerpts.push(
+      ...Array.from({length: 6}, (_, f) =>
+        excerpt(
+          `lib/h${f}.js`,
+          `--- a/lib/h${f}.js\n+++ b/lib/h${f}.js\n${Array.from({length: 8}, (_, h) => hunk(h * 10 + 1, `h${f}x${h}`, 700)).join('\n')}\n`,
+          {hunks: 8, hunksShown: 8},
+        ),
+      ),
+    )
+    const {user, excerptsCut} = buildPrompt(e, 'en')
+    expect(excerptsCut).toBeGreaterThan(0)
+    // Cut excerpts and an unused budget do not go together: the prompt ends close to the budget.
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    expect(user.length).toBeGreaterThan(PROMPT_BUDGET - 1_500)
+  })
 })

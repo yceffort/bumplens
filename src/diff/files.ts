@@ -159,8 +159,10 @@ async function patchFor(
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
-    // Fixed context, so a user's diff.context setting cannot change what fits the budget.
-    '--unified=3',
+    // Fixed context, so a user's diff.context setting cannot change what fits the budget. Two lines,
+    // not git's three: changes close together stay apart, an import block in its own hunk instead of
+    // at the head of the code change below it, and less context leaves more room for changed lines.
+    '--unified=2',
     '--inter-hunk-context=0',
     '--',
     before,

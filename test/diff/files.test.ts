@@ -114,13 +114,51 @@ describe('diffFiles', () => {
     process.env.GIT_CONFIG_PARAMETERS = "'diff.context=20'"
     try {
       const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+      // Two lines of context on each side, whatever the user configured.
       expect(
         diff.excerpts[0]?.patch.split('\n').filter((l) => l.startsWith(' ')),
-      ).toHaveLength(6)
+      ).toHaveLength(4)
     } finally {
       if (previous === undefined) delete process.env.GIT_CONFIG_PARAMETERS
       else process.env.GIT_CONFIG_PARAMETERS = previous
     }
+  })
+})
+
+describe('diffFiles hunk order', () => {
+  it('gives a code hunk room before an import-only hunk, and shows them in file order', async () => {
+    const body = Array.from({length: 60}, (_, i) => `const v${i} = ${i}`)
+    const before = ["import a from './a.js'", '', ...body].join('\n')
+    const changedBody = body.map((l, i) => (i >= 30 && i < 40 ? `${l} + 1` : l))
+    const after = [
+      "import a from './a.js'",
+      "import b from './b.js'",
+      '',
+      ...changedBody,
+    ].join('\n')
+    const x = tree({'lib/a.js': before})
+    const y = tree({'lib/a.js': after})
+    // Room for the code hunk alone: it is shown, the import hunk is the one left out.
+    const small = await diffFiles(x, y, {budgetChars: 420, hints: []})
+    const patch = small.excerpts[0]?.patch ?? ''
+    expect(patch).toContain('+const v30 = 30 + 1')
+    expect(patch).not.toContain("+import b from './b.js'")
+    expect(small.excerpts[0]).toMatchObject({
+      hunks: 2,
+      hunksShown: 1,
+      truncated: true,
+    })
+    // Room for both: the import hunk comes back first, where it is in the file.
+    const all = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    const full = all.excerpts[0]?.patch ?? ''
+    expect(full.indexOf("+import b from './b.js'")).toBeLessThan(
+      full.indexOf('+const v30'),
+    )
+    expect(all.excerpts[0]).toMatchObject({
+      hunks: 2,
+      hunksShown: 2,
+      truncated: false,
+    })
   })
 })
 
