@@ -120,6 +120,7 @@ describe('renderMarkdown', () => {
           {
             kind: 'behavior',
             breaking: false,
+            applies: 'unknown',
             title: '<b>t</b> @team',
             summary: 'changed, see I1',
             refs: ['I1'],
@@ -186,6 +187,7 @@ describe('renderMarkdown', () => {
           {
             kind: 'behavior',
             breaking: false,
+            applies: 'unknown',
             title: '[t](https://evil.example/t)',
             summary: '![img](https://evil.example/i.png)',
             refs: ['R1'],
@@ -1543,6 +1545,7 @@ describe('what changed', () => {
         {
           kind: 'behavior',
           breaking: false,
+          applies: 'unknown',
           title: 'fetch: FormData Content-Type',
           summary: 'fetch sets Content-Type for FormData',
           refs: ['F1', 'C1'],
@@ -1550,6 +1553,7 @@ describe('what changed', () => {
         {
           kind: 'fix',
           breaking: false,
+          applies: 'unknown',
           title: 'data: URL size check',
           summary: 'data: URLs are size-checked',
           refs: ['C1', 'R1'],
@@ -1557,6 +1561,7 @@ describe('what changed', () => {
         {
           kind: 'behavior',
           breaking: true,
+          applies: 'unknown',
           title: '`AxiosError.cause`: `unknown`',
           summary: 'AxiosError.cause is unknown',
           refs: ['A1'],
@@ -1745,6 +1750,7 @@ describe('what changed', () => {
         Array.from({length: 8}, (_, i) => ({
           kind: 'fix' as const,
           breaking: false,
+          applies: 'unknown',
           title: `title ${i}`,
           summary: `fix ${i}`,
           refs: ['C1'],
@@ -1770,6 +1776,7 @@ describe('what changed', () => {
         Array.from({length: 8}, (_, i) => ({
           kind: 'behavior' as const,
           breaking: false,
+          applies: 'unknown',
           title: `title ${i}`,
           summary: `change ${i} ${'x'.repeat(600)}`,
           refs: ['F1', 'C1', 'R1', 'A1'],
@@ -1810,6 +1817,7 @@ describe('what changed', () => {
         Array.from({length: 5}, (_, i) => ({
           kind: 'behavior' as const,
           breaking: false,
+          applies: 'unknown',
           title: `title ${i}`,
           summary: `change ${i} ${'x'.repeat(180)}`,
           refs: ['F1', 'C1', 'R1'],
@@ -1833,7 +1841,14 @@ describe('what changed', () => {
     const p = pkg('axios', 'review', {
       refs,
       llm: llm([
-        {kind: 'fix', breaking: false, title: 't', summary: 's', refs: ['C1']},
+        {
+          kind: 'fix',
+          breaking: false,
+          applies: 'unknown',
+          title: 't',
+          summary: 's',
+          refs: ['C1'],
+        },
       ]),
     })
     expect(renderMarkdown(report([p]))).toContain(
@@ -1851,6 +1866,7 @@ describe('what changed', () => {
           {
             kind: 'fix',
             breaking: false,
+            applies: 'unknown',
             title: '`a|b` and `<img src=x>` keep F1, stray ` tick',
             summary: 'uses `F1` and F1',
             refs: ['C1'],
@@ -1879,6 +1895,7 @@ describe('what changed', () => {
           {
             kind: 'fix',
             breaking: false,
+            applies: 'unknown',
             title: '`[x](https://evil.example)`` `',
             summary: 's',
             refs: ['C1'],
@@ -1901,6 +1918,7 @@ describe('what changed', () => {
           {
             kind: 'fix',
             breaking: false,
+            applies: 'unknown',
             title: 't',
             summary: 's',
             refs: ['C1'],
@@ -1929,6 +1947,7 @@ describe('what changed', () => {
         {
           kind: 'fix',
           breaking: false,
+          applies: 'unknown',
           title: 'see A9://evil.example/x',
           summary: 'A9://evil.example/y',
           refs: ['A9'],
@@ -1947,6 +1966,7 @@ describe('what changed', () => {
         {
           kind: 'fix',
           breaking: false,
+          applies: 'unknown',
           title: 'a_www.evil.example',
           summary: 's',
           refs: ['C1'],
@@ -1955,6 +1975,58 @@ describe('what changed', () => {
     })
     expect(renderMarkdown(report([p]))).toContain(
       '  - a\\_www\u200b.evil.example',
+    )
+  })
+
+  it('says where our code meets a change, or that the usage shown does not', () => {
+    const p = pkg('fastify', 'review', {
+      refs: [
+        ...refs,
+        {
+          id: 'U7',
+          kind: 'usage',
+          label: 'src/server.ts:6',
+          short: 'src/server.ts:6',
+          location: 'src/server.ts:6',
+        },
+      ],
+      llm: llm([
+        {
+          kind: 'fix',
+          breaking: false,
+          applies: 'yes',
+          title: 'trailers: no chunked on HTTP/2',
+          summary: 's',
+          refs: ['F1', 'U7'],
+        },
+        {
+          kind: 'behavior',
+          breaking: true,
+          applies: 'no',
+          title: 'QUERY: empty body allowed',
+          summary: 's',
+          refs: ['A1', 'U7'],
+        },
+        {
+          kind: 'feature',
+          breaking: false,
+          applies: 'unknown',
+          title: 'compile option',
+          summary: 's',
+          refs: ['C1'],
+        },
+      ]),
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '  - trailers: no chunked on HTTP/2 _(우리 코드 해당: `src/server.ts:6`)_\n',
+    )
+    expect(md).toContain(
+      '  - QUERY: empty body allowed _(우리 코드가 쓰는 API, 보이는 사용처에는 해당 없음)_\n',
+    )
+    expect(md).toContain('  - compile option\n')
+    expect(md).toContain(
+      '- **trailers: no chunked on HTTP/2**: s _(우리 코드 해당: `src/server.ts:6`)_',
     )
   })
 })

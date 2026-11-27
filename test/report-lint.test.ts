@@ -105,6 +105,7 @@ function withChanges(): Report {
       {
         kind: 'behavior',
         breaking: true,
+        applies: 'unknown',
         title: '`AxiosError.cause`: `unknown`',
         summary: 'before, after',
         refs: ['I1'],
@@ -112,6 +113,7 @@ function withChanges(): Report {
       {
         kind: 'fix',
         breaking: false,
+        applies: 'unknown',
         title: 'data: URL size check',
         summary: 'before, after',
         refs: ['I1'],
@@ -119,6 +121,7 @@ function withChanges(): Report {
       {
         kind: 'internal',
         breaking: false,
+        applies: 'unknown',
         title: 'deps raised',
         summary: 'before, after',
         refs: ['I1'],

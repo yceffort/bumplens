@@ -3,9 +3,13 @@ import {CHANGE_EVIDENCE, type EvidenceRef} from './prompt.ts'
 export const CHANGE_KINDS = ['behavior', 'feature', 'fix', 'internal'] as const
 export type ChangeKind = (typeof CHANGE_KINDS)[number]
 
+export type Applies = 'yes' | 'no' | 'unknown'
+
 export interface LlmChange {
   kind: ChangeKind
   breaking: boolean
+  /** Whether our code meets the change's condition; yes and no stand only with a cited usage site. */
+  applies: Applies
   /** A short label shown without folding: the subject and what changed about it. */
   title: string
   summary: string
@@ -77,6 +81,7 @@ function changesOf(
   value: unknown,
   refs: Map<string, EvidenceRef>,
   counter: {dropped: number; unsupported: number},
+  usageComplete: boolean,
 ): LlmChange[] | null {
   if (!Array.isArray(value)) return null
   const out: LlmChange[] = []
@@ -85,6 +90,7 @@ function changesOf(
     const {
       kind,
       breaking,
+      applies,
       title,
       summary,
       refs: cited,
@@ -117,6 +123,13 @@ function changesOf(
       out.push({
         kind: kind as ChangeKind,
         breaking: breaking === true,
+        // Yes or no about our code needs a usage site behind it; without one it is not known. No
+        // also needs all the usage: with calls or sites left out, the one that applies may be among them.
+        applies:
+          (applies === 'yes' || (applies === 'no' && usageComplete)) &&
+          known.some((id) => (refs.get(id) as EvidenceRef).kind === 'usage')
+            ? applies
+            : 'unknown',
         title: titleOf(title, summary.trim()),
         summary: clip(summary.trim(), MAX_SUMMARY),
         refs: [...new Set(known)],
@@ -145,9 +158,11 @@ function refNotes(
   return out
 }
 
+/** `usageComplete`: whether the prompt showed all the usage the scan found (`buildPrompt`). */
 export function parseLlmResponse(
   text: string,
   refs: Map<string, EvidenceRef>,
+  opts: {usageComplete?: boolean} = {},
 ): {result: LlmResult | null; dropped: number; unsupported: number} {
   const counter = {dropped: 0, unsupported: 0}
   const raw = firstObject(text)
@@ -159,7 +174,12 @@ export function parseLlmResponse(
     return {result: null, dropped: 0, unsupported: 0}
   }
   const {verdict, headline, recommendation} = data
-  const changes = changesOf(data.changes, refs, counter)
+  const changes = changesOf(
+    data.changes,
+    refs,
+    counter,
+    opts.usageComplete ?? true,
+  )
   const knownIssues = refNotes(data.knownIssues ?? [], refs, counter)
   const impact = refNotes(data.impact ?? [], refs, counter)
   if (

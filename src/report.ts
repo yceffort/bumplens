@@ -1231,6 +1231,20 @@ function changeSources(
   return out
 }
 
+type ChangeItem = NonNullable<PackageReport['llm']>['changes'][number]
+
+/** Whether our code meets a change's condition, with where, or null when it is not known. */
+function appliesTag(
+  c: ChangeItem,
+  refs: Map<string, EvidenceRef>,
+  m: Messages,
+): string | null {
+  if (c.applies === 'no') return m.appliesNo
+  if (c.applies !== 'yes') return null
+  const site = c.refs.map((id) => refs.get(id)).find((r) => r?.kind === 'usage')
+  return m.appliesYes(site ? code(site.location ?? site.short) : '')
+}
+
 /** "What changed", first in every package's details, compact form included. */
 function changesSection(
   p: PackageReport,
@@ -1252,9 +1266,11 @@ function changesSection(
     const notesOnly = cited
       .filter((r) => CHANGE_EVIDENCE_KINDS.has(r.kind))
       .every((r) => r.kind === 'changelog' || r.kind === 'release')
+    const applies = appliesTag(c, refs, m)
     const tags = [
       ...(c.breaking ? [m.changeKind[c.kind]] : []),
       ...(ours ? [m.ourApi] : []),
+      ...(applies ? [applies] : []),
       ...(notesOnly ? [m.notesOnly] : []),
     ]
     // The same export changed under import and require reads the same; cite it once.
@@ -1372,7 +1388,15 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
         const r = refs.get(id)
         return r?.kind === 'api' && r.used
       })
-      out.push(`  - ${prose(c.title, p.refs)}${ours ? ` _(${m.ourApi})_` : ''}`)
+      // Where our code meets the condition says more than which API it touches.
+      const applies = appliesTag(c, refs, m)
+      const tags = [
+        ...(ours && c.applies !== 'yes' ? [m.ourApi] : []),
+        ...(applies ? [applies] : []),
+      ]
+      out.push(
+        `  - ${prose(c.title, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}`,
+      )
     }
     left -= items.length
   }

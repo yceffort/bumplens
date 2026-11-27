@@ -80,10 +80,8 @@ async function analyzePackage(
 ): Promise<PackageReport> {
   const evidence = await collectEvidence(bump, opts.ctx)
   const floor = floorFor(evidence)
-  const {system, user, refs, excerpts, excerptsCut} = buildPrompt(
-    evidence,
-    opts.language,
-  )
+  const {system, user, refs, excerpts, excerptsCut, usageComplete} =
+    buildPrompt(evidence, opts.language)
   let llm: LlmResult | undefined
   let llmError: string | undefined
   if (opts.provider) {
@@ -91,11 +89,13 @@ async function analyzePackage(
       let parsed = parseLlmResponse(
         await opts.provider.complete(system, user),
         refs,
+        {usageComplete},
       )
       if (!parsed.result)
         parsed = parseLlmResponse(
           await opts.provider.complete(system, user + RETRY_HINT),
           refs,
+          {usageComplete},
         )
       if (parsed.result) llm = parsed.result
       else llmError = 'LLM response was not valid JSON for the expected schema'

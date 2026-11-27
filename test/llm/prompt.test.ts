@@ -841,4 +841,48 @@ describe('buildPrompt for what changed', () => {
     for (const x of data.diffExcerpts)
       expect(x.patch).toMatch(/\n@@[^\n]*\n[-+][bc]/)
   })
+
+  it('says when the usage it shows is not all of it, calls cut by the scan or the budget included', () => {
+    const full = buildPrompt(evidence, 'en')
+    const shown = JSON.parse(full.user) as {
+      usage: {complete: boolean; sites: {callsOmitted?: number}[]}
+    }
+    expect(shown.usage.complete).toBe(true)
+    expect(shown.usage.sites[0]).not.toHaveProperty('callsOmitted')
+    expect(full.usageComplete).toBe(true)
+
+    const e = makeEvidence({
+      usage: {
+        ...evidence.usage,
+        sites: [
+          {
+            ...(evidence.usage.sites[0] as (typeof evidence.usage.sites)[0]),
+            calls: Array.from({length: 30}, (_, i) => ({
+              line: i + 1,
+              text: `app.get('/${i}')`,
+              options: [],
+            })),
+            callsOmitted: 5,
+          },
+        ],
+      },
+    })
+    e.upstream.range = Array.from({length: 16}, (_, i) => ({
+      version: `1.0.${i + 1}`,
+      tag: `v1.0.${i + 1}`,
+      url: 'https://x',
+      body: 'n'.repeat(8_000),
+    }))
+    const cut = buildPrompt(e, 'en')
+    const data = JSON.parse(cut.user) as {
+      usage: {
+        complete: boolean
+        sites: {calls: unknown[]; callsOmitted?: number}[]
+      }
+    }
+    expect(data.usage.sites[0]?.calls).toHaveLength(6)
+    expect(data.usage.sites[0]?.callsOmitted).toBe(29)
+    expect(data.usage.complete).toBe(false)
+    expect(cut.usageComplete).toBe(false)
+  })
 })
