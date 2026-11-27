@@ -168,7 +168,11 @@ const HOSTED = new Set(['github.com', 'gitlab.com', 'bitbucket.org'])
  */
 function hostedId(value: string): string | null {
   const shortcut = /^(github|gitlab|bitbucket):(.+)$/i.exec(value)
-  const scp = /^(?:ssh:\/\/)?[^@/]+@([^/:]+):(?!\d+(?:\/|$))(.+)$/.exec(value)
+  // scp (`git@host:path`), where a number after the colon is a path, and npm's
+  // `ssh://git@host:path`, where it is a port.
+  const scp =
+    /^[^@/:]+@([^/:]+):(.+)$/.exec(value) ??
+    /^ssh:\/\/[^@/]+@([^/:]+):(?!\d+(?:\/|$))(.+)$/.exec(value)
   let host: string
   let path: string
   if (shortcut) {
