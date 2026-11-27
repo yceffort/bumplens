@@ -6,6 +6,12 @@ export interface LlmProvider {
   complete(system: string, user: string): Promise<string>
 }
 
+/**
+ * How long one answer may take. An answer for a large bump (twelve changes, the checks and the
+ * evidence they cite) took four minutes in a real run; a timeout loses the package's analysis.
+ */
+const LLM_TIMEOUT_MS = 600_000
+
 export function httpProvider(opts: {
   baseUrl: string
   model: string
@@ -31,7 +37,7 @@ export function httpProvider(opts: {
             {role: 'user', content: user},
           ],
         }),
-        signal: AbortSignal.timeout(opts.timeoutMs ?? 180_000),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? LLM_TIMEOUT_MS),
       })
       if (!response.ok) {
         throw new Error(
@@ -66,7 +72,7 @@ export function commandProvider(opts: {
         const result = await run('sh', ['-c', opts.command], {
           cwd: work.dir,
           input: `${system}\n\n${user}`,
-          timeoutMs: opts.timeoutMs ?? 300_000,
+          timeoutMs: opts.timeoutMs ?? LLM_TIMEOUT_MS,
         })
         if (result.code !== 0) {
           throw new Error(
