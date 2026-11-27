@@ -83,7 +83,14 @@ export function readChangelog(
   let version: string | null = null
   let section: string | undefined
   let baseIndent = -1
+  // The entry that nested items and continuation lines belong to; null when its parent was left out
+  // (a noise section, or over the cap), so they are left out with it.
+  let open: ChangelogEntry | null = null
+  let blank = false
+  const cap = (text: string) =>
+    text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT - 1)}…` : text
   const push = (text: string) => {
+    open = null
     if (!version || (section && NOISE.test(section))) return
     if (entries.length >= MAX_ENTRIES) {
       truncated = true
@@ -91,12 +98,13 @@ export function readChangelog(
     }
     const clean = plain(text)
     if (!clean) return
-    entries.push({
-      version,
-      ...(section ? {section} : {}),
-      text:
-        clean.length > MAX_TEXT ? `${clean.slice(0, MAX_TEXT - 1)}…` : clean,
-    })
+    open = {version, ...(section ? {section} : {}), text: cap(clean)}
+    entries.push(open)
+  }
+  const extend = (text: string, separator: string) => {
+    if (!open) return
+    const clean = plain(text)
+    if (clean) open.text = cap(`${open.text}${separator}${clean}`)
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
@@ -114,31 +122,30 @@ export function readChangelog(
         version = inRange(found) ? found : null
         if (version && !versions.includes(version)) versions.push(version)
         section = undefined
-        baseIndent = -1
-      } else if (version) {
-        section = plain(heading)
-        baseIndent = -1
-      }
+      } else if (version) section = plain(heading)
+      baseIndent = -1
+      open = null
+      blank = false
       if (setext) i++
       continue
     }
     if (!version) continue
+    if (!line.trim()) {
+      blank = true
+      continue
+    }
     const item = /^(\s*)[-*+]\s+(.*)$/.exec(line)
     if (item) {
       const indent = (item[1] as string).length
       if (baseIndent === -1 || indent <= baseIndent) {
         baseIndent = indent
         push(item[2] as string)
-      } else if (entries.length > 0 && entries.at(-1)?.version === version) {
-        // A nested item belongs to the entry above it.
-        const last = entries.at(-1) as ChangelogEntry
-        const joined = `${last.text}; ${plain(item[2] as string)}`
-        last.text =
-          joined.length > MAX_TEXT
-            ? `${joined.slice(0, MAX_TEXT - 1)}…`
-            : joined
-      }
-    }
+      } else extend(item[2] as string, '; ') // A nested item belongs to the entry above it.
+    } else if (!blank || /^\s{2,}/.test(line)) {
+      // A wrapped line, or an indented paragraph, continues the entry; it can carry the condition.
+      extend(line, ' ')
+    } else open = null
+    blank = false
   }
   versions.sort((a, b) => semver.rcompare(a, b))
   return {

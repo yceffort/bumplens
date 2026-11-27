@@ -1497,6 +1497,8 @@ describe('what changed', () => {
       kind: 'file',
       label: 'lib/adapters/fetch.js (3/9 hunks)',
       short: 'lib/adapters/fetch.js',
+      lines: '10-80',
+      cut: true,
     },
     {
       id: 'A1',
@@ -1560,7 +1562,7 @@ describe('what changed', () => {
       '- AxiosError.cause is unknown _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `axios: AxiosError changed`',
     )
     expect(section).toContain(
-      '- fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js (3/9 hunks)`, CHANGELOG.md 1.12.0',
+      '- fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js:10-80` (일부만 봄), CHANGELOG.md 1.12.0',
     )
     expect(section).toContain(
       '- data: URLs are size-checked _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.12.0, [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)',
@@ -1722,5 +1724,43 @@ describe('what changed', () => {
     expect(md).toContain('- fix 4')
     expect(md).not.toContain('- fix 5')
     expect(md).toContain('… +3')
+  })
+
+  it('falls back to the shorter evidence list when long LLM entries would not fit', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm(
+        Array.from({length: 8}, (_, i) => ({
+          kind: 'behavior' as const,
+          breaking: false,
+          summary: `change ${i} ${'x'.repeat(600)}`,
+          refs: ['F1', 'C1', 'R1', 'A1'],
+        })),
+      ),
+    })
+    p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(500))
+    const md = renderMarkdown(report([p]), {budget: 4500})
+    expect(md.length).toBeLessThanOrEqual(4500)
+    expect(md).toContain('### 무엇이 바뀌었나')
+    expect(md).toContain(
+      '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
+    )
+  })
+
+  it('cuts a manifest value before wrapping it, so markup inside stays inert', () => {
+    const p = pkg('p', 'safe')
+    p.evidence.manifest = [
+      {
+        field: 'engines',
+        key: 'node',
+        kind: 'changed',
+        before: 'v'.repeat(400),
+        after: '<img src=x onerror=alert(1)>',
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    const line = md.split('\n').find((l) => l.includes('`engines.node`'))
+    expect(line?.match(/`/g)).toHaveLength(6)
+    expect(line).toContain('`"<img src=x onerror=alert(1)>"`')
   })
 })

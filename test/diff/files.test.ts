@@ -142,6 +142,10 @@ describe('categorize', () => {
       ['History.md', 'changelog'],
       ['package.json', 'manifest'],
       ['lib/data.json', 'other'],
+      ['lib/history.js', 'code'],
+      ['src/changes.ts', 'code'],
+      ['src/release.d.ts', 'types'],
+      ['RELEASES.md', 'changelog'],
     ]
     for (const [path, category] of cases)
       expect([path, categorize(path, 10, 10)]).toEqual([path, category])
@@ -153,7 +157,7 @@ describe('excerpt selection', () => {
   const lines = (n: number, c: string) =>
     Array.from({length: n}, (_, i) => `${c} ${i}`).join('\n')
 
-  it('reads bundles only when no other code changed, and one copy of ESM and CommonJS twins', async () => {
+  it('reads bundles only when no other code changed, and keeps both ESM and CommonJS copies', async () => {
     const x = tree({
       'dist/index.js': 'a\n',
       'esm/util.js': 'u\n',
@@ -162,10 +166,13 @@ describe('excerpt selection', () => {
     const y = tree({
       'dist/index.js': 'b\n',
       'esm/util.js': 'v\n',
-      'cjs/util.js': 'v\n',
+      'cjs/util.js': 'w\n',
     })
     const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
-    expect(diff.excerpts.map((e) => e.path)).toEqual(['cjs/util.js'])
+    expect(diff.excerpts.map((e) => e.path)).toEqual([
+      'cjs/util.js',
+      'esm/util.js',
+    ])
     const onlyBundle = await diffFiles(
       tree({'dist/index.js': 'a\n'}),
       tree({'dist/index.js': 'b\n'}),

@@ -498,4 +498,47 @@ describe('buildPrompt for what changed', () => {
     expect(system).toContain('"changes"')
     expect(system).not.toContain('diffSummary')
   })
+
+  it('thins every excerpt before dropping one, and marks what it cut', () => {
+    const e = crowded()
+    e.registry.deprecated = 'd'.repeat(30_000)
+    e.upstream.range = Array.from({length: 25}, (_, i) => ({
+      version: `1.0.${i + 1}`,
+      tag: `v1.0.${i + 1}`,
+      url: 'https://x',
+      body: 'note '.repeat(1_300),
+    }))
+    e.changelog.entries = Array.from({length: 80}, (_, i) => ({
+      version: '1.1.0',
+      text: `entry ${i} ${'t'.repeat(150)}`,
+    }))
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string}[]
+      releases: {inRange: {body: string; truncated: boolean}[]}
+      changelog: {entries: unknown[]; truncated: boolean}
+    }
+    expect(data.diffExcerpts.map((x) => x.path)).toEqual([
+      'lib/adapters/fetch.js',
+      'lib/core/AxiosError.js',
+      'index.d.ts',
+    ])
+    expect(data.releases.inRange.every((r) => r.truncated)).toBe(true)
+    expect(data.changelog.entries.length).toBeLessThan(80)
+    expect(data.changelog.truncated).toBe(true)
+  })
+
+  it('gives file refs the lines they show and whether they are cut', () => {
+    const {refs} = buildPrompt(crowded(), 'en')
+    const fetch = [...refs.values()].find(
+      (r) => r.short === 'lib/adapters/fetch.js',
+    )
+    expect(fetch?.cut).toBe(true)
+    expect(fetch?.lines).toMatch(/^0-\d+$|^\d+(-\d+)?$/)
+    const small = [...refs.values()].find(
+      (r) => r.short === 'lib/core/AxiosError.js',
+    )
+    expect(small).toMatchObject({cut: false, lines: '1'})
+  })
 })

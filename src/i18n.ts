@@ -69,6 +69,8 @@ export interface Messages {
   codeFilesChanged: (count: number) => string
   llmExcerpts: (given: number, cut: number) => string
   llmChangeCount: (count: number) => string
+  partialDiff: string
+  compactChangesNote: string
   direct: string
   transitive: string
   kind: Record<BumpKind, string>
@@ -272,6 +274,9 @@ const ko: Messages = {
   llmExcerpts: (given, cut) =>
     `LLM에 diff 발췌 ${given}개 전달${cut > 0 ? ` (일부만 ${cut}개)` : ''}`,
   llmChangeCount: (count) => `LLM 변경 요약 ${count}개`,
+  partialDiff: '(일부만 봄)',
+  compactChangesNote:
+    '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
   direct: '직접',
   transitive: '전이',
   kind: {
@@ -562,6 +567,9 @@ const en: Messages = {
     `${n(given, 'diff excerpt')} given to the LLM${cut > 0 ? ` (${cut} in part)` : ''}`,
   llmChangeCount: (count) =>
     n(count, 'change', 'changes') + ' in the LLM summary',
+  partialDiff: '(partly seen)',
+  compactChangesNote:
+    'Shown as the shorter list of collected evidence to fit the comment.',
   direct: 'direct',
   transitive: 'transitive',
   kind: {

@@ -93,7 +93,12 @@ export function categorize(
 ): FileCategory {
   const name = basename(path).toLowerCase()
   if (path === 'package.json') return 'manifest'
-  if (/^(changelog|changes|history|releases?)(\.|$)/.test(name))
+  // Only document files: `lib/history.js` is code.
+  if (
+    /^(changelog|changes|history|releases?)(\.(md|markdown|txt|rst))?$/.test(
+      name,
+    )
+  )
     return 'changelog'
   if (/\.d\.[cm]?ts$/.test(name)) return 'types'
   if (
@@ -137,13 +142,6 @@ const TIER: Record<FileCategory, number> = {
   test: 5,
   changelog: 6,
   manifest: 6,
-}
-
-/** The same module published as ESM and CommonJS copies (`esm/a.js`, `cjs/a.js`) is shown once. */
-function variantKey(path: string): string {
-  return path
-    .replace(/^(esm|es|cjs|commonjs|module|lib\/esm|lib\/cjs)\//, '')
-    .replace(/\.[cm]?js$/, '.js')
 }
 
 async function patchFor(
@@ -270,14 +268,6 @@ export async function diffFiles(
   // Bundles repeat the code they were built from; they are read only when no other code changed.
   if (candidates.some((c) => c.category === 'code'))
     candidates = candidates.filter((c) => c.category !== 'bundle')
-  const seen = new Set<string>()
-  candidates = candidates.filter((c) => {
-    if (c.category !== 'code' && c.category !== 'bundle') return true
-    const key = variantKey(c.path)
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
 
   const excerpts: Excerpt[] = []
   const all = new Map<Excerpt, string[]>()

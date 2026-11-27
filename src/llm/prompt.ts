@@ -23,6 +23,9 @@ export interface EvidenceRef {
   location?: string
   /** For API changes: our code uses the export. */
   used?: boolean
+  /** For diff excerpts: the newer file's lines the excerpt shows, and whether it is cut. */
+  lines?: string
+  cut?: boolean
 }
 
 export const PROMPT_BUDGET = 40_000
@@ -59,6 +62,21 @@ Rules:
 - Reply with exactly one JSON object and nothing else:
 {"verdict":"safe|review|risky","headline":"one sentence","changes":[{"kind":"behavior|feature|fix|internal","breaking":false,"summary":"before, after, and when","refs":["F1","C2"]}],"knownIssues":[{"ref":"I1","note":"why it matters"}],"impact":[{"ref":"U1","note":"what may break here"}],"recommendation":"what to do"}
 - verdict: "safe" when nothing in the evidence threatens our usage, "review" when a person should check something specific, "risky" when our usage is likely to break or a serious vulnerability is involved.`
+}
+
+function hunkCount(patch: string): number {
+  return patch.split('\n').filter((l) => l.startsWith('@@')).length
+}
+
+/** The lines of the newer file a patch shows, from its hunk headers: `12-40`, or undefined. */
+function shownLines(patch: string): string | undefined {
+  const spans = [...patch.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)]
+    .map((m) => [Number(m[1]), Number(m[1]) + Number(m[2] ?? 1) - 1] as const)
+    .filter(([start, end]) => end >= start)
+  if (spans.length === 0) return undefined
+  const first = (spans[0] as readonly [number, number])[0]
+  const last = (spans.at(-1) as readonly [number, number])[1]
+  return first === last ? `${first}` : `${first}-${last}`
 }
 
 /**
@@ -111,8 +129,12 @@ function allocate(excerpts: Excerpt[]): Excerpt[] {
     total += patch.length
     if (patch === x.patch) out.push(x)
     else {
-      const shown = patch.split('\n').filter((l) => l.startsWith('@@')).length
-      out.push({...x, patch, hunksShown: Math.max(shown, 1), truncated: true})
+      out.push({
+        ...x,
+        patch,
+        hunksShown: Math.max(hunkCount(patch), 1),
+        truncated: true,
+      })
     }
   })
   return out
@@ -169,7 +191,10 @@ export function buildPrompt(
       issues: e.upstream.issuesStatus,
     },
     registry: {
-      deprecated: e.registry.deprecated,
+      // Long package-controlled strings are capped up front so they cannot crowd out the evidence.
+      deprecated: e.registry.deprecated
+        ? truncate(e.registry.deprecated, 500)
+        : undefined,
       targetAgeDays: e.registry.ageDays,
       laterVersions: e.registry.later.map((l) => l.version),
       ...(e.later
@@ -273,8 +298,8 @@ export function buildPrompt(
         id: ref('R', {kind: 'release', label: r.tag, short: r.tag, url: r.url}),
         version: r.version,
         body: r.body,
+        truncated: r.truncated ?? false,
       })),
-      inRangeTruncated: e.upstream.range.some((r) => r.truncated),
       // Outside the range: context for what comes next, never evidence of what this change does.
       later: e.upstream.later.map((r) => ({
         id: ref('R', {
@@ -302,7 +327,9 @@ export function buildPrompt(
     })),
     deterministicFloor: {
       floor: floor.floor,
-      reasons: floor.reasons,
+      reasons: floor.reasons.map((r) =>
+        r.code === 'deprecated' ? {...r, message: truncate(r.message, 300)} : r,
+      ),
       safeBlocked: floor.safeBlocked,
     },
     changedFiles: {
@@ -334,6 +361,11 @@ export function buildPrompt(
   })
 
   const size = () => JSON.stringify(evidence).length
+  const cutChangelog = (keep: number) => {
+    if (evidence.changelog.entries.length <= keep) return
+    evidence.changelog.entries = evidence.changelog.entries.slice(0, keep)
+    evidence.changelog.truncated = true
+  }
   // Shrink step by step so the JSON stays valid. What shows what changed (diff excerpts, changelog
   // entries, release notes in range) is kept longest: context goes first (issue bodies, later
   // releases, advisory lists), then detail on API changes we do not use.
@@ -387,8 +419,13 @@ export function buildPrompt(
       evidence.issueCandidates = evidence.issueCandidates
         .slice(0, 5)
         .map((i) => ({...i, body: ''}))
-      for (const r of evidence.releases.inRange) r.body = truncate(r.body, 2000)
-      evidence.changelog.entries = evidence.changelog.entries.slice(0, 40)
+      for (const r of evidence.releases.inRange) {
+        if (r.body.length > 2000) {
+          r.body = truncate(r.body, 2000)
+          r.truncated = true
+        }
+      }
+      cutChangelog(40)
       for (const key of ['resolved', 'remaining', 'introduced'] as const) {
         evidence.vulnerabilities[key] = evidence.vulnerabilities[key].slice(
           0,
@@ -430,7 +467,33 @@ export function buildPrompt(
     if (size() <= PROMPT_BUDGET) break
     step()
   }
-  // Only then excerpts, lowest priority first, one at a time.
+  // Then the excerpts, every file a little at a time, so the code evidence thins before it goes.
+  const shrinkExcerpts = () => {
+    let shrunk = false
+    for (const x of evidence.diffExcerpts) {
+      const target = Math.max(500, Math.floor(x.patch.length * 0.6))
+      if (target >= x.patch.length) continue
+      const patch = trimPatch(x.patch, target)
+      if (patch.length >= x.patch.length) continue
+      x.patch = patch
+      x.truncated = true
+      x.hunksShown = Math.max(1, hunkCount(patch))
+      shrunk = true
+    }
+    return shrunk
+  }
+  while (size() > PROMPT_BUDGET && shrinkExcerpts());
+  // Notes in range and changelog entries next, marked as cut.
+  if (size() > PROMPT_BUDGET) {
+    for (const r of evidence.releases.inRange) {
+      if (r.body.length > 300) {
+        r.body = truncate(r.body, 300)
+        r.truncated = true
+      }
+    }
+    cutChangelog(15)
+  }
+  // Only then whole excerpts, lowest priority first, one at a time.
   while (size() > PROMPT_BUDGET && evidence.diffExcerpts.length > 1)
     evidence.diffExcerpts.pop()
   // Last resort, item by item from the longest list, so the budget holds whatever the input.
@@ -471,6 +534,21 @@ export function buildPrompt(
         safeBlocked: evidence.deterministicFloor.safeBlocked,
       },
       note: 'The evidence did not fit the prompt budget and was removed.',
+    }
+  }
+  // File refs describe what the model actually saw: the shown lines and whether the diff was cut.
+  if (payload === evidence) {
+    for (const x of evidence.diffExcerpts) {
+      const r = refs.get(x.id)
+      if (!r) continue
+      const lines = shownLines(x.patch)
+      Object.assign(r, {
+        label: x.truncated
+          ? `${x.path} (${x.hunksShown}/${x.hunks} hunks)`
+          : x.path,
+        cut: x.truncated,
+        ...(lines ? {lines} : {}),
+      })
     }
   }
   const user = JSON.stringify(payload)

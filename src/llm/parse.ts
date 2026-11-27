@@ -23,6 +23,11 @@ export interface LlmResult {
 const MAX_TEXT = 500
 const MAX_ITEMS = 10
 const MAX_CHANGES = 12
+const CHANGE_REFS = new Set<EvidenceRef['kind']>([
+  ...CHANGE_EVIDENCE,
+  'usage',
+  'vuln',
+])
 const VERDICTS = new Set(['safe', 'review', 'risky'])
 
 /** Returns the first balanced JSON object in `text`, ignoring braces inside strings. */
@@ -77,8 +82,13 @@ function changesOf(
       !Array.isArray(cited)
     )
       return null
+    // Keep ids that exist and may back a change: change evidence, plus usage sites and advisories
+    // as context. Later releases, issue candidates and lookups are dropped like unknown ids.
     const known = cited.filter(
-      (id): id is string => typeof id === 'string' && refs.has(id),
+      (id): id is string =>
+        typeof id === 'string' &&
+        refs.has(id) &&
+        CHANGE_REFS.has((refs.get(id) as EvidenceRef).kind),
     )
     counter.dropped += cited.length - known.length
     if (

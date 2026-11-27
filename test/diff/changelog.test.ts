@@ -99,4 +99,32 @@ describe('readChangelog', () => {
       text: 'item 0',
     })
   })
+
+  it('keeps wrapped lines with their entry and drops children of left-out parents', () => {
+    const text = [
+      '## 2.0.0',
+      '### Features',
+      '* remove the legacy adapter',
+      '  only when `legacy: false` is set; otherwise it stays',
+      '### Contributors',
+      '* alice',
+      '  * nested under a left-out parent',
+      '### Bug Fixes',
+      ...Array.from({length: 81}, (_, i) => `* fix ${i}`),
+      '  * child of the 81st, which is over the cap',
+    ].join('\n')
+    const range = readChangelog(dir({'CHANGELOG.md': text}), '1.0.0', '2.0.0')
+    expect(range.entries[0]).toEqual({
+      version: '2.0.0',
+      section: 'Features',
+      text: 'remove the legacy adapter only when `legacy: false` is set; otherwise it stays',
+    })
+    expect(range.entries.some((e) => e.text.includes('nested under'))).toBe(
+      false,
+    )
+    expect(
+      range.entries.some((e) => e.text.includes('child of the 81st')),
+    ).toBe(false)
+    expect(range.truncated).toBe(true)
+  })
 })

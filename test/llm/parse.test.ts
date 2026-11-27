@@ -116,6 +116,7 @@ describe('parseLlmResponse', () => {
           change(['R2']),
           change(['R1', 'U1']),
           change(['nope']),
+          change(['F1', 'R2', 'I1']),
         ],
       }),
       refs,
@@ -123,9 +124,11 @@ describe('parseLlmResponse', () => {
     expect(result?.changes).toEqual([
       {kind: 'behavior', breaking: true, summary: 'x', refs: ['F1']},
       {kind: 'behavior', breaking: false, summary: 'x', refs: ['R1', 'U1']},
+      {kind: 'behavior', breaking: false, summary: 'x', refs: ['F1']},
     ])
     expect(unsupported).toBe(4)
-    expect(dropped).toBe(3)
+    // F999, R2 (later release, alone), nope, R2 and I1 cited next to F1, and I9 in knownIssues.
+    expect(dropped).toBe(6)
   })
 
   it('rejects unknown change kinds', () => {

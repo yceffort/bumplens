@@ -1071,13 +1071,15 @@ function interpretation(p: PackageReport, m: Messages): string[] {
 }
 
 const MAX_CHANGES_COMPACT = 5
+const COMPACT_CHANGES_CAP = 1_500
 const MAX_CODE_FILES = 10
 const MAX_CHANGELOG = 15
 
 /** A cited piece of evidence, in the reader's terms: a file, an export, a field, a changelog version, a release. */
-function citeRef(ref: EvidenceRef): string {
+function citeRef(ref: EvidenceRef, m: Messages): string {
   switch (ref.kind) {
     case 'file':
+      return `${code(ref.lines ? `${ref.short}:${ref.lines}` : ref.short)}${ref.cut ? ` ${m.partialDiff}` : ''}`
     case 'api':
       return code(ref.label === ref.short ? ref.short : ref.label)
     case 'manifest':
@@ -1102,9 +1104,10 @@ function manifestLine(
     : c.key.startsWith('.')
       ? `${c.field}["${c.key}"]`
       : `${c.field}.${c.key}`
-  const before = c.before === undefined ? '-' : code(JSON.stringify(c.before))
-  const after = c.after === undefined ? '-' : code(JSON.stringify(c.after))
-  return `${code(field)}: ${clip(before, MAX_ENTRY)} → ${clip(after, MAX_ENTRY)}`
+  // Cut the value before wrapping it: cutting a code span drops its closing backtick.
+  const value = (v: unknown) =>
+    v === undefined ? '-' : code(clip(JSON.stringify(v), MAX_ENTRY))
+  return `${code(field)}: ${value(c.before)} → ${value(c.after)}`
 }
 
 /** Code files that changed, bundles only when no other code did, largest change first. */
@@ -1187,9 +1190,12 @@ function changeSources(
     out.push(
       `- ${m.otherFiles(counts.map(([c, n]) => `${m.category[c]} ${n}`).join(', '))}`,
     )
-  if (!compact && e.manifest.length > 0) {
+  if (e.manifest.length > 0) {
+    const limit = compact ? MAX_WHERE : MAX_LIST
     out.push(`- **${m.manifest}**`)
-    out.push(...capped(e.manifest, (c) => `  - ${manifestLine(c)}`))
+    out.push(...e.manifest.slice(0, limit).map((c) => `  - ${manifestLine(c)}`))
+    if (e.manifest.length > limit)
+      out.push(`  - … +${e.manifest.length - limit}`)
   }
   return out
 }
@@ -1200,24 +1206,20 @@ function changesSection(
   m: Messages,
   compact: boolean,
 ): string[] {
-  const lines = ['', `### ${m.whatChanged(escapeText(versions(p.bump)))}`, '']
+  const head = ['', `### ${m.whatChanged(escapeText(versions(p.bump)))}`, '']
   const changes = p.llm?.changes ?? []
-  if (changes.length === 0) {
-    lines.push(
-      p.llm
-        ? m.noLlmChanges
-        : p.llmError
-          ? m.llmChangesFailed
-          : m.llmChangesNone,
-      '',
-      ...changeSources(p, m, compact),
-    )
-    return lines
-  }
-  lines.push(
-    `**${m.headline}**: ${prose((p.llm as {headline: string}).headline, p.refs)}`,
-    '',
-  )
+  const sources = (note: string) => [note, '', ...changeSources(p, m, compact)]
+  if (changes.length === 0)
+    return [
+      ...head,
+      ...sources(
+        p.llm
+          ? m.noLlmChanges
+          : p.llmError
+            ? m.llmChangesFailed
+            : m.llmChangesNone,
+      ),
+    ]
   const refs = new Map(p.refs.map((r) => [r.id, r]))
   const item = (c: (typeof changes)[number]) => {
     const cited = c.refs
@@ -1233,34 +1235,59 @@ function changesSection(
       ...(notesOnly ? [m.notesOnly] : []),
     ]
     // The same export changed under import and require reads the same; cite it once.
-    const shown = [...new Set(cited.map(citeRef))]
+    const shown = [...new Set(cited.map((r) => citeRef(r, m)))].slice(
+      0,
+      compact ? MAX_WHERE : undefined,
+    )
     const basis = shown.length > 0 ? ` ${m.evidence}: ${shown.join(', ')}` : ''
-    return `- ${prose(c.summary, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
+    const summary = prose(
+      compact ? clip(c.summary, MAX_ENTRY) : c.summary,
+      p.refs,
+    )
+    return `- ${summary}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
   }
-  const breaking = changes.filter((c) => c.breaking)
-  const shown = compact ? MAX_CHANGES_COMPACT : changes.length
-  let budget = shown
-  const group = (title: string, list: typeof changes) => {
-    if (list.length === 0 || budget <= 0) return
-    lines.push(`**${title}**`, '', ...list.slice(0, budget).map(item), '')
-    budget -= list.length
+  const list = [
+    `**${m.headline}**: ${prose((p.llm as {headline: string}).headline, p.refs)}`,
+    '',
+  ]
+  const limit = compact ? MAX_CHANGES_COMPACT : changes.length
+  let left = limit
+  const group = (title: string, items: typeof changes) => {
+    if (items.length === 0 || left <= 0) return
+    list.push(`**${title}**`, '', ...items.slice(0, left).map(item), '')
+    left -= items.length
   }
-  group(m.breakingTitle, breaking)
+  group(
+    m.breakingTitle,
+    changes.filter((c) => c.breaking),
+  )
   for (const kind of CHANGE_KINDS)
     group(
       m.changeKind[kind],
       changes.filter((c) => !c.breaking && c.kind === kind),
     )
-  if (changes.length > shown) lines.push(`… +${changes.length - shown}`, '')
-  if (!compact)
-    lines.push(
-      `<details><summary>${m.sourcesTitle}</summary>`,
-      '',
-      ...changeSources(p, m, false),
-      '',
-      '</details>',
-    )
-  return lines
+  if (changes.length > limit) list.push(`… +${changes.length - limit}`, '')
+  if (compact) {
+    // The LLM list when it is short enough; otherwise whichever of the two is shorter, so the
+    // section still fits where the rest of the details do not.
+    const size = list.join('\n').length
+    const fallback = sources(m.compactChangesNote)
+    return [
+      ...head,
+      ...(size > COMPACT_CHANGES_CAP && fallback.join('\n').length < size
+        ? fallback
+        : list),
+    ]
+  }
+  return [
+    ...head,
+    ...list,
+    `<details><summary>${m.sourcesTitle}</summary>`,
+    '',
+    ...changeSources(p, m, false),
+    '',
+    '</details>',
+  ]
 }
 
 /** One line per package for the table: the LLM headline, else what the changelog or files say. */
