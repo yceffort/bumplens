@@ -353,11 +353,11 @@ node dist/cli.js analyze --base origin/main \
 node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 ```
 
-`analyze` compares the lockfile at `--base` with the checked-out `HEAD`. `pkg` analyzes one package without a lockfile.
+`analyze` compares the lockfile at the commit where `HEAD` left `--base` (their merge base, as a pull request does) with the checked-out `HEAD`, so bumps that reached `--base` later are not reported. `pkg` analyzes one package without a lockfile.
 
 | Option | Default | Description |
 |---|---|---|
-| `--base <ref>` | | Base commit (`analyze` only, required) |
+| `--base <ref>` | | Base branch or commit, compared from its merge base with `HEAD` (`analyze` only, required) |
 | `--lockfile <path>` | auto | `pnpm-lock.yaml`, then `package-lock.json` |
 | `--cwd <dir>` | `.` | Repository directory |
 | `--format md\|json` | `md` | Output format |
