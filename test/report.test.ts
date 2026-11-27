@@ -128,6 +128,7 @@ describe('renderMarkdown', () => {
         ],
         knownIssues: [{ref: 'I1', note: 'see this'}],
         impact: [{ref: 'U1', note: 'may break'}],
+        checks: [],
         recommendation: 'test it, see I1 and I9',
       },
     })
@@ -195,6 +196,7 @@ describe('renderMarkdown', () => {
         ],
         knownIssues: [],
         impact: [],
+        checks: [],
         recommendation: 'r',
       },
     })
@@ -235,6 +237,7 @@ describe('renderMarkdown', () => {
         changes: [],
         knownIssues: [],
         impact: [],
+        checks: [],
         recommendation: 'r',
       },
     })
@@ -298,10 +301,13 @@ describe('renderMarkdown', () => {
         changes: [],
         knownIssues: [],
         impact: [],
+        checks: [],
         recommendation: 'ends with a space ',
       },
     })
-    expect(renderMarkdown(report([p]))).toContain('\nends with a space\n')
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(' ends with a space\n')
+    expect(md).not.toContain('space \n')
   })
 })
 
@@ -370,6 +376,7 @@ describe('summary box', () => {
         changes: [],
         knownIssues: [],
         impact: [],
+        checks: [],
         recommendation: 'r',
       },
     })
@@ -390,6 +397,7 @@ describe('summary box', () => {
       changes: [],
       knownIssues: [],
       impact: [],
+      checks: [],
       recommendation: 'r',
     })
     const lifted = pkg('p', 'review', {
@@ -641,6 +649,7 @@ describe('package details', () => {
         changes: [],
         knownIssues: [],
         impact: [],
+        checks: [],
         recommendation: 'r',
       },
     })
@@ -1449,6 +1458,7 @@ describe('later version citations', () => {
         changes: [],
         knownIssues: [{ref: 'L1', note: 'retarget per L1'}],
         impact: [],
+        checks: [],
         recommendation: 'r',
       },
     })
@@ -1504,6 +1514,7 @@ describe('what changed', () => {
     changes,
     knownIssues: [],
     impact: [],
+    checks: [],
     recommendation: 'r',
   })
   type LlmResultChanges = NonNullable<PackageReport['llm']>['changes']
@@ -1571,12 +1582,12 @@ describe('what changed', () => {
     const md = renderMarkdown(report([p]))
     // Open, above the details: the titles, grouped with breaking ones first, and no truncation.
     const open = md.slice(
-      md.indexOf('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나'),
+      md.indexOf('#### 무엇이 바뀌었나'),
       md.indexOf('<details><summary><b>axios</b>'),
     )
     expect(open).toBe(
       [
-        '### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나',
+        '#### 무엇이 바뀌었나',
         '',
         '- **⚠️ 깨질 수 있는 변경**',
         '  - `AxiosError.cause`: `unknown` _(우리 코드가 쓰는 API)_',
@@ -1762,7 +1773,8 @@ describe('what changed', () => {
     expect(md.length).toBeLessThanOrEqual(4500)
     expect(md).toContain('댓글 길이 예산 때문에')
     // Every title stays open; the folded details keep the first five summaries.
-    expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
+    expect(md).toContain('### `axios` 1.0.0 → 1.1.0\n')
+    expect(md).toContain('#### 무엇이 바뀌었나')
     expect(md).toContain('  - title 7 _(릴리즈 노트 기준)_\n')
     expect(md).toContain('- **title 4**: fix 4')
     expect(md).not.toContain('fix 5')
@@ -1786,7 +1798,8 @@ describe('what changed', () => {
     p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(500))
     const md = renderMarkdown(report([p]), {budget: 4500})
     expect(md.length).toBeLessThanOrEqual(4500)
-    expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
+    expect(md).toContain('### `axios` 1.0.0 → 1.1.0\n')
+    expect(md).toContain('#### 무엇이 바뀌었나')
     expect(md).toContain('  - title 0 _(우리 코드가 쓰는 API)_\n')
     expect(md).toContain(
       '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
@@ -2060,5 +2073,90 @@ describe('what changed', () => {
     expect(md).toContain(`  - \`response.duration\` added ${tags}\n`)
     expect(md).toContain('  - fetch: cache kept\n')
     expect(md).toContain(`- **\`response.duration\` added**: s ${tags}`)
+  })
+
+  it('opens with the verdict and what to check before merging, then what changed', () => {
+    const p = pkg('fastify', 'review', {
+      refs: [
+        ...refs,
+        {
+          id: 'U7',
+          kind: 'usage',
+          label: 'src/server.ts:22',
+          short: 'src/server.ts:22',
+          location: 'src/server.ts:22',
+        },
+      ],
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            applies: 'yes',
+            title: 'trailers: no throw on HTTP/2',
+            summary: 's',
+            refs: ['F1', 'U7'],
+          },
+        ]),
+        checks: [
+          {
+            title: 'Check the trailer in U7',
+            detail: 'U7 sets a trailer; run the HTTP/2 test.',
+            refs: ['U7', 'F1'],
+          },
+          {
+            title: 'Run `tsc`',
+            detail: 'A1 changed.',
+            refs: ['A1'],
+            unseen: ['inventedApi'],
+          },
+        ],
+        recommendation: 'Can merge once the HTTP/2 test passes.',
+      },
+    })
+    p.evidence.osv.toOnly = [vuln('GHSA-new', 'HIGH')]
+    const md = renderMarkdown(report([p]))
+    const open = md.slice(
+      md.indexOf('### `fastify`'),
+      md.indexOf('#### 무엇이 바뀌었나'),
+    )
+    expect(open).toBe(
+      [
+        '### `fastify` 1.0.0 → 1.1.0',
+        '',
+        '**판단**: 🟡 검토 필요. Can merge once the HTTP/2 test passes.',
+        '',
+        '#### 올리기 전에 확인할 것',
+        '',
+        '1. **Check the trailer in src/server.ts:22**: src/server.ts:22 sets a trailer; run the HTTP/2 test. 근거: `src/server.ts:22`, `lib/adapters/fetch.js:10-80` (일부만 봄)',
+        '2. **Run `tsc`**: AxiosError changed. _(근거에서 찾지 못한 이름: `inventedApi`)_ 근거: `axios: AxiosError changed`',
+        '',
+        '- 새로 생기는 취약점 [GHSA-new](https://osv.dev/vulnerability/GHSA-new) (HIGH). 우리 사용 방식이 영향 조건에 해당하는지 확인하세요.',
+        '',
+        '',
+      ].join('\n'),
+    )
+    // The rules' own list stays in the details, under its own name.
+    expect(md).toContain('### 규칙으로 찾은 확인 항목')
+  })
+
+  it('without LLM checks, opens with the rules: their reason in the verdict and their checks once', () => {
+    const p = pkg('axios', 'review', {refs})
+    const md = renderMarkdown(report([p]))
+    const open = md.slice(md.indexOf('### `axios`'), md.indexOf('<details>'))
+    expect(open).toMatch(
+      /^### `axios` 1\.0\.0 → 1\.1\.0\n\n\*\*판단\*\*: 🟡 검토 필요, .+\.\n\n#### 올리기 전에 확인할 것\n\n- /,
+    )
+    expect(md).not.toContain('### 규칙으로 찾은 확인 항목')
+  })
+
+  it("gives the rules' reason when they set a stricter verdict than the LLM", () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {...llm([]), verdict: 'safe', recommendation: 'Merge it.'},
+    })
+    expect(renderMarkdown(report([p]))).toMatch(
+      /\*\*판단\*\*: 🟡 검토 필요, [^\n]+\. Merge it\.\n/,
+    )
   })
 })

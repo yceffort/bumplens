@@ -44,7 +44,10 @@ export interface Messages {
   noChanges: string
   headers: [string, string, string, string, string, string, string]
   evidenceOk: string
-  whatChanged: (name: string, versions: string) => string
+  changesTitle: string
+  decision: string
+  beforeMerge: string
+  noInterpretation: string
   changeDetails: (versions: string) => string
   changeKind: Record<ChangeKind, string>
   breakingTitle: string
@@ -232,7 +235,10 @@ const ko: Messages = {
   noChanges: '의존성 버전 변경이 없습니다.',
   headers: ['패키지', '버전', '구분', '주요 변경', '판정', '사유', '근거 수집'],
   evidenceOk: '모두 수집됨',
-  whatChanged: (name, versions) => `${name} ${versions}: 무엇이 바뀌었나`,
+  changesTitle: '무엇이 바뀌었나',
+  decision: '판단',
+  beforeMerge: '올리기 전에 확인할 것',
+  noInterpretation: '위의 판단과 확인할 것 외에 LLM이 덧붙인 해석은 없습니다.',
   changeDetails: (versions) => `변경 상세 (${versions})`,
   changeKind: {
     behavior: '동작 변경',
@@ -388,7 +394,7 @@ const ko: Messages = {
   relationKind: {removed: '제거', changed: '변경', via: '참조 타입 변경'},
   diagramCap: (files, exports, links) =>
     `그림에는 파일 ${files.total}개 중 ${files.shown}개, export ${exports.total}개 중 ${exports.shown}개, 연결 ${links.total}개 중 ${links.shown}개만 그렸습니다. 아래 목록이 파일마다 더 많이 보여 줍니다.`,
-  checks: '확인할 것',
+  checks: '규칙으로 찾은 확인 항목',
   noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
   checkRemoved: (name, conditions, before, where) =>
@@ -524,7 +530,11 @@ const en: Messages = {
     'Evidence',
   ],
   evidenceOk: 'all collected',
-  whatChanged: (name, versions) => `${name} ${versions}: what changed`,
+  changesTitle: 'What changed',
+  decision: 'Verdict',
+  beforeMerge: 'Before merging, check',
+  noInterpretation:
+    'The LLM added nothing beyond the verdict and the checks above.',
   changeDetails: (versions) => `Changes in detail (${versions})`,
   changeKind: {
     behavior: 'behavior change',
@@ -700,7 +710,7 @@ const en: Messages = {
   },
   diagramCap: (files, exports, links) =>
     `The diagram shows ${files.shown} of ${files.total} files, ${exports.shown} of ${exports.total} exports and ${links.shown} of ${links.total} links; the list below shows more per file.`,
-  checks: 'What to check',
+  checks: 'What the rules flag',
   noChecks: 'The deterministic rules found nothing to check.',
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
   checkRemoved: (name, conditions, before, where) =>

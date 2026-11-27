@@ -22,12 +22,24 @@ export interface LlmChange {
   unseen?: string[]
 }
 
+/** Something to look at before merging: where, what would go wrong, how to confirm it. */
+export interface LlmCheck {
+  title: string
+  detail: string
+  /** Known evidence ids, at least one. */
+  refs: string[]
+  unseen?: string[]
+}
+
 export interface LlmResult {
   verdict: 'safe' | 'review' | 'risky'
   headline: string
   changes: LlmChange[]
+  /** Most important first. */
+  checks: LlmCheck[]
   knownIssues: {ref: string; note: string}[]
   impact: {ref: string; note: string}[]
+  /** Whether it can merge as it is, and if not, what has to be true first. */
   recommendation: string
 }
 
@@ -39,6 +51,9 @@ const MAX_HEADLINE = 200
 const MAX_TITLE = 100
 const MAX_ITEMS = 10
 const MAX_CHANGES = 12
+const MAX_CHECKS = 5
+/** The prompt asks for under 400 characters. */
+const MAX_DETAIL = 700
 const CHANGE_REFS = new Set<EvidenceRef['kind']>([
   ...CHANGE_EVIDENCE,
   'usage',
@@ -117,14 +132,13 @@ function titleOf(title: unknown, summary: string): string {
  * Changes with their evidence checked: unknown ids are dropped, and a change left without any id
  * that can establish a change (a usage site or an advisory alone cannot) is dropped as well.
  */
-function withUnseen<T extends {title: string; summary: string}>(
-  change: T,
+function withUnseen<T extends object>(
+  item: T,
+  text: string,
   seen: Set<string> | undefined,
 ): T & {unseen?: string[]} {
-  const unseen = seen
-    ? unseenNames(`${change.title}\n${change.summary}`, seen)
-    : []
-  return unseen.length > 0 ? {...change, unseen} : change
+  const unseen = seen ? unseenNames(text, seen) : []
+  return unseen.length > 0 ? {...item, unseen} : item
 }
 
 function changesOf(
@@ -187,9 +201,44 @@ function changesOf(
             summary: clip(summary.trim(), MAX_SUMMARY),
             refs: [...new Set(known)],
           },
+          `${typeof title === 'string' ? title : ''}\n${summary}`,
           seen,
         ),
       })
+  }
+  return out
+}
+
+function checksOf(
+  value: unknown,
+  refs: Map<string, EvidenceRef>,
+  counter: {dropped: number},
+  seen: Set<string> | undefined,
+): LlmCheck[] | null {
+  if (!Array.isArray(value)) return null
+  const out: LlmCheck[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return null
+    const {title, detail, refs: cited} = item as Record<string, unknown>
+    if (typeof title !== 'string' || typeof detail !== 'string') return null
+    const given = Array.isArray(cited) ? cited : []
+    const known = given.filter(
+      (id): id is string => typeof id === 'string' && refs.has(id),
+    )
+    counter.dropped += given.length - known.length
+    // A check with nothing behind it is advice the evidence does not give.
+    if (known.length === 0 || out.length >= MAX_CHECKS) continue
+    out.push(
+      withUnseen(
+        {
+          title: clip(title.trim(), MAX_TITLE),
+          detail: clip(detail.trim(), MAX_DETAIL),
+          refs: [...new Set(known)],
+        },
+        `${title}\n${detail}`,
+        seen,
+      ),
+    )
   }
   return out
 }
@@ -233,13 +282,16 @@ export function parseLlmResponse(
     return {result: null, dropped: 0, unsupported: 0}
   }
   const {verdict, headline, recommendation} = data
+  const seen =
+    opts.evidence === undefined ? undefined : evidenceNames(opts.evidence)
   const changes = changesOf(
     data.changes,
     refs,
     counter,
     opts.usageComplete ?? true,
-    opts.evidence === undefined ? undefined : evidenceNames(opts.evidence),
+    seen,
   )
+  const checks = checksOf(data.checks ?? [], refs, counter, seen)
   const knownIssues = refNotes(data.knownIssues ?? [], refs, counter)
   const impact = refNotes(data.impact ?? [], refs, counter)
   if (
@@ -248,6 +300,7 @@ export function parseLlmResponse(
     typeof headline !== 'string' ||
     typeof recommendation !== 'string' ||
     !changes ||
+    !checks ||
     !knownIssues ||
     !impact
   ) {
@@ -258,6 +311,7 @@ export function parseLlmResponse(
       verdict: verdict as LlmResult['verdict'],
       headline: clip(headline.trim(), MAX_HEADLINE),
       changes,
+      checks,
       knownIssues,
       impact,
       recommendation: clip(recommendation),

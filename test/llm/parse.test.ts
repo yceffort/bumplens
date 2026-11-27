@@ -279,4 +279,44 @@ describe('parseLlmResponse', () => {
     ).not.toHaveProperty('unseen')
     expect(change('`inventedApi`', 's')).not.toHaveProperty('unseen')
   })
+
+  it('keeps checks before merging that cite evidence, at most five, and names what the evidence lacks', () => {
+    const evidence = JSON.stringify({
+      usage: [{id: 'U1', text: 'api.get(path)'}],
+    })
+    const checks = (value: unknown) =>
+      parseLlmResponse(JSON.stringify({...valid, checks: value}), refs, {
+        evidence,
+      })
+    const parsed = checks([
+      {
+        title: 'Check `api.get` paths',
+        detail: 'U1 passes a runtime `path`; run `inventedCheck`.',
+        refs: ['U1', 'F1', 'X9'],
+      },
+      {title: 'no evidence', detail: 'd', refs: ['X1']},
+      {title: 'no refs', detail: 'd'},
+      ...Array.from({length: 6}, (_, i) => ({
+        title: `t${i}`,
+        detail: 'd',
+        refs: ['F1'],
+      })),
+    ])
+    expect(parsed.result?.checks[0]).toEqual({
+      title: 'Check `api.get` paths',
+      detail: 'U1 passes a runtime `path`; run `inventedCheck`.',
+      refs: ['U1', 'F1'],
+      unseen: ['inventedCheck'],
+    })
+    expect(parsed.result?.checks.map((c) => c.title)).toEqual([
+      'Check `api.get` paths',
+      't0',
+      't1',
+      't2',
+      't3',
+    ])
+    expect(parsed.dropped).toBe(3)
+    expect(checks(undefined).result?.checks).toEqual([])
+    expect(checks('later').result).toBeNull()
+  })
 })
