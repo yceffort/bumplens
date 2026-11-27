@@ -159,8 +159,10 @@ async function patchFor(
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
-    // Fixed context, so a user's diff.context setting cannot change what fits the budget.
-    '--unified=3',
+    // Fixed context, so a user's diff.context setting cannot change what fits the budget. Two lines,
+    // not git's three: changes close together stay apart, an import block in its own hunk instead of
+    // at the head of the code change below it, and less context leaves more room for changed lines.
+    '--unified=2',
     '--inter-hunk-context=0',
     '--',
     before,
@@ -180,11 +182,64 @@ async function patchFor(
   return hunks
 }
 
+/** Only import, require and re-export lines change: the hunk says what a file uses, not what it does. */
+// One whole statement per line: `import x from 'y'; run()` changes code too, and so does a default
+// in a destructured require (`const {timeout = 1000} = require('./config')`).
+const IMPORT_LINE =
+  /^\s*(?:import\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*(?:from\s+)?['"][^'"]+['"]|export\s+(?:type\s+)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s+['"][^'"]+['"]|\}\s*from\s+['"][^'"]+['"]|(?:const|let|var)\s+(?:[\w$]+|\{\s*[\w$]+(?:\s*:\s*[\w$]+)?(?:\s*,\s*[\w$]+(?:\s*:\s*[\w$]+)?)*\s*,?\s*\})\s*=\s*require\(\s*['"][^'"]+['"]\s*\))\s*;?\s*$/
+/** Longer than any import statement worth the name: tested as code, and never fed to the regex. */
+const MAX_IMPORT_LINE = 300
+
+function importOnly(hunk: string): boolean {
+  // Whitespace runs collapse first: the regex has neighbouring optional spaces, and a long run would
+  // make it try every way of splitting it.
+  const changed = hunk
+    .split('\n')
+    .slice(1)
+    .filter((l) => /^[+-]/.test(l))
+    .map((l) => l.slice(1).replace(/\s+/g, ' ').trim())
+    .filter((l) => l !== '')
+  return (
+    changed.length > 0 &&
+    changed.every((l) => l.length <= MAX_IMPORT_LINE && IMPORT_LINE.test(l))
+  )
+}
+
+/** Hunk indexes in the order they get room: hunks that change code first, import-only ones last. */
+export function hunkOrder(hunks: string[]): number[] {
+  const indexes = hunks.map((_, i) => i)
+  const imports = indexes.filter((i) => importOnly(hunks[i] as string))
+  return [...indexes.filter((i) => !imports.includes(i)), ...imports]
+}
+
 const header = (path: string) => `--- a/${path}\n+++ b/${path}\n`
 
+/** Whether hunk text from its `@@` line on shows a changed line, not only its header and context. */
+export const showsChange = (hunk: string) => /\n[+-]/.test(hunk)
+
 /**
- * Whole hunks while they fit `cap`; when even the first hunk does not, its leading lines, marked as
- * cut, so a partial hunk is never shown as if it were complete.
+ * The leading lines of a hunk that fit `room` characters. When they stop before its first changed
+ * line (a minified line, say), the next line cut short, so a cut hunk shows a change where it can.
+ */
+export function leadingLines(hunk: string, room: number): string {
+  const lines = hunk.split('\n')
+  let kept = ''
+  let count = 0
+  for (const line of lines) {
+    if (kept.length + line.length + 1 > room) break
+    kept += `${line}\n`
+    count++
+  }
+  const bare = lines[0]?.startsWith('@@') ? !showsChange(kept) : count === 0
+  const left = room - kept.length - 2
+  if (bare && count < lines.length && left > 20)
+    kept += `${(lines[count] as string).slice(0, left)}…\n`
+  return kept
+}
+
+/**
+ * Whole hunks while they fit `cap`, code before imports, shown in file order; when even the first
+ * does not fit, its leading lines, marked as cut, so a partial hunk is never shown as if complete.
  */
 function fit(
   path: string,
@@ -194,29 +249,38 @@ function fit(
   patch: string
   hunksShown: number
   truncated: boolean
-} {
-  let patch = header(path)
-  let shown = 0
-  for (const hunk of hunks) {
-    if (patch.length + hunk.length + 1 > cap) break
-    patch += `${hunk}\n`
-    shown++
+} | null {
+  const order = hunkOrder(hunks)
+  let size = header(path).length
+  const picked: number[] = []
+  for (const i of order) {
+    const hunk = hunks[i] as string
+    if (size + hunk.length + 1 > cap) break
+    size += hunk.length + 1
+    picked.push(i)
   }
-  if (shown === 0 && hunks.length > 0) {
-    const room = cap - patch.length - 40
-    const lines = (hunks[0] as string).split('\n')
-    let kept = ''
-    for (const line of lines) {
-      if (kept.length + line.length + 1 > room) break
-      kept += `${line}\n`
-    }
+  if (picked.length === 0 && hunks.length > 0) {
+    const kept = leadingLines(
+      hunks[order[0] as number] as string,
+      cap - header(path).length - 40,
+    )
+    // A hunk cut before its first changed line is no excerpt: the file is left out instead.
+    if (!showsChange(kept)) return null
     return {
-      patch: `${patch}${kept}… (hunk cut)\n`,
+      patch: `${header(path)}${kept}… (hunk cut)\n`,
       hunksShown: 1,
       truncated: true,
     }
   }
-  return {patch, hunksShown: shown, truncated: shown < hunks.length}
+  const patch = `${header(path)}${picked
+    .sort((a, b) => a - b)
+    .map((i) => `${hunks[i]}\n`)
+    .join('')}`
+  return {
+    patch,
+    hunksShown: picked.length,
+    truncated: picked.length < hunks.length,
+  }
 }
 
 export async function diffFiles(
@@ -283,6 +347,10 @@ export async function diffFiles(
     const hunks = await patchFor(change, dirA, dirB)
     if (hunks.length === 0) continue
     const first = fit(change.path, hunks, room)
+    if (!first) {
+      omitted.push(change.path)
+      continue
+    }
     const excerpt: Excerpt = {
       path: change.path,
       category: change.category,
@@ -304,7 +372,7 @@ export async function diffFiles(
     )
     if (room <= excerpt.patch.length) continue
     const more = fit(excerpt.path, all.get(excerpt) as string[], room)
-    if (more.patch.length <= excerpt.patch.length) continue
+    if (!more || more.patch.length <= excerpt.patch.length) continue
     used += more.patch.length - excerpt.patch.length
     excerpt.patch = more.patch
     excerpt.hunksShown = more.hunksShown
