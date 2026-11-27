@@ -65,7 +65,9 @@ export function score(result: LlmResult, expect: Expect): RunScore {
     checks: result.checks.length,
   }
   // A change judged against an expectation its title names; one whose title names none of them is
-  // judged against every one it matches. A summary may mention another change in passing.
+  // judged against every one it matches. A summary may mention another change in passing. A change
+  // that merges two expected changes with different answers cannot be right for both, and its title
+  // decides which one it is judged as: read such answers in --out rather than trust the count.
   const titled = result.changes.map((c) =>
     expect.changes.filter((s) => pattern(s.match).test(c.title)),
   )
