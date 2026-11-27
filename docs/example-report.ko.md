@@ -34,40 +34,46 @@ CLI로 실행했기 때문에 사용처가 경로로만 나옵니다. GitHub Act
 > [!CAUTION]
 > **머지 전에 확인이 필요한 위험 변경이 있습니다.** 분석 1개: 🔴 위험 1.
 >
-> - `axios` 1.11.0 → 1.12.0, 🔴 위험: 새로 생기는 취약점: GHSA-4hqw-qxg8-jxx2 외 3건 (결정론적 규칙). 보안 변화: 해소 1, 신규 1, 남음 31. OSV 매칭이 없는 가장 낮은 후속 버전: `1.20.0` (후속 안정 버전 22개 중 22개 조회, 호환성 미검증). 주요 변경: params 인코딩에서 '\['와 '\]'가 더 이상 복원되지 않고, AxiosError.from 이 cause 를 비열거 속성으로 붙이고 저수준 에러의 code 를 복사하며 타입의 cause 가 unknown 으….
+> - `axios` 1.11.0 → 1.12.0, 🔴 위험: 새로 생기는 취약점: GHSA-4hqw-qxg8-jxx2 외 3건 (결정론적 규칙). 보안 변화: 해소 1, 신규 1, 남음 31. OSV 매칭이 없는 가장 낮은 후속 버전: `1.20.0` (후속 안정 버전 22개 중 22개 조회, 호환성 미검증). 주요 변경: AxiosError 의 cause 가 타입상 unknown 으로 넓어지고 비열거 속성으로 바뀌었으며, params 의 대괄호가 인코딩된 채 전송되고, 브라우저가 아닌 환경의 FormData Content-Type ….
 >
 > 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
 
 | 패키지 | 버전 | 구분 | 주요 변경 | 판정 | 사유 | 근거 수집 |
 |---|---|---|---|---|---|---|
-| `axios` | 1.11.0 → 1.12.0 | 직접, minor | params 인코딩에서 '\['와 '\]'가 더 이상 복원되지 않고, AxiosError.from 이 cause 를 비열거 속성으로 붙이고 저수준 에러의 code 를 복사하며 타입의 cause 가 unknown 으… | 🔴 위험 | 새 취약점 1건 외 3건 | 모두 수집됨 |
+| `axios` | 1.11.0 → 1.12.0 | 직접, minor | AxiosError 의 cause 가 타입상 unknown 으로 넓어지고 비열거 속성으로 바뀌었으며, params 의 대괄호가 인코딩된 채 전송되고, 브라우저가 아닌 환경의 FormData Content-Type … | 🔴 위험 | 새 취약점 1건 외 3건 | 모두 수집됨 |
 
 <details><summary><b>axios</b> 1.11.0 → 1.12.0: 🔴 위험, 새 취약점 1건 외 3건</summary>
 
 ### 무엇이 바뀌었나 (1.11.0 → 1.12.0)
 
-**한 줄 요약**: params 인코딩에서 '\['와 '\]'가 더 이상 복원되지 않고, AxiosError.from 이 cause 를 비열거 속성으로 붙이고 저수준 에러의 code 를 복사하며 타입의 cause 가 unknown 으로 넓어졌고, 비브라우저 환경 FormData 의 Content-Type 처리가 getHeaders() 기반으로 바뀌었습니다.
+**한 줄 요약**: AxiosError 의 cause 가 타입상 unknown 으로 넓어지고 비열거 속성으로 바뀌었으며, params 의 대괄호가 인코딩된 채 전송되고, 브라우저가 아닌 환경의 FormData Content-Type 처리가 getHeaders 기반으로 바뀌었습니다.
 
 #### ⚠️ 깨질 수 있는 변경
 
-- 이전에는 buildURL 의 encode 가 encodeURIComponent 결과에서 %5B, %5D 를 '\[' , '\]' 로 되돌렸지만, 이제는 이 치환이 빠져 %5B, %5D 가 그대로 URL 에 남습니다. buildURL 의 기본 encode 를 거치는 params 직렬화에 적용되며, 'ids\[\]=1' 같은 형태를 기대하던 서버에는 쿼리 문자열이 다르게 전달됩니다. _(동작 변경)_ 근거: `lib/helpers/buildURL.js:16-22`, CHANGELOG.md 1.12.0
-- 이전에는 AxiosError.from 이 원본 에러의 message 와 name 을 그대로 쓰고 cause 를 일반(열거 가능) 속성으로 대입했습니다. 이제는 code 인자가 null 또는 undefined 이면 원본 에러의 code(예: ECONNREFUSED)를 복사하고, message 나 name 이 없으면 'Error' 로 채우며, cause 는 axiosError 에 아직 값이 없을 때만 Object.defineProperty 로 비열거 속성으로 정의합니다. AxiosError.from 으로 감싸지는 모든 에러에 적용되며, error.code 값이 달라질 수 있고 Object.keys 나 스프레드 같은 열거 기반 처리에서 cause 가 보이지 않게 됩니다. _(동작 변경)_ 근거: `lib/core/AxiosError.js:89-106`, CHANGELOG.md 1.12.0
-- 이전 타입 정의는 AxiosError.cause?: Error 였지만 이제 cause?: unknown 이고 event?: BrowserProgressEvent 가 추가됐습니다. index.d.ts 와 index.d.cts 모두 해당하며, error.cause.message 처럼 cause 를 Error 로 가정하고 접근하던 TypeScript 코드는 타입 좁히기 없이는 컴파일 에러가 납니다. index.d.cts 에서는 BrowserProgressEvent 정의가 namespace axios 안에서 파일 최상위로 옮겨져, 보이는 hunk 기준으로는 axios.BrowserProgressEvent 를 참조하던 CJS 타입 코드도 확인이 필요합니다. _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `index.d.ts:355-554`, `index.d.cts:16-474`, `axios: AxiosError changed`
-- 이전에는 비브라우저 환경에서 data 가 FormData 이면 기존 Content-Type 을 ';' 기준으로 정리하고 타입이 없으면 'multipart/form-data' 를 채웠습니다(React Native 세미콜론 중복 대응). 이제는 data.getHeaders 가 함수일 때만(form-data 패키지 등) getHeaders() 결과 중 content-type, content-length 만 headers.set 으로 설정하고, getHeaders 가 없는 FormData 에는 Content-Type 기본값을 채우지 않습니다. resolveConfig 를 쓰는 fetch 어댑터의 비브라우저 경로에 적용되며, 브라우저 분기는 그대로입니다. 이번에 새로 들어오는 GHSA-4hqw-qxg8-jxx2 이 이 getHeaders 경로에 관한 취약점입니다. _(동작 변경)_ 근거: `lib/helpers/resolveConfig.js:10-43`, CHANGELOG.md 1.12.0, `lib/adapters/fetch.js:8-25` (일부만 봄), [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2)
-- 이전에는 xhr 어댑터의 네트워크 에러 message 가 항상 'Network Error' 였지만, 이제 onerror 이벤트에 message 가 있으면 그 값을 쓰고 err.event 에 원본 이벤트(없으면 null)를 붙입니다. 브라우저 xhr 어댑터에만 적용되며 code 는 여전히 ERR\_NETWORK 입니다. message 문자열 비교에 의존하는 코드는 결과가 달라질 수 있습니다. _(동작 변경)_ 근거: `lib/adapters/xhr.js:104-121`, CHANGELOG.md 1.12.0
-- 이전에는 isCancel(value) 가 value is Cancel 로 타입을 좁혔지만, 이제 isCancel&lt;T&gt;(value) 가 value is CanceledError&lt;T&gt; 로 좁히고 CanceledError 에 readonly name: 'CanceledError' 가 추가됐습니다. 타입 검사에만 적용되며, 좁혀진 값을 Cancel 로 다루던 코드나 분기별 타입 추론이 달라질 수 있습니다. _(동작 변경)_ 근거: `index.d.ts:355-554`, CHANGELOG.md 1.12.0
-- 이전에는 Node http 어댑터가 data: URL 을 크기 확인 없이 디코딩했지만, 이제 config.maxContentLength 가 -1 보다 크면 estimateDataURLDecodedBytes 로 디코딩 크기를 미리 추정해 초과 시 ERR\_BAD\_RESPONSE 로 reject 합니다. Node http 어댑터의 data: 프로토콜 요청에서 maxContentLength 를 지정한 경우에만 적용되며, 이 변경이 GHSA-4hjh-wcwx-xvwj 해소에 해당합니다. _(버그 수정)_ 근거: `lib/adapters/http.js:25-256`, `lib/helpers/estimateDataURLDecodedBytes.js:1-73`, CHANGELOG.md 1.12.0, [GHSA-4hjh-wcwx-xvwj](https://osv.dev/vulnerability/GHSA-4hjh-wcwx-xvwj)
+- 이전에는 AxiosError.from 이 원본 에러를 cause 에 일반 할당(열거 가능)했고 타입도 \`cause?: Error\` 였습니다. 이제 cause 는 Object.defineProperty 로 비열거 속성으로 붙어 객체 전개나 Object.keys 기반 직렬화에서 빠지고, 타입은 \`cause?: unknown\` 이라 \`error.cause.message\` 처럼 Error 로 가정한 TypeScript 코드는 좁히기 없이 컴파일되지 않습니다. 또 code 인자가 없으면 원본 에러의 code 를 넘기고, message 와 name 이 없으면 'Error' 를 씁니다. _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `lib/core/AxiosError.js:89-106`, `index.d.ts:355-554`, `index.d.cts:16-474`, `axios: AxiosError changed`, CHANGELOG.md 1.12.0, `src/client.ts:1`
+- 이전에는 params 직렬화의 encode 함수가 \`%5B\`, \`%5D\` 를 다시 \`\[\`, \`\]\` 로 되돌려 \`ids\[\]=1\` 처럼 대괄호가 URL 에 그대로 남았습니다. 이제 이 치환이 제거되어 대괄호는 \`%5B\`, \`%5D\` 로 인코딩된 채 전송됩니다. 기본 encode 로 config.params 를 직렬화하는 요청에 적용되며, 서버, 서명 검증, 캐시 키가 원문 대괄호를 기대하면 결과가 달라집니다. _(동작 변경)_ 근거: `lib/helpers/buildURL.js:16-22`, CHANGELOG.md 1.12.0
+- 이전에는 브라우저가 아닌 환경(React Native 등)에서 data 가 FormData 이면 기존 Content-Type 을 정리하거나 없을 때 multipart/form-data 를 넣었습니다. 이제 data.getHeaders 가 함수인 경우(form-data 패키지 등)에만 그 결과의 content-type 과 content-length 를 복사하고, 그 외 FormData 에는 Content-Type 을 설정하지 않습니다. resolveConfig 를 거치는 어댑터(diff 상 fetch 어댑터)에 적용되며, 상속된 getHeaders 까지 함수로 인정하는 이 처리는 GHSA-4hqw-qxg8-jxx2 요약이 가리키는 부분으로 보입니다. _(동작 변경)_ 근거: `lib/helpers/resolveConfig.js:10-43`, `lib/adapters/fetch.js:8-25` (일부만 봄), CHANGELOG.md 1.12.0, [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2)
+- 이전 타입에서는 \`isCancel(value)\` 가 \`value is Cancel\` 로 좁혔고, CJS 타입의 namespace axios 안에 BrowserProgressEvent 가 있었습니다. 이제 \`isCancel&lt;T&gt;\` 는 \`value is CanceledError&lt;T&gt;\` 로 좁히고 CanceledError 의 name 이 리터럴 타입 CanceledError 로 고정되며, CJS 타입의 BrowserProgressEvent 는 namespace 밖 최상위로 옮겨졌습니다. 런타임은 같지만 Cancel 로 좁혀지는 것에 기대던 코드나 \`axios.BrowserProgressEvent\` 를 참조하던 CJS 타입 코드는 컴파일이 깨질 수 있습니다. _(버그 수정, 우리 코드가 쓰는 API)_ 근거: `index.d.ts:355-554`, `index.d.cts:16-474`, `axios: AxiosError changed`, CHANGELOG.md 1.12.0
+
+#### 동작 변경
+
+- 이전에는 브라우저 XHR 어댑터의 onerror 가 항상 메시지 'Network Error' 로 AxiosError 를 만들었습니다. 이제 이벤트에 message 가 있으면 그것을 메시지로 쓰고 원본 이벤트를 \`err.event\` 에 붙이며, 타입에도 \`event?: BrowserProgressEvent\` 가 추가되었습니다. xhr 어댑터에서만 해당하며, 메시지 문자열을 'Network Error' 와 비교하는 코드는 이벤트에 message 가 있을 때 결과가 달라질 수 있습니다. 근거: `lib/adapters/xhr.js:104-121`, `index.d.ts:355-554`, CHANGELOG.md 1.12.0
 
 #### 새 기능
 
-- 이전에는 fetch 어댑터 지원 여부를 모듈 로드 시점의 typeof fetch, Request, Response 로 계산했지만, 이제 knownAdapters.fetch 가 get(config) 형태가 되어 getAdapter 가 요청 config 를 받아 어댑터를 고르고, config.env.fetch, env.Request, env.Response 로 구현을 주입할 수 있습니다. lib/adapters/fetch.js 는 2개 hunk 중 1개만 보여 getFetch 내부 동작과 기본값 처리 방식은 확인할 수 없습니다. 근거: `lib/adapters/adapters.js:1-57`, `lib/core/dispatchRequest.js:46-52`, `lib/adapters/fetch.js:8-25` (일부만 봄), `index.d.ts:355-554`, CHANGELOG.md 1.12.0
-- 이전에는 응답 JSON 을 JSON.parse(data) 로 파싱했지만, 이제 JSON.parse(data, this.parseReviver) 로 config.parseReviver 를 reviver 로 넘깁니다. 옵션을 지정하지 않으면 undefined 가 넘어가 결과가 같습니다. 남아 있는 GHSA-3w6x-2g7m-8v23 가 이 parseReviver 경로의 prototype pollution gadget 입니다. 근거: `lib/defaults/index.js:111-117`, `index.d.ts:355-554`, CHANGELOG.md 1.12.0, [GHSA-3w6x-2g7m-8v23](https://osv.dev/vulnerability/GHSA-3w6x-2g7m-8v23)
-- 이전에는 AxiosResponse&lt;T, D&gt; 였지만 이제 세 번째 제네릭 H(기본값 {})가 추가되어 headers 타입이 H &amp; RawAxiosResponseHeaders \| AxiosResponseHeaders 가 됩니다. 기본값에서는 이전과 같은 타입이며, H 를 지정할 때만 커스텀 헤더 타입이 붙습니다. _(우리 코드가 쓰는 API)_ 근거: `index.d.ts:355-554`, `index.d.cts:16-474`, CHANGELOG.md 1.12.0, `axios: default changed`
-- 이전에는 exports 에 없던 './dist/browser/axios.cjs', './dist/node/axios.cjs' 서브패스가 추가되어 이 경로를 직접 불러올 수 있게 됐습니다. manifest 변경은 이 두 키의 추가뿐이라 기존 진입점 해석에 대한 변경은 기록되어 있지 않습니다. 빌드 산출물 관련 항목(CHANGELOG.md 1.12.0, CHANGELOG.md 1.12.0, CHANGELOG.md 1.12.0)은 노트상 배포 과정 수정입니다. 근거: `package.json exports["./dist/browser/axios.cjs"]`, `package.json exports["./dist/node/axios.cjs"]`, CHANGELOG.md 1.12.0
+- 이전에는 fetch 어댑터가 모듈 로드 시점의 전역 fetch, Request, Response 존재 여부로 지원 여부를 정했습니다. 이제 어댑터 목록의 fetch 는 \`getFetch(config)\` 로 요청 시점에 해석되고(getAdapter 가 config 를 받음), \`config.env\` 에 fetch, Request, Response 를 넘겨 구현을 바꿀 수 있습니다. fetch 어댑터 사용 시 해당하며, lib/adapters/fetch.js 는 2개 hunk 중 1개만 보여 getFetch 내부 동작은 확인되지 않습니다. 근거: `lib/adapters/adapters.js:1-57`, `lib/core/dispatchRequest.js:46-52`, `lib/adapters/fetch.js:8-25` (일부만 봄), `index.d.ts:355-554`, CHANGELOG.md 1.12.0
+- 이전에는 기본 transformResponse 가 \`JSON.parse(data)\` 로만 파싱했습니다. 이제 \`JSON.parse(data, this.parseReviver)\` 로 config 의 parseReviver 를 reviver 로 넘기며 타입에도 옵션이 추가되었습니다. 옵션을 지정하지 않으면 undefined 가 넘어가 결과는 같고, GHSA-3w6x-2g7m-8v23 는 이 parseReviver 경로의 prototype pollution gadget 을 다룹니다. 근거: `lib/defaults/index.js:111-117`, `index.d.ts:355-554`, CHANGELOG.md 1.12.0, [GHSA-3w6x-2g7m-8v23](https://osv.dev/vulnerability/GHSA-3w6x-2g7m-8v23)
+- 이전에는 \`AxiosResponse&lt;T, D&gt;\` 의 headers 타입이 \`RawAxiosResponseHeaders \| AxiosResponseHeaders\` 였습니다. 이제 세 번째 제네릭 \`H = {}\` 가 추가되어 headers 가 \`H &amp; RawAxiosResponseHeaders \| AxiosResponseHeaders\` 가 되므로 커스텀 헤더 타입을 지정할 수 있습니다. 기본값이 \`{}\` 라 기존 사용은 그대로 해석됩니다. 근거: `index.d.ts:355-554`, `index.d.cts:16-474`, CHANGELOG.md 1.12.0
+- 이전에는 package.json exports 에 \`./dist/browser/axios.cjs\` 와 \`./dist/node/axios.cjs\` 서브패스가 없었습니다. 이제 두 서브패스가 추가되어 해당 경로로 직접 불러올 수 있습니다. 그 외 exports 변경은 기록되어 있지 않습니다. 근거: `package.json exports["./dist/browser/axios.cjs"]`, `package.json exports["./dist/node/axios.cjs"]`, CHANGELOG.md 1.12.0
+
+#### 버그 수정
+
+- 이전에는 Node http 어댑터가 data: URL 을 크기 검사 없이 디코딩했습니다. 이제 maxContentLength 가 -1 보다 크면 디코딩 전에 예상 바이트 수를 계산해 초과 시 ERR\_BAD\_RESPONSE 로 거부합니다. Node 에서 data: URL 을 요청하면서 maxContentLength 를 설정한 경우에만 동작이 달라지며, GHSA-4hjh-wcwx-xvwj 과 대응되는 수정으로 보입니다. 근거: `lib/adapters/http.js:25-256`, `lib/helpers/estimateDataURLDecodedBytes.js:1-73`, CHANGELOG.md 1.12.0, [GHSA-4hjh-wcwx-xvwj](https://osv.dev/vulnerability/GHSA-4hjh-wcwx-xvwj)
 
 #### 내부 변경
 
-- 이전에는 utils.merge 가 undefined 값도 항상 결과에 대입했지만, 이제 this 컨텍스트에 skipUndefined 가 있으면 undefined 값을 건너뜁니다. 플래그를 넘기지 않는 기존 호출은 동작이 같으며, 보이는 diff 범위에서는 이 플래그를 넘기는 호출부를 확인할 수 없습니다(lib/adapters/fetch.js 는 일부만 표시). 근거: `lib/utils.js:148-642`
+- 이전에는 내부 utils.merge 가 undefined 값도 결과에 그대로 덮어썼습니다. 이제 호출 컨텍스트에 skipUndefined 가 있으면 undefined 값은 건너뜁니다. 표시된 diff 에는 이 옵션을 쓰는 호출부가 없어 실제 적용 범위는 확인되지 않습니다. 근거: `lib/utils.js:148-642`
+- VERSION 상수가 1.11.0 에서 1.12.0 으로 바뀌었습니다. 빌드 산출물과 릴리스 절차 관련 항목은 노트에만 기재되어 있고 사용 코드 동작과의 관련은 확인되지 않습니다. 근거: `lib/env/data.js:1`, CHANGELOG.md 1.12.0
 
 <details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>
 
@@ -103,6 +109,7 @@ CLI로 실행했기 때문에 사용처가 경로로만 나옵니다. GitHub Act
   - `exports["./dist/node/axios.cjs"]`: - → `"./dist/node/axios.cjs"`
 
 </details>
+
 | 축 | 판정 근거 | 수집한 범위 |
 |---|---|---|
 | 📦 변경 내용 | 판정에 직접 쓰지 않음 (LLM 해석 참고) | 파일 29개 변경 (추가 1, 삭제 0), 코드 12, 번들 6, 타입 2, 문서 1, 기타 6, API `axios` import 조건 25개 변경, API `axios` require 조건 23개 변경, package.json 2건, diff 발췌 25,142자 수집 (파일 15개), LLM에 diff 발췌 15개 전달 (일부만 2개), LLM 변경 요약 12개 |
@@ -203,20 +210,19 @@ CLI로 실행했기 때문에 사용처가 경로로만 나옵니다. GitHub Act
 
 #### 알려진 이슈
 
-- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): cause 타입이 Error 에서 unknown 으로 넓어진 변경(index.d.ts)을 브레이킹 타입 변경으로 지적한 후보입니다. 우리 코드가 AxiosError 를 직접 쓰므로 catch 블록에서 cause 를 Error 로 다루는지 확인이 필요합니다.
-- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): 1.12.0 의 TypeScript 빌드 문제 후보입니다. 본문이 비어 있어 원인은 알 수 없고, cause, isCancel, AxiosResponse 타입 변경 중 하나와 관련됐을 것이라는 건 추정입니다. tsc 실행으로 직접 확인하는 것이 확실합니다.
-- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): 1.12.0 부터 AxiosError 문자열화 시 순환 참조가 난다는 후보로, cause 처리 변경(lib/core/AxiosError.js)과 시점이 겹칩니다. 에러 객체를 직렬화해 로깅하는 경로가 있다면 확인이 필요합니다. closed 상태지만 어느 버전에서 해결됐는지는 증거에 없습니다.
-- [#7054 Axios fetch adapter: Missing boundary when Content-Type is set manually with FormData](https://github.com/axios/axios/issues/7054): fetch 어댑터에서 FormData 와 수동 Content-Type 을 함께 쓸 때 boundary 가 빠진다는 후보로, lib/helpers/resolveConfig.js 의 FormData Content-Type 처리 변경과 관련될 수 있습니다(추정). src/client.ts:1 스니펫에는 FormData 사용이 보이지 않습니다.
-- [#7018 Custom headers in interceptors.use for 1.12.0 version](https://github.com/axios/axios/issues/7018): interceptors 에서 커스텀 헤더를 다루는 1.12.0 관련 후보입니다. 본문이 없어 내용을 알 수 없으며, AxiosResponse 헤더 타입 변경(index.d.ts)과의 관련성은 추정입니다.
+- [#7059 Version 1.12.0 made a breaking type change by no longer guaranteeing by relaxing \`AxiosError.cause?\` from \`Error\` to \`unknown\`](https://github.com/axios/axios/issues/7059): 1.12.0 에서 AxiosError.cause 가 Error 에서 unknown 으로 완화된 것을 breaking 타입 변경으로 보고한 이슈로, index.d.ts 의 변경과 일치합니다. closed 상태이나 어떻게 처리됐는지는 evidence 에 없습니다. src/client.ts:1 이 cause 를 Error 로 다루면 같은 컴파일 오류가 날 수 있습니다.
+- [#7205 AxiosError circular reference when stringifying since v1.12.0](https://github.com/axios/axios/issues/7205): 1.12.0 부터 AxiosError 를 문자열화할 때 순환 참조가 생긴다는 버그 보고 후보입니다. 본문이 비어 원인은 확인되지 않으며, cause 와 event 를 붙이는 lib/core/AxiosError.js, lib/adapters/xhr.js 변경과 관련 있을 수 있다는 것은 추측입니다. 에러를 로깅하거나 직렬화하는 코드라면 확인이 필요합니다.
+- [#7016 Axios 1.12.0 - typescript build issues](https://github.com/axios/axios/issues/7016): 1.12.0 의 TypeScript 빌드 문제 보고 후보입니다. 본문이 없어 원인은 알 수 없고, cause, isCancel, BrowserProgressEvent 타입 변경이 후보라는 것은 추정입니다.
+- [#7054 Axios fetch adapter: Missing boundary when Content-Type is set manually with FormData](https://github.com/axios/axios/issues/7054): fetch 어댑터에서 FormData 와 함께 Content-Type 을 수동 지정하면 boundary 가 빠진다는 보고 후보로, lib/helpers/resolveConfig.js 의 FormData Content-Type 처리 변경과 관련 있을 수 있습니다(본문 없음, 추정).
+- [#7018 Custom headers in interceptors.use for 1.12.0 version](https://github.com/axios/axios/issues/7018): interceptors.use 의 커스텀 헤더 관련 1.12.0 이슈 후보입니다. 본문이 비어 어떤 변경과 연결되는지 확인되지 않습니다.
 
 #### 우리 코드 영향
 
-- `src/client.ts:1`: 9행의 error instanceof AxiosError 판정 자체는 영향이 없습니다. 다만 스니펫에 블록 내부가 보이지 않아, 그 안에서 error.cause 를 Error 로 쓰면 타입 에러가 나고(index.d.ts), error.code 나 error.message 문자열로 분기하면 값이 달라질 수 있으며(lib/core/AxiosError.js, lib/adapters/xhr.js), 에러 객체를 스프레드하거나 키를 순회해 로깅하면 cause 가 빠집니다(lib/core/AxiosError.js).
-- `src/client.ts:1`: 3행 axios.create({baseURL}) 와 load(path) 는 스니펫상 params 나 FormData 를 넘기는지 보이지 않습니다. 배열 형태 params 를 넘기면 '\[' , '\]' 가 %5B, %5D 로 전송되어 서버 해석이 달라질 수 있고(lib/helpers/buildURL.js), Node 에서 fetch 어댑터로 FormData 를 보내면 Content-Type 처리 변경(lib/helpers/resolveConfig.js)과 GHSA-4hqw-qxg8-jxx2 이 해당합니다. baseURL 이 https 이므로 data: URL 크기 제한(lib/adapters/http.js)은 해당하지 않을 가능성이 큽니다.
+- `src/client.ts:1`: src/client.ts:1 은 \`axios.create({baseURL})\` 와 \`error instanceof AxiosError\` 를 씁니다. create 와 baseURL 에 관한 변경은 evidence 에 없고, instanceof 판정에 영향을 주는 변경도 보이지 않습니다. 확인할 부분은 스니펫에 보이지 않는 9행 이후 코드로, \`error.cause\` 를 Error 로 다루면 TypeScript 컴파일이 깨지고, cause 를 객체 전개나 키 열거로 로깅하면 더 이상 나타나지 않으며, AxiosError.from 경유 에러의 code 가 원본 에러의 code 로 채워지거나 브라우저 XHR 에러 메시지가 달라질 수 있습니다. load(path) 가 배열 params 나 FormData 를 보낸다면 대괄호 인코딩과 Content-Type 처리 변경도 영향을 줍니다(스니펫에서는 확인 불가).
 
 #### 권장 조치
 
-이 PR 의 목적이 GHSA-4hjh-wcwx-xvwj(data: URL DoS) 해소라면, 1.12.0 은 GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw(HIGH)를 포함해 31건이 남고 GHSA-4hqw-qxg8-jxx2 을 새로 들여오므로 그대로 머지하기보다 OSV: 1.20.0 에서 OSV 일치가 0건인 가장 낮은 버전 1.20.0 이상으로 목표를 바꾸는 것을 검토하십시오. 단 1.12.1 부터 1.21.1 까지 릴리스 노트 본문이 비어 있어 그 사이 변경은 검증되지 않았고, 0건은 안전이나 호환을 보장하지 않습니다. 어느 버전으로 가든 tsc 를 돌려 AxiosError.cause 와 isCancel 사용부를 확인하고, src/client.ts:1 의 load 가 배열 params 를 넘기는지, catch 블록이 error.code, error.message 값이나 cause 열거에 의존하는지 확인하십시오.
+1.12.0 은 GHSA-4hqw-qxg8-jxx2 을 새로 들이고 GHSA-35jp-ww65-95wh, GHSA-3g43-6gmg-66jw 같은 HIGH 를 포함한 다수의 알려진 취약점이 그대로 남으므로, 이 버전에 머무르기보다 OSV: 1.20.0 에서 OSV 매치가 0건인 가장 낮은 버전 1.20.0 이상으로 대상을 바꾸는 것을 검토하시길 권합니다(0건은 후보일 뿐 안전성과 호환성이 검증된 것은 아니며, 1.12.0 이후 변경 내용은 이 evidence 에 없습니다). 어느 버전으로 가든 머지 전에 src/client.ts:1 의 9행 이후에서 \`error.cause\` 사용과 에러 직렬화 방식을 확인하고 tsc 타입체크를 실행하며, 배열 params 나 FormData 를 보내는 요청이 있다면 실제 요청 URL 과 Content-Type 을 확인하십시오.
 
 </details>
 
@@ -232,4 +238,4 @@ CLI로 실행했기 때문에 사용처가 경로로만 나옵니다. GitHub Act
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 1673fb0..70b67b0, 분석 2026-11-27 02:03 UTC</sub>
+<sub>bumplens, model: claude, package-lock.json, 1673fb0..70b67b0, 분석 2026-11-27 02:21 UTC</sub>
