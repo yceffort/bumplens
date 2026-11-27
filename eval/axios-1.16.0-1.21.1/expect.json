@@ -30,7 +30,8 @@
       "applies": [
         "no"
       ],
-      "why": "The baseURL has no trailing slash, so removing repeated trailing slashes changes nothing."
+      "why": "The baseURL has no trailing slash, so removing repeated trailing slashes changes nothing. Breaking: a baseURL ending in several slashes now joins to a different URL.",
+      "breaking": true
     },
     {
       "id": "error-stack",
