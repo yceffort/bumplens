@@ -91,3 +91,26 @@ describe('parsePnpmLock', () => {
     expect([...snap.importers.keys()].sort()).toEqual(['.', 'apps/docs'])
   })
 })
+
+describe('parsePnpmLock with a pnpm 12 lockfile', () => {
+  it('ignores the package manager document pnpm 12 writes first', () => {
+    const text = readFileSync(
+      new URL('../fixtures/lockfile/pnpm-v12.yaml', import.meta.url),
+      'utf8',
+    )
+    // The fixture really has the extra document listing pnpm itself.
+    expect(text.startsWith('---\n')).toBe(true)
+    expect(text).toContain('packageManagerDependencies:')
+    expect(text).toContain('@pnpm/exe.')
+    const snap = parsePnpmLock(text)
+    expect([...(snap.importers.get('.')?.keys() ?? [])].sort()).toEqual([
+      'is-number',
+      'semver',
+    ])
+    expect(snap.versions.has('pnpm')).toBe(false)
+    expect([...snap.versions.keys()].some((n) => n.startsWith('@pnpm/'))).toBe(
+      false,
+    )
+    expect(snap.versions.get('semver')).toEqual(new Set(['7.6.0']))
+  })
+})
