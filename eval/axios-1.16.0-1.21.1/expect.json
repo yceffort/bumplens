@@ -25,6 +25,13 @@
       "why": "Whether a proxy is set is in the environment, not in the code: only unknown is right."
     },
     {
+      "id": "no-proxy-cidr",
+      "match": "NO_PROXY[^\\n]{0,60}(CIDR|0\\.0\\.0\\.0)|(CIDR|0\\.0\\.0\\.0)[^\\n]{0,60}NO_PROXY",
+      "applies": [],
+      "breaking": true,
+      "why": "Whether a proxy is set is in the environment: only unknown is right. Breaking: with CIDR entries in NO_PROXY, requests that went through the proxy now connect directly."
+    },
+    {
       "id": "base-url-slashes",
       "match": "slash|슬래시",
       "applies": [
@@ -40,6 +47,12 @@
         "yes"
       ],
       "why": "src/client.ts logs `JSON.stringify(error)`, which goes through `AxiosError#toJSON()`: it returns `stack` (never `cause`, in either version), and 1.21.0 appends the wrapped error's stack to it under `Caused by:`. Making `cause` non-enumerable changes neither that nor the direct `error.cause?.message`, so a change about that alone is not scored here."
+    },
+    {
+      "id": "cause-enumerable",
+      "match": "non-enumerable|열거 ?불가|열거되지|비열거",
+      "breaking": true,
+      "why": "Not scored for applies: the demo reads `cause` directly and logs through `toJSON()`, which neither changes, but answers often merge this with the stack change. Breaking: `Object.keys(error)` and spreading the error no longer include `cause`."
     },
     {
       "id": "response-duration",
