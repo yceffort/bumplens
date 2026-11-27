@@ -248,6 +248,8 @@ function checksOf(
     if (!item || typeof item !== 'object') return null
     const {title, detail, refs: cited} = item as Record<string, unknown>
     if (typeof title !== 'string' || typeof detail !== 'string') return null
+    const shown = {title: title.trim(), detail: detail.trim()}
+    if (!shown.title || !shown.detail) continue
     const given = Array.isArray(cited) ? cited : []
     const known = given.filter(
       (id): id is string => typeof id === 'string' && refs.has(id),
@@ -257,8 +259,8 @@ function checksOf(
     if (known.length === 0 || out.length >= MAX_CHECKS) continue
     // No warning about names here: a check names the commands and files to confirm it with.
     out.push({
-      title: clip(title.trim(), MAX_TITLE),
-      detail: clip(detail.trim(), MAX_DETAIL),
+      title: clip(shown.title, MAX_TITLE),
+      detail: clip(shown.detail, MAX_DETAIL),
       refs: [...new Set(known)],
     })
   }

@@ -295,6 +295,9 @@ describe('parseLlmResponse', () => {
         refs: ['U1', 'F1', 'X9'],
       },
       {title: 'no evidence', detail: 'd', refs: ['X1']},
+      // Blank once trimmed: nothing to show, so the rules' checks are shown instead.
+      {title: '  ', detail: 'd', refs: ['F1']},
+      {title: 't', detail: ' ', refs: ['F1']},
       {title: 'no refs', detail: 'd'},
       ...Array.from({length: 6}, (_, i) => ({
         title: `t${i}`,
