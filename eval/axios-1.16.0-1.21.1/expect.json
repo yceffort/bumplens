@@ -33,7 +33,7 @@
     },
     {
       "id": "error-stack",
-      "match": "Caused by",
+      "match": "Caused by:",
       "applies": [
         "yes"
       ],
@@ -102,7 +102,7 @@
       },
       {
         "id": "error-serialization",
-        "match": "stringify|Caused by|\\bstack\\b|스택",
+        "match": "stringify|Caused by:|\\bstack\\b|스택",
         "why": "The logged JSON of an error carries a longer `stack`."
       }
     ],

@@ -252,5 +252,19 @@ describe('eval case patterns', () => {
     )
     expect(both.found).toContain('error-stack')
     expect(both.appliesWrong).toEqual([])
+    // "caused by" in other prose is not the stack change.
+    const duration = score(
+      {
+        ...result,
+        changes: [
+          change(
+            '`response.duration` added; fixes a failure caused by its timer',
+            'no',
+          ),
+        ],
+      },
+      axios,
+    )
+    expect(duration.found).not.toContain('error-stack')
   })
 })
