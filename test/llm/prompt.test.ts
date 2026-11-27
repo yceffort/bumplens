@@ -771,6 +771,33 @@ describe('buildPrompt for what changed', () => {
       expect(x.patch).toMatch(/\n@@ -\d+,2 \+\d+,2 @@\n[-+]p\d+/)
   })
 
+  it('shows a hunk cut before its first changed line only once room lets that line in', () => {
+    const file = (context: number) =>
+      makeEvidence({
+        files: {
+          status: 'ok',
+          files: [],
+          omitted: [],
+          excerpts: [
+            excerpt(
+              'lib/a.js',
+              `--- a/lib/a.js\n+++ b/lib/a.js\n@@ -1,4 +1,4 @@\n ${'c'.repeat(context)}\n ctx\n-old\n+new\n`,
+            ),
+          ],
+        },
+      })
+    const shown = (context: number) =>
+      (
+        JSON.parse(buildPrompt(file(context), 'en').user) as {
+          diffExcerpts: {patch: string}[]
+        }
+      ).diffExcerpts
+    expect(shown(50_000)).toEqual([])
+    expect(shown(2_500).map((x) => x.patch.endsWith('\n+new\n'))).toEqual([
+      true,
+    ])
+  })
+
   it('keeps every shown excerpt, small ones too, each with some of its hunk, while the notes stay whole', () => {
     const e = makeEvidence({
       files: {

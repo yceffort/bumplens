@@ -230,6 +230,31 @@ describe('diffFiles small budgets and odd lines', () => {
     expect(diff.omitted).toEqual(['lib/a.js'])
   })
 
+  it('leaves a file out rather than show a cut hunk with only context lines', async () => {
+    const lines = [`  ${'x'.repeat(100)}`, '  b', '  c', '  d']
+    const x = tree({'lib/a.js': `${lines.join('\n')}\n`})
+    const y = tree({
+      'lib/a.js': `${lines.map((l, i) => (i === 2 ? `${l}y` : l)).join('\n')}\n`,
+    })
+    const header = '--- a/lib/a.js\n+++ b/lib/a.js\n'.length
+    const diff = await diffFiles(x, y, {budgetChars: header + 120, hints: []})
+    expect(diff.excerpts).toEqual([])
+    expect(diff.omitted).toEqual(['lib/a.js'])
+  })
+
+  it('cuts a long changed line after short context lines instead of leaving the file out', async () => {
+    const lines = ['  a', '  b', '  c', `  ${'x'.repeat(500)}`]
+    const x = tree({'lib/a.js': `${lines.join('\n')}\n`})
+    const y = tree({
+      'lib/a.js': `${lines.map((l, i) => (i === 3 ? `${l}y` : l)).join('\n')}\n`,
+    })
+    const header = '--- a/lib/a.js\n+++ b/lib/a.js\n'.length
+    const diff = await diffFiles(x, y, {budgetChars: header + 120, hints: []})
+    expect(diff.excerpts.map((e) => e.patch)).toEqual([
+      expect.stringMatching(/\n {3}c\n- {2}x+…\n… \(hunk cut\)\n$/),
+    ])
+  })
+
   it('judges an import line with a long run of spaces quickly', () => {
     const line = `+import dep${' '.repeat(4096)}from 'dep'; // comment`
     const started = performance.now()

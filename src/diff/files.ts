@@ -214,9 +214,12 @@ export function hunkOrder(hunks: string[]): number[] {
 
 const header = (path: string) => `--- a/${path}\n+++ b/${path}\n`
 
+/** Whether hunk text from its `@@` line on shows a changed line, not only its header and context. */
+export const showsChange = (hunk: string) => /\n[+-]/.test(hunk)
+
 /**
- * The leading lines of a hunk that fit `room` characters. When not one line past its `@@` header
- * fits (a minified line, say), that line cut short, so a cut hunk never shows only its header.
+ * The leading lines of a hunk that fit `room` characters. When they stop before its first changed
+ * line (a minified line, say), the next line cut short, so a cut hunk shows a change where it can.
  */
 export function leadingLines(hunk: string, room: number): string {
   const lines = hunk.split('\n')
@@ -227,9 +230,9 @@ export function leadingLines(hunk: string, room: number): string {
     kept += `${line}\n`
     count++
   }
-  const header = lines[0]?.startsWith('@@') ? 1 : 0
+  const bare = lines[0]?.startsWith('@@') ? !showsChange(kept) : count === 0
   const left = room - kept.length - 2
-  if (count <= header && count < lines.length && left > 20)
+  if (bare && count < lines.length && left > 20)
     kept += `${(lines[count] as string).slice(0, left)}…\n`
   return kept
 }
@@ -261,8 +264,8 @@ function fit(
       hunks[order[0] as number] as string,
       cap - header(path).length - 40,
     )
-    // A hunk header with none of its lines is no excerpt: the file is left out instead.
-    if (!/\n[ +-]/.test(kept)) return null
+    // A hunk cut before its first changed line is no excerpt: the file is left out instead.
+    if (!showsChange(kept)) return null
     return {
       patch: `${header(path)}${kept}… (hunk cut)\n`,
       hunksShown: 1,

@@ -1,4 +1,9 @@
-import {type Excerpt, hunkOrder, leadingLines} from '../diff/files.ts'
+import {
+  type Excerpt,
+  hunkOrder,
+  leadingLines,
+  showsChange,
+} from '../diff/files.ts'
 import type {PackageEvidence} from '../evidence.ts'
 import {LANGUAGE_NAME, type Language} from '../i18n.ts'
 import {floorFor, usedFor} from '../verdict.ts'
@@ -219,7 +224,11 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
     const max = Math.min(cap, room - used)
     if (max - headerLength(p) < EXCERPT_BODY) continue
     const patch = trimPatch(whole, max)
-    if (p.head && !patch.includes('\n@@')) continue
+    // A cut before the first changed line shows nothing yet: it waits for the room the rest leave.
+    if (p.head && !showsChange(patch.slice(headerLength(p)))) {
+      shown.set(p, {n: 1, patch: '', cut: true})
+      continue
+    }
     shown.set(p, {n: 1, patch, cut: true})
     used += patch.length
   }
@@ -250,14 +259,18 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
       first,
       Math.min(EXCERPT_MAX, s.patch.length + room - used),
     )
-    if (patch.length <= s.patch.length) continue
+    if (
+      patch.length <= s.patch.length ||
+      (p.head && !showsChange(patch.slice(headerLength(p))))
+    )
+      continue
     used += patch.length - s.patch.length
     // Grown to the whole hunk, it is no longer cut.
     shown.set(p, {n: 1, patch, cut: patch !== first})
   }
   return files.flatMap((p) => {
     const s = shown.get(p)
-    if (!s) return []
+    if (!s?.patch) return []
     // The collection may have cut the file already: its last hunk then ends cut.
     const whole = !s.cut && s.n === p.hunks.length
     return [
