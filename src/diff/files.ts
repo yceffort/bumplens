@@ -183,9 +183,10 @@ async function patchFor(
 }
 
 /** Only import, require and re-export lines change: the hunk says what a file uses, not what it does. */
-// One whole statement per line: `import x from 'y'; run()` changes code too.
+// One whole statement per line: `import x from 'y'; run()` changes code too, and so does a default
+// in a destructured require (`const {timeout = 1000} = require('./config')`).
 const IMPORT_LINE =
-  /^\s*(?:import\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*(?:from\s+)?['"][^'"]+['"]|export\s+(?:type\s+)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s+['"][^'"]+['"]|\}\s*from\s+['"][^'"]+['"]|(?:const|let|var)\s+(?:[\w$]+|\{[^}]*\})\s*=\s*require\(\s*['"][^'"]+['"]\s*\))\s*;?\s*$/
+  /^\s*(?:import\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*(?:from\s+)?['"][^'"]+['"]|export\s+(?:type\s+)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s+['"][^'"]+['"]|\}\s*from\s+['"][^'"]+['"]|(?:const|let|var)\s+(?:[\w$]+|\{\s*[\w$]+(?:\s*:\s*[\w$]+)?(?:\s*,\s*[\w$]+(?:\s*:\s*[\w$]+)?)*\s*,?\s*\})\s*=\s*require\(\s*['"][^'"]+['"]\s*\))\s*;?\s*$/
 function importOnly(hunk: string): boolean {
   const changed = hunk
     .split('\n')

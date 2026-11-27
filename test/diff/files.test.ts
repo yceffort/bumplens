@@ -190,6 +190,22 @@ describe('hunkOrder', () => {
         h('+run()'),
       ]),
     ).toEqual([1, 0])
+    expect(
+      hunkOrder([h("+const {a: b, c} = require('a')"), h('+run()')]),
+    ).toEqual([1, 0])
+    // A default or a computed key in a destructured require is code.
+    expect(
+      hunkOrder([
+        h(
+          "-const {timeout = 1000} = require('./config')",
+          "+const {timeout = 0} = require('./config')",
+        ),
+        h('+run()'),
+      ]),
+    ).toEqual([0, 1])
+    expect(
+      hunkOrder([h("+const {[key]: v} = require('a')"), h('+run()')]),
+    ).toEqual([0, 1])
   })
 })
 

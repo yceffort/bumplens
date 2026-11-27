@@ -700,7 +700,12 @@ export function buildPrompt(
       : fitExcerpts(shownPool(), had + spare)
     // JSON escaping makes a patch longer in the prompt than in characters: trim back what overshoots.
     refit(had)
-    if (excerptChars() <= had || size() > PROMPT_BUDGET) {
+    const now = new Set(evidence.diffExcerpts.map((x) => x.id))
+    if (
+      excerptChars() <= had ||
+      size() > PROMPT_BUDGET ||
+      !before.every((x) => now.has(x.id))
+    ) {
       evidence.diffExcerpts = before
       break
     }
