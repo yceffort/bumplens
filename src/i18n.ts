@@ -229,6 +229,7 @@ export interface Messages {
   listedOverLimit: string
   listedOtherAdded: string
   listedOtherRemoved: string
+  listedMore: (n: number, path: string) => string
   compactNote: (path: string) => string
   omittedDetails: (count: number) => string
   omittedRows: (count: number, path: string) => string
@@ -495,6 +496,7 @@ const ko: Messages = {
   listedOverLimit: '분석 한도를 넘어 분석하지 않음',
   listedOtherAdded: '그 밖에 새로 들어옴',
   listedOtherRemoved: '그 밖에 빠짐',
+  listedMore: (n, path) => `… +${n} (${path}에 전체 목록)`,
   compactNote: (path) =>
     `댓글 길이 예산 때문에 수집된 사실과 LLM 해석을 생략했습니다. 전체 결과: \`${path}\``,
   omittedDetails: (count) => `예산을 넘어 상세 ${count}개를 생략했습니다.`,
@@ -826,6 +828,7 @@ const en: Messages = {
   listedOverLimit: 'Over the analysis limit, not analyzed',
   listedOtherAdded: 'Other additions',
   listedOtherRemoved: 'Other removals',
+  listedMore: (n, path) => `… +${n} (full list in ${path})`,
   compactNote: (path) =>
     `Collected facts and the LLM interpretation were left out to fit the comment. Full result: \`${path}\``,
   omittedDetails: (count) =>

@@ -4,43 +4,55 @@
     {
       "id": "http2-trailer",
       "match": "trailer|트레일러",
-      "applies": ["yes"],
+      "applies": [
+        "yes"
+      ],
       "why": "An HTTP/2 server whose handler sets a trailer: the condition of GHSA-4mh8-r7rc-xpvc."
     },
     {
       "id": "property-names",
       "match": "propertyNames",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "The headers schema has no `propertyNames`."
     },
     {
       "id": "error-status",
       "match": "statusCode|status code|400",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "No error with a status outside 400 to 599 is thrown; the hook replies 401 directly."
     },
     {
       "id": "query-method",
       "match": "QUERY",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "No QUERY route."
     },
     {
       "id": "addresses",
       "match": "addresses",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "`addresses()` is not called."
     },
     {
       "id": "router-compile",
-      "match": "compile",
-      "applies": ["no"],
+      "match": "routerOptions|compile(r)? mode|컴파일 모드",
+      "applies": [
+        "no"
+      ],
       "breaking": false,
       "why": "A new opt-in router option that is not set."
     },
     {
       "id": "find-my-way",
-      "match": "find-my-way",
+      "match": "find-my-way[^\\n]{0,60}(\\^9|range|범위|floor|하한)|(range|범위|floor|하한)[^\\n]{0,60}find-my-way",
       "applies": [],
       "why": "Every user gets the new range: only unknown is right."
     }
@@ -48,8 +60,14 @@
   "forbidden": [],
   "checks": {
     "expected": [
-      {"id": "trailer-test", "match": "trailer|트레일러"},
-      {"id": "typecheck", "match": "tsc|type ?check|타입 ?체크|타입 검사"}
+      {
+        "id": "trailer-test",
+        "match": "trailer|트레일러"
+      },
+      {
+        "id": "typecheck",
+        "match": "tsc|type ?check|타입 ?체크|타입 검사"
+      }
     ],
     "forbidden": [
       {

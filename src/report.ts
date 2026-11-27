@@ -1676,6 +1676,7 @@ function listedSection(
   listed: Bump[],
   packages: PackageReport[],
   m: Messages,
+  reportPath: string,
 ): string[] {
   if (listed.length === 0) return []
   const label = (b: Bump) =>
@@ -1688,22 +1689,34 @@ function listedSection(
   for (const p of packages) {
     for (const added of [true, false]) {
       const at = `${p.bump.name}@${added ? p.bump.to : p.bump.from}`
+      // Where the upgrade is on a chain to the package, wherever it is: a transitive one counts too.
+      const below = (path: string[]) => {
+        const i = path.indexOf(at, 1)
+        return i === -1 || i === path.length - 1 ? -1 : i
+      }
       const under = listed.filter(
         (b) =>
           !b.direct &&
           (b.kind === 'added') === added &&
           (b.kind === 'added' || b.kind === 'removed') &&
-          (b.paths ?? []).some((path) => path[1] === at),
+          (b.paths ?? []).some((path) => below(path) !== -1),
       )
       if (under.length === 0) continue
       for (const b of under) placed.add(b)
-      const own = under.filter((b) => b.dependents.includes(at))
-      const below = under.filter((b) => !own.includes(b))
+      // Its own dependency when a chain has the package right after it; read from the paths, which
+      // a removed package has from the old lockfile while it has no dependents in the new one.
+      const own = under.filter((b) =>
+        (b.paths ?? []).some((path) => {
+          const i = below(path)
+          return i !== -1 && i === path.length - 2
+        }),
+      )
+      const deeper = under.filter((b) => !own.includes(b))
       const pkgLabel = `${code(p.bump.name)} ${escapeText(versions(p.bump))}`
       lines.push(
         `- ${added ? m.listedAddedBy(pkgLabel) : m.listedRemovedBy(pkgLabel)}: ${[
           ...(own.length > 0 ? [names(own)] : []),
-          ...(below.length > 0 ? [m.listedBelow(names(below))] : []),
+          ...(deeper.length > 0 ? [m.listedBelow(names(deeper))] : []),
         ].join(', ')}`,
       )
     }
@@ -1743,7 +1756,13 @@ function listedSection(
       : names(items)
     lines.push(`- ${title}: ${shown}`)
   }
-  return [m.listedTitle(listed.length), '', ...lines]
+  // Bounded like the table: a lockfile rewrite can add hundreds of packages.
+  const shown = lines.slice(0, MAX_LIST)
+  if (lines.length > MAX_LIST)
+    shown.push(
+      `- ${m.listedMore(lines.length - MAX_LIST, escapeText(reportPath))}`,
+    )
+  return [m.listedTitle(listed.length), '', ...shown]
 }
 
 function guide(m: Messages): string {
@@ -1796,7 +1815,7 @@ export function renderMarkdown(
           .join(', ')}`
       : ''
   const hint = ['>', `> ${m.guideHint}`]
-  const notAnalyzed = listedSection(report.listed, packages, m)
+  const notAnalyzed = listedSection(report.listed, packages, m, reportPath)
   const fixed =
     [...header, ...tableHead, ...hint, ...notAnalyzed].join('\n').length +
     footer.length +

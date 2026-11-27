@@ -2272,4 +2272,85 @@ describe('what changed', () => {
     // In the table the pipe is escaped, or it would end the cell.
     expect(md).toContain('| type `R` became `A \\| B` |')
   })
+
+  it('groups under an analyzed transitive upgrade too, tells its own removed dependencies, and caps the groups', () => {
+    const bump = (
+      name: string,
+      extra: Partial<PackageReport['bump']>,
+    ): PackageReport['bump'] => ({
+      name,
+      kind: 'added',
+      change: 'none',
+      direct: false,
+      pairing: 'heuristic',
+      importNames: [],
+      importers: [],
+      dependents: [],
+      ...extra,
+    })
+    const inner = pkg('inner', 'review')
+    inner.bump = {...inner.bump, direct: false}
+    const md = renderMarkdown(
+      report([pkg('axios', 'review'), inner], {
+        listed: [
+          // Below an upgrade that is not a direct dependency: found anywhere on the path.
+          bump('child', {
+            to: '1.0.0',
+            dependents: ['inner@1.1.0'],
+            paths: [['.', 'root@1.0.0', 'inner@1.1.0', 'child@1.0.0']],
+          }),
+          // A removed package has no dependents in the new lockfile: its path says whose it was.
+          bump('old-dep', {
+            from: '2.0.0',
+            kind: 'removed',
+            paths: [['.', 'axios@1.0.0', 'old-dep@2.0.0']],
+          }),
+        ],
+      }),
+    )
+    expect(md).toContain(
+      '- `inner` 1.0.0 → 1.1.0 업그레이드로 새로 들어옴: `child` 1.0.0',
+    )
+    expect(md).toContain(
+      '- `axios` 1.0.0 → 1.1.0 업그레이드로 빠짐: `old-dep` 2.0.0',
+    )
+
+    const many = Array.from({length: 14}, (_, i) => pkg(`p${i}`, 'review'))
+    const crowded = renderMarkdown(
+      report(many, {
+        listed: many.map((p, i) =>
+          bump(`dep${i}`, {
+            to: '1.0.0',
+            dependents: [`p${i}@1.1.0`],
+            paths: [['.', `p${i}@1.1.0`, `dep${i}@1.0.0`]],
+          }),
+        ),
+      }),
+    )
+    const lines = crowded
+      .split('\n')
+      .filter((l) => l.includes('업그레이드로 새로 들어옴'))
+    expect(lines).toHaveLength(10)
+    expect(crowded).toContain('- … +4 (bumplens-report.json에 전체 목록)')
+
+    // A lockfile rewrite: a hundred upgrades, ten new packages under each, within the comment budget.
+    const hundred = Array.from({length: 100}, (_, i) => pkg(`q${i}`, 'review'))
+    const flood = renderMarkdown(
+      report(hundred, {
+        listed: hundred.flatMap((_, i) =>
+          Array.from({length: 10}, (_, j) =>
+            bump(`d${i}-${j}-${'x'.repeat(40)}`, {
+              to: '1.0.0',
+              dependents: [`q${i}@1.1.0`],
+              paths: [
+                ['.', `q${i}@1.1.0`, `d${i}-${j}-${'x'.repeat(40)}@1.0.0`],
+              ],
+            }),
+          ),
+        ),
+      }),
+    )
+    expect(flood.length).toBeLessThanOrEqual(60_000)
+    expect(flood).toContain('| `q0` |')
+  })
 })

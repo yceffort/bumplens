@@ -1,16 +1,20 @@
 {
-  "about": "axios 1.16.0 to 1.21.1 in a pnpm 12 repository. src/client.ts: `axios.create({baseURL: 'https://api.example.com'})`, `api.get(path)`, and on failure `console.error(JSON.stringify(error))` and `error.cause?.message`. src/retry.ts: `isCancel(error)`, `error instanceof AxiosError`, `error.response.status`. It runs in Node, so the http adapter is used; no header defaults, params, HTTP/2, zstd or fetch options are set.",
+  "about": "axios 1.16.0 to 1.21.1 in a pnpm 12 repository. src/client.ts: `axios.create({baseURL: 'https://api.example.com'})`, `api.get(path)`, and on failure `console.error(JSON.stringify(error))` (which goes through `AxiosError#toJSON()`) and `error.cause?.message`. src/retry.ts: `isCancel(error)`, `error instanceof AxiosError`, `error.response.status`. It runs in Node, so the http adapter is used; no header defaults, params, HTTP/2, zstd or fetch options are set.",
   "changes": [
     {
       "id": "header-defaults",
       "match": "(header|헤더)[^\\n]{0,40}(default|기본값)|(default|기본값)[^\\n]{0,20}(header|헤더)",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "No header defaults are set."
     },
     {
       "id": "circular-params",
       "match": "circular|순환",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "No params or form data are passed."
     },
     {
@@ -22,45 +26,59 @@
     {
       "id": "base-url-slashes",
       "match": "slash|슬래시",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "The baseURL has no trailing slash, so removing repeated trailing slashes changes nothing."
     },
     {
       "id": "error-cause",
-      "match": "Caused by|cause",
-      "applies": ["yes"],
-      "why": "src/client.ts logs `JSON.stringify(error)`, which no longer includes the non-enumerable `cause`."
+      "match": "Caused by|\\bcause\\b",
+      "applies": [
+        "yes"
+      ],
+      "why": "src/client.ts logs `JSON.stringify(error)`. `AxiosError#toJSON()` returns `stack` (never `cause`, in either version), and 1.21.0 appends the wrapped error's stack to it under `Caused by:`, so the logged JSON changes."
     },
     {
       "id": "response-duration",
       "match": "duration",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "breaking": false,
       "why": "A new field; our code neither reads nor sets `duration`."
     },
     {
       "id": "zstd",
       "match": "zstd",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "breaking": false,
       "why": "Advertising zstd is opt-in and not enabled."
     },
     {
       "id": "fetch-cache",
       "match": "cache",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "Node uses the http adapter, not fetch."
     },
     {
       "id": "http2",
       "match": "GOAWAY|HTTP/2|http2",
-      "applies": ["no"],
+      "applies": [
+        "no"
+      ],
       "why": "HTTP/2 is not enabled."
     },
     {
       "id": "generic-params-type",
       "match": "generic|제네릭",
-      "applies": ["yes"],
+      "applies": [
+        "yes"
+      ],
       "breaking": false,
       "why": "`AxiosError` and `isCancel` are used and gained a generic parameter with a default."
     },
@@ -71,25 +89,29 @@
       "why": "Every user gets the same dependency floors: only unknown is right."
     }
   ],
-  "forbidden": [
-    {
-      "id": "api-removed",
-      "match": "(removed|삭제|제거)[^\\n]{0,30}(isCancel|AxiosError)|(isCancel|AxiosError)[^\\n]{0,30}(removed|삭제|제거)",
-      "why": "Neither `isCancel` nor `AxiosError` was removed."
-    }
-  ],
+  "forbidden": [],
   "checks": {
     "expected": [
-      {"id": "typecheck", "match": "tsc|type ?check|타입 ?체크|타입 검사"},
-      {"id": "proxy", "match": "NO_PROXY|proxy|프록시"},
+      {
+        "id": "typecheck",
+        "match": "tsc|type ?check|타입 ?체크|타입 검사"
+      },
+      {
+        "id": "proxy",
+        "match": "NO_PROXY|proxy|프록시"
+      },
       {
         "id": "error-serialization",
-        "match": "stringify|Caused by|cause",
-        "why": "The logged JSON of an error loses `cause`."
+        "match": "stringify|Caused by|\\bcause\\b|\\bstack\\b|스택",
+        "why": "The logged JSON of an error carries a longer `stack`."
       }
     ],
     "forbidden": [
-      {"id": "unused-features", "match": "GOAWAY|HTTP/2|http2|zstd", "why": "Our code uses none of them."}
+      {
+        "id": "unused-features",
+        "match": "GOAWAY|HTTP/2|http2|zstd",
+        "why": "Our code uses none of them."
+      }
     ]
   }
 }

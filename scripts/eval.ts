@@ -47,6 +47,7 @@ const report: Record<
   {runs: RunScore[]; failed: number; answers: LlmResult[]}
 > = {}
 const sections: string[] = []
+const errors: string[] = []
 for (const name of cases) {
   const evidence = JSON.parse(
     readFileSync(join(root, name, 'evidence.json'), 'utf8'),
@@ -55,9 +56,15 @@ for (const name of cases) {
     readFileSync(join(root, name, 'expect.json'), 'utf8'),
   ) as Expect
   const {system, user, refs, usageComplete} = buildPrompt(evidence, language)
+  // A call that fails is reported with its reason, never scored as a bad answer.
   const answers = await Promise.all(
     Array.from({length: runs}, () =>
-      provider.complete(system, user).catch(() => ''),
+      provider.complete(system, user).catch((error: unknown) => {
+        errors.push(
+          `${name}: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        return ''
+      }),
     ),
   )
   const scored: RunScore[] = []
@@ -86,3 +93,6 @@ console.log(
 )
 if (values.out)
   writeFileSync(values.out, `${JSON.stringify(report, null, 2)}\n`)
+for (const error of errors) console.error(`LLM call failed: ${error}`)
+// No scored run in a case means there is nothing to compare: fail, so a script never reads it as a pass.
+if (Object.values(report).some((r) => r.runs.length === 0)) process.exit(1)
