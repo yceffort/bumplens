@@ -5,7 +5,7 @@ import {parseArgs} from 'node:util'
 import semver from 'semver'
 
 import {analyzeBumps, analyzeRepo, type Report} from './analyze.ts'
-import {runOk} from './exec.ts'
+import {run, runOk} from './exec.ts'
 import {LANGUAGES, type Language, parseLanguage} from './i18n.ts'
 import {selectProvider} from './llm/provider.ts'
 import {makeBump} from './lockfile/index.ts'
@@ -167,9 +167,17 @@ async function analyze(args: string[], io: Io, deps: CliDeps): Promise<number> {
       )
     }
   }
+  // Like a pull request: what this branch changed since it left --base, not what --base gained since.
+  const merged = await run('git', ['merge-base', values.base, 'HEAD'], {
+    cwd: opts.cwd,
+  })
+  if (merged.code !== 0)
+    throw new Error(
+      `cannot find where HEAD left ${values.base}: ${merged.stderr.trim() || 'no common commit (a shallow clone may need more history)'}`,
+    )
   const report = await analyzeRepo({
     ...opts,
-    base: values.base,
+    base: merged.stdout.trim(),
     ...(values.lockfile ? {lockfile: values.lockfile} : {}),
     npm: deps.npm ?? defaultNpmDeps,
     ...(deps.fetchImpl ? {fetchImpl: deps.fetchImpl} : {}),

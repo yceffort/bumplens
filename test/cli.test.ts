@@ -201,6 +201,42 @@ describe('main', () => {
     expect([report.base, report.head]).toEqual([base, head])
   })
 
+  it('compares with where the branch left --base, not with what --base gained since', async () => {
+    const behind = await gitRepo({
+      'package-lock.json': lock('1.0.0'),
+      'src/a.ts': "import {run} from 'fixture-api'\nrun()\n",
+    })
+    const git = (...args: string[]) => runOk('git', args, {cwd: behind})
+    const fork = (await git('rev-parse', 'HEAD')).trim()
+    await git('switch', '-q', '-c', 'feature')
+    await git('switch', '-q', '-')
+    writeFileSync(join(behind, 'package-lock.json'), lock('2.0.0'))
+    await git('commit', '-qam', 'bump on the base branch')
+    const base = (await git('rev-parse', 'HEAD')).trim()
+    await git('switch', '-q', 'feature')
+    writeFileSync(join(behind, 'src/a.ts'), "import {run} from 'fixture-api'\n")
+    await git('commit', '-qam', 'a change on the branch')
+    const {out, io} = capture()
+    const code = await main(
+      [
+        'analyze',
+        '--base',
+        base,
+        '--cwd',
+        behind,
+        '--format',
+        'json',
+        '--no-github',
+      ],
+      io,
+      deps,
+    )
+    expect(code).toBe(0)
+    const report = JSON.parse(out.stdout)
+    expect(report.base).toBe(fork)
+    expect([...report.packages, ...report.listed]).toEqual([])
+  })
+
   it('normalizes v-prefixed versions given to pkg', async () => {
     const {out, io} = capture()
     await main(
