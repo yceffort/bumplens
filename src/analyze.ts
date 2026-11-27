@@ -4,6 +4,7 @@ import {
   type PackageEvidence,
 } from './evidence.ts'
 import type {Language} from './i18n.ts'
+import {answerCache} from './llm/cache.ts'
 import {type LlmResult, parseLlmResponse} from './llm/parse.ts'
 import {buildPrompt, type EvidenceRef} from './llm/prompt.ts'
 import type {LlmProvider} from './llm/provider.ts'
@@ -27,6 +28,8 @@ export interface PackageReport {
   safeBlocked: BlockedSource[]
   llm?: LlmResult
   llmError?: string
+  /** The LLM answer came from the cache: the same provider was given the same prompt before. */
+  llmCached?: boolean
   refs: EvidenceRef[]
   /** Diff excerpts the LLM was given; the collected ones can be more when the prompt was trimmed. */
   promptExcerpts: number
@@ -52,6 +55,8 @@ export interface AnalyzeOptions {
   provider: LlmProvider | null
   language: Language
   maxPackages: number
+  /** Directory of LLM answers kept by prompt; an answer is reused when the same prompt comes again. */
+  llmCache?: string
 }
 
 const RETRY_HINT =
@@ -84,26 +89,34 @@ async function analyzePackage(
     buildPrompt(evidence, opts.language)
   let llm: LlmResult | undefined
   let llmError: string | undefined
+  let llmCached = false
   if (opts.provider) {
+    const provider = opts.provider
+    const cache = opts.llmCache
+      ? answerCache(opts.llmCache, provider.id ?? provider.label, system, user)
+      : undefined
+    const parse = (answer: string) =>
+      parseLlmResponse(answer, refs, {usageComplete, evidence: user})
     try {
-      let parsed = parseLlmResponse(
-        await opts.provider.complete(system, user),
-        refs,
-        {usageComplete, evidence: user},
-      )
-      if (!parsed.result)
-        parsed = parseLlmResponse(
-          await opts.provider.complete(system, user + RETRY_HINT),
-          refs,
-          {usageComplete, evidence: user},
-        )
-      if (parsed.result) llm = parsed.result
-      else llmError = 'LLM response was not valid JSON for the expected schema'
-      if (parsed.dropped > 0)
+      // A kept answer is parsed again, so it follows the current response rules.
+      let answer = cache?.read()
+      let parsed = answer === undefined ? undefined : parse(answer)
+      llmCached = Boolean(parsed?.result)
+      for (const prompt of [user, user + RETRY_HINT]) {
+        if (parsed?.result) break
+        answer = await provider.complete(system, prompt)
+        parsed = parse(answer)
+      }
+      if (parsed?.result) {
+        llm = parsed.result
+        if (!llmCached) cache?.write(answer!)
+      } else
+        llmError = 'LLM response was not valid JSON for the expected schema'
+      if (parsed && parsed.dropped > 0)
         evidence.warnings.push(
           `dropped ${parsed.dropped} LLM references that are not in the evidence`,
         )
-      if (parsed.unsupported > 0)
+      if (parsed && parsed.unsupported > 0)
         evidence.warnings.push(
           `dropped ${parsed.unsupported} LLM changes without evidence of a change`,
         )
@@ -121,6 +134,7 @@ async function analyzePackage(
     safeBlocked: floor.safeBlocked,
     ...(llm ? {llm} : {}),
     ...(llmError ? {llmError} : {}),
+    ...(llmCached ? {llmCached} : {}),
     refs: [...refs.values()],
     promptExcerpts: excerpts,
     promptExcerptsCut: excerptsCut,
@@ -170,6 +184,7 @@ export interface RepoOptions {
   provider: LlmProvider | null
   language: Language
   maxPackages: number
+  llmCache?: string
 }
 
 /** Diffs the lockfile between `base` and the checked-out HEAD and analyzes every bump. */
@@ -202,6 +217,7 @@ export async function analyzeRepo(opts: RepoOptions): Promise<Report> {
       provider: opts.provider,
       language: opts.language,
       maxPackages: opts.maxPackages,
+      ...(opts.llmCache ? {llmCache: opts.llmCache} : {}),
     },
   )
 }

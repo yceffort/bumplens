@@ -1,4 +1,4 @@
-import {mkdtempSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -246,6 +246,47 @@ describe('main', () => {
     )
     expect(code).toBe(1)
     expect(out.stderr).toContain('cannot find where HEAD left --independent')
+  })
+
+  it('reuses an LLM answer kept with --llm-cache', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-cli-cache-'))
+    const answer = join(dir, 'answer.json')
+    const count = join(dir, 'count')
+    writeFileSync(
+      answer,
+      JSON.stringify({
+        verdict: 'review',
+        headline: 'h',
+        changes: [],
+        knownIssues: [],
+        impact: [],
+        recommendation: 'r',
+      }),
+    )
+    writeFileSync(count, '')
+    const args = [
+      'pkg',
+      'fixture-api',
+      '1.0.0',
+      '2.0.0',
+      '--cwd',
+      repo,
+      '--format',
+      'json',
+      '--no-github',
+      '--llm-command',
+      `echo x >> '${count}'; cat '${answer}'`,
+      '--llm-cache',
+      join(dir, 'kept'),
+    ]
+    const first = capture()
+    expect(await main(args, first.io, deps)).toBe(0)
+    const second = capture()
+    expect(await main(args, second.io, deps)).toBe(0)
+    expect(readFileSync(count, 'utf8')).toBe('x\n')
+    const [p] = JSON.parse(second.out.stdout).packages
+    expect(p.llmCached).toBe(true)
+    expect(p.llm.headline).toBe('h')
   })
 
   it('normalizes v-prefixed versions given to pkg', async () => {

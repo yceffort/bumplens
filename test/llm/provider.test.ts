@@ -94,6 +94,19 @@ describe('commandProvider', () => {
   })
 })
 
+describe('provider ids', () => {
+  it('tell apart commands that share a first word and models on one endpoint', () => {
+    const a = commandProvider({command: "claude -p --model a --tools ''"})
+    const b = commandProvider({command: "claude -p --model b --tools ''"})
+    expect(a.label).toBe(b.label)
+    expect(a.id).not.toBe(b.id)
+    const base = 'https://llm.example.com/v1'
+    expect(httpProvider({baseUrl: base, model: 'x'}).id).not.toBe(
+      httpProvider({baseUrl: base, model: 'y'}).id,
+    )
+  })
+})
+
 describe('selectProvider', () => {
   it('prefers the command, then HTTP, else none', () => {
     expect(
