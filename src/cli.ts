@@ -168,9 +168,13 @@ async function analyze(args: string[], io: Io, deps: CliDeps): Promise<number> {
     }
   }
   // Like a pull request: what this branch changed since it left --base, not what --base gained since.
-  const merged = await run('git', ['merge-base', values.base, 'HEAD'], {
-    cwd: opts.cwd,
-  })
+  const merged = await run(
+    'git',
+    ['merge-base', '--end-of-options', values.base, 'HEAD'],
+    {
+      cwd: opts.cwd,
+    },
+  )
   if (merged.code !== 0)
     throw new Error(
       `cannot find where HEAD left ${values.base}: ${merged.stderr.trim() || 'no common commit (a shallow clone may need more history)'}`,

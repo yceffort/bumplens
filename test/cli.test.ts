@@ -237,6 +237,17 @@ describe('main', () => {
     expect([...report.packages, ...report.listed]).toEqual([])
   })
 
+  it('does not read a --base that starts with a dash as an option of git', async () => {
+    const {out, io} = capture()
+    const code = await main(
+      ['analyze', '--base=--independent', '--cwd', repo, '--no-github'],
+      io,
+      deps,
+    )
+    expect(code).toBe(1)
+    expect(out.stderr).toContain('cannot find where HEAD left --independent')
+  })
+
   it('normalizes v-prefixed versions given to pkg', async () => {
     const {out, io} = capture()
     await main(
