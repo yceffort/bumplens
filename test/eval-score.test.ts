@@ -298,4 +298,20 @@ describe('eval case patterns', () => {
       'error-serialization',
     )
   })
+
+  it('tells the propertyNames lowercasing from the warning about `$ref` in it, as a real answer had both', () => {
+    const fastify = read('fastify-5.12.4-5.12.8')
+    const found = (title: string) =>
+      score({...result, changes: [change(title, 'unknown')]}, fastify).found
+    expect(
+      found(
+        'headers schema: `$ref` inside `propertyNames` now warns `FSTSEC003`',
+      ),
+    ).not.toContain('property-names')
+    expect(
+      found(
+        'headers schema: `propertyNames` `enum`/`const` values now lowercased',
+      ),
+    ).toContain('property-names')
+  })
 })
