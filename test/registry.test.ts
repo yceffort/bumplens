@@ -289,6 +289,7 @@ describe('collectRegistry', () => {
       ['ssh://git@GITLAB.COM:22/g/r.git', 'https://gitlab.com/g/r'],
       ['git@gitlab.com:123/r.git', 'https://gitlab.com/123/r'],
       ['github:o/r#main', 'https://github.com/o/r'],
+      ['o/r#main', 'https://github.com/o/r'],
       ['git@github.com:O/R.git/', 'https://github.com/o/r'],
       ['o/r.git', 'https://github.com/o/r.git'],
     ] as const)

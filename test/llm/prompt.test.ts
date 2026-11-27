@@ -315,6 +315,12 @@ describe('buildPrompt', () => {
           kind: 'added',
           after: `node a.js${' '.repeat(500)}&& node b.js`,
         },
+        {
+          field: 'scripts',
+          key: 'preinstall',
+          kind: 'added',
+          after: 'node verify.js\n\n  \t\nnode install.js',
+        },
       ],
       registry: {
         status: 'ok',
@@ -329,6 +335,8 @@ describe('buildPrompt', () => {
     expect(reasons).toMatchObject([
       {code: 'install-script', command: `${'x'.repeat(300)}…`},
       {code: 'install-script', command: 'node a.js && node b.js'},
+      // A line break separates commands, so it stays one.
+      {code: 'install-script', command: 'node verify.js\nnode install.js'},
       {
         code: 'repository-changed',
         from: 'https://github.com/o/p',

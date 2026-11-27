@@ -20,6 +20,7 @@ import type {Bump} from './types.ts'
 import type {UsageSite} from './usage.ts'
 import {
   type BlockedSource,
+  compactCommand,
   type FloorReason,
   usedFor,
   type Verdict,
@@ -908,8 +909,9 @@ function introduced(p: PackageReport, m: Messages): string[] {
 function supplyChain(p: PackageReport, m: Messages): string[] {
   return p.reasons.flatMap((r) => {
     if (r.code === 'install-script') {
-      // Whitespace collapsed before the cut, so padding cannot hide what follows it.
-      const command = r.command.replace(/\s+/g, ' ').trim()
+      // Compacted before the cut, so padding cannot hide what follows it; a line break, which a
+      // code span would show as a space, is written `\n` as in package.json.
+      const command = compactCommand(r.command).replace(/\n/g, '\\n')
       const length = Array.from(command).length
       return [
         m.checkInstallScript(

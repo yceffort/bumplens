@@ -172,8 +172,8 @@ function capReason(r: FloorReason): FloorReason {
     case 'deprecated':
       return {...r, message: truncate(r.message, 300)}
     case 'install-script':
-      // Collapsed first, so padding cannot push the rest of the command past the cut.
-      return {...r, command: truncate(r.command.replace(/\s+/g, ' '), 300)}
+      // floorFor compacted it, so padding cannot push the rest past the cut.
+      return {...r, command: truncate(r.command, 300)}
     case 'repository-changed':
       return {
         ...r,

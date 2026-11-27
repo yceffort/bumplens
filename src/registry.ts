@@ -220,13 +220,15 @@ function hostedId(value: string): string | null {
  * writing one repository there cost a review, not a moved repository taken for the same one.
  */
 export function repositoryId(url: string): string {
-  const github = parseGithubRepo(url)
-  if (github) return `github.com/${github.owner}/${github.repo}`.toLowerCase()
   const value = url
     .trim()
     .replace(/^git\+/, '')
     .replace(/#.*$/, '')
     .replace(/\/+$/, '')
+  // The URL as the lookup reads it first; a cleaned value the lookup cannot read makes it read
+  // nothing, so comparing it as GitHub does not let the two disagree on a repository.
+  const github = parseGithubRepo(url) ?? parseGithubRepo(value)
+  if (github) return `github.com/${github.owner}/${github.repo}`.toLowerCase()
   return hostedId(value) ?? value
 }
 

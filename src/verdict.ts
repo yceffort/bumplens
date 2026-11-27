@@ -33,6 +33,17 @@ export interface Floor {
 const INSTALL_SCRIPTS = new Set(['preinstall', 'install', 'postinstall'])
 
 /**
+ * An install command with runs of spaces and tabs as one space and blank lines dropped, so padding
+ * cannot push the rest past a cut; line breaks stay, since they separate commands.
+ */
+export function compactCommand(command: string): string {
+  return command
+    .replace(/[^\S\r\n]+/g, ' ')
+    .replace(/\s*[\r\n]\s*/g, '\n')
+    .trim()
+}
+
+/**
  * Names our code uses through `specifier` (a real package specifier such as `pkg/sub`), or null when
  * no usage goes through it. Usage is keyed by import specifier, which differs for npm aliases.
  */
@@ -75,7 +86,7 @@ export function floorFor(e: PackageEvidence): Floor {
       code: 'install-script',
       script: change.key!,
       kind: change.kind,
-      command: change.after,
+      command: compactCommand(change.after),
     })
   }
   // A failed scan still proves the usage it found; safe is blocked for it separately below.
