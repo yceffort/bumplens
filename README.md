@@ -337,7 +337,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 
 ## Development
 
-The repository uses pnpm 12 (`packageManager`) with its default policy. When resolving a range, pnpm picks a version published more than a day ago. Pinning a younger version exactly makes pnpm add it to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` and accept it, so review such changes. Installing an existing lockfile (`--frozen-lockfile`, as CI does) rejects younger versions that are not excluded. esbuild's install script is not run (`allowBuilds`).
+The repository uses pnpm 12 (`packageManager`) with its default policy. When resolving, pnpm picks a version published more than a day ago if the range has one. If it has none (including an exact pin of a younger version), pnpm adds the younger version to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` and accepts it, so review such changes. Installing an existing lockfile (`--frozen-lockfile`, as CI does) rejects younger versions that are not excluded. esbuild's install script is not run (`allowBuilds`).
 
 ```sh
 pnpm install
