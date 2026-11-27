@@ -2163,4 +2163,113 @@ describe('what changed', () => {
     )
     expect(md).not.toContain('Merge it.')
   })
+
+  it('groups the changes it did not analyze under the upgrade that brought them, below the table', () => {
+    const bump = (
+      name: string,
+      extra: Partial<PackageReport['bump']>,
+    ): PackageReport['bump'] => ({
+      name,
+      kind: 'added',
+      change: 'none',
+      direct: false,
+      pairing: 'heuristic',
+      importNames: [],
+      importers: [],
+      dependents: [],
+      ...extra,
+    })
+    const md = renderMarkdown(
+      report([pkg('axios', 'review')], {
+        listed: [
+          bump('agent-base', {
+            to: '6.0.2',
+            dependents: ['https-proxy-agent@5.0.1'],
+            paths: [
+              [
+                '.',
+                'axios@1.1.0',
+                'https-proxy-agent@5.0.1',
+                'agent-base@6.0.2',
+              ],
+            ],
+          }),
+          bump('https-proxy-agent', {
+            to: '5.0.1',
+            dependents: ['axios@1.1.0'],
+            paths: [['.', 'axios@1.1.0', 'https-proxy-agent@5.0.1']],
+          }),
+          bump('left-pad', {
+            from: '1.0.0',
+            kind: 'removed',
+            paths: [['.', 'other@2.0.0', 'left-pad@1.0.0']],
+          }),
+          bump('new-dep', {to: '3.0.0', direct: true, importers: ['.']}),
+          bump('late', {
+            from: '1.0.0',
+            to: '1.1.0',
+            kind: 'upgrade',
+            change: 'minor',
+          }),
+        ],
+      }),
+    )
+    // The table lists what was analyzed; the rest is grouped by why it changed.
+    expect(md).not.toContain('| `agent-base` |')
+    expect(md).toContain(
+      [
+        '분석하지 않은 변경 5개:',
+        '',
+        '- `axios` 1.0.0 → 1.1.0 업그레이드로 새로 들어옴: `https-proxy-agent` 5.0.1, 그 하위 `agent-base` 6.0.2',
+        '- 새 직접 의존성: `new-dep` 3.0.0',
+        '- 분석 한도를 넘어 분석하지 않음: `late` 1.0.0 → 1.1.0',
+        '- 그 밖에 빠짐: `left-pad` 1.0.0',
+      ].join('\n'),
+    )
+  })
+
+  it('escapes a pipe in code only inside a table cell', () => {
+    const p = pkg('p', 'review')
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 1,
+      sites: [site('src/a.ts', 1, ['R'])],
+      usedBySpecifier: {p: ['R']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'R',
+            kind: 'changed',
+            before: 'type R = A',
+            after: 'type R = A | B',
+          },
+        ],
+      },
+    ]
+    p.llm = {
+      ...llm([
+        {
+          kind: 'behavior',
+          breaking: false,
+          applies: 'unknown',
+          title: 't',
+          summary: 's',
+          refs: [],
+        },
+      ]),
+      headline: 'type `R` became `A | B`',
+    }
+    const md = renderMarkdown(report([p]))
+    // A list item shows the type as written; GitHub would show the backslash of `\|` there.
+    expect(md).toContain(': `type R = A` → `type R = A | B`. ')
+    expect(md).not.toContain('A \\| B`. ')
+    // In the table the pipe is escaped, or it would end the cell.
+    expect(md).toContain('| type `R` became `A \\| B` |')
+  })
 })
