@@ -19,6 +19,9 @@ inputs:
   llm-command:
     description: Command that reads the prompt on stdin and prints the answer, used instead of llm-base-url
     default: ''
+  llm-cache:
+    description: Directory for LLM answers; an answer is reused when the same model gets the same prompt again. Restore and save it with actions/cache
+    default: ''
   language:
     description: Report language, ko or en
     default: ko

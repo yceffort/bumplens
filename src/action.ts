@@ -138,6 +138,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   const apiKey = input(env, 'llm-api-key')
   const command = input(env, 'llm-command')
   const lockfile = input(env, 'lockfile')
+  const llmCache = input(env, 'llm-cache')
 
   await ensureCommit(cwd, pr.base.sha)
   const report = await analyzeRepo({
@@ -157,6 +158,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     }),
     language: parseLanguage(input(env, 'language') || 'ko'),
     maxPackages: Number(input(env, 'max-packages') || '20'),
+    ...(llmCache ? {llmCache: resolve(llmCache)} : {}),
   })
 
   // A directory per run, so two bumplens steps in one job keep separate reports.
@@ -180,8 +182,9 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   })
   if (env.GITHUB_STEP_SUMMARY)
     appendFileSync(env.GITHUB_STEP_SUMMARY, `${markdown}\n`)
+  const reused = report.packages.filter((p) => p.llmCached).length
   log(
-    `bumplens: analyzed ${report.packages.length} bumps, listed ${report.listed.length}`,
+    `bumplens: analyzed ${report.packages.length} bumps, listed ${report.listed.length}${llmCache ? `, reused ${reused} LLM answers from the cache` : ''}`,
   )
 
   const github = githubClient(env, token, fetchImpl)

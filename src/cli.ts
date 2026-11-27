@@ -41,6 +41,7 @@ Options:
   --llm-base-url <url>    OpenAI-compatible endpoint, for example a LiteLLM proxy
   --llm-model <model>     Model name for the endpoint
   --llm-command <cmd>     Command that reads the prompt on stdin, for example "claude -p --tools ''"
+  --llm-cache <dir>       Keep LLM answers in dir and reuse one when the same prompt comes again
   --no-osv                Skip the OSV vulnerability lookup
   --no-github             Skip upstream GitHub releases and issues
   --no-diagrams           Leave Mermaid diagrams out of the markdown report
@@ -62,6 +63,7 @@ const COMMON = {
   'llm-base-url': {type: 'string'},
   'llm-model': {type: 'string'},
   'llm-command': {type: 'string'},
+  'llm-cache': {type: 'string'},
   'no-osv': {type: 'boolean', default: false},
   'no-github': {type: 'boolean', default: false},
   'no-diagrams': {type: 'boolean', default: false},
@@ -76,6 +78,7 @@ type CommonValues = {
   'llm-base-url'?: string
   'llm-model'?: string
   'llm-command'?: string
+  'llm-cache'?: string
   'no-osv'?: boolean
   'no-github'?: boolean
   'no-diagrams'?: boolean
@@ -116,6 +119,7 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
     osv: !values['no-osv'],
     github: !values['no-github'],
     diagrams: !values['no-diagrams'],
+    ...(values['llm-cache'] ? {llmCache: resolve(values['llm-cache'])} : {}),
     ...(env.BUMPLENS_UPSTREAM_GITHUB_TOKEN
       ? {upstreamToken: env.BUMPLENS_UPSTREAM_GITHUB_TOKEN}
       : {}),
@@ -235,6 +239,7 @@ async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
       provider: opts.provider,
       language: opts.language,
       maxPackages: opts.maxPackages,
+      ...(opts.llmCache ? {llmCache: opts.llmCache} : {}),
     },
   )
   emit(report, opts, values.out, io)

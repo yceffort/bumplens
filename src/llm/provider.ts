@@ -3,6 +3,8 @@ import {makeWorkdir} from '../registry.ts'
 
 export interface LlmProvider {
   label: string
+  /** Tells backends apart for kept answers: the endpoint and model, or the whole command. */
+  id?: string
   complete(system: string, user: string): Promise<string>
 }
 
@@ -23,6 +25,7 @@ export function httpProvider(opts: {
   const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`
   return {
     label: opts.model,
+    id: `${url} ${opts.model}`,
     async complete(system, user) {
       const response = await fetchImpl(url, {
         method: 'POST',
@@ -66,6 +69,8 @@ export function commandProvider(opts: {
 }): LlmProvider {
   return {
     label: opts.command.trim().split(/\s+/)[0] ?? 'command',
+    // The label is the first word only; `claude --model a` and `claude --model b` differ.
+    id: opts.command,
     async complete(system, user) {
       const work = await makeWorkdir('llm')
       try {
