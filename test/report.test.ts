@@ -55,6 +55,16 @@ describe('escapeText', () => {
       'via \\_\\_proto\\_\\_ \\*x\\* \\`y\\` a\\|b',
     )
   })
+
+  it('breaks e-mail addresses, issue references and lone CRs, which GitHub would link or split on', () => {
+    expect(escapeText('mail support@evil.example')).toBe(
+      'mail support@\u200bevil.example',
+    )
+    expect(escapeText('fix (#6998), axios/axios#7 and GH-12')).toBe(
+      'fix (#\u200b6998), axios/axios#\u200b7 and GH-\u200b12',
+    )
+    expect(escapeText('before\rafter\r\nend')).toBe('before after end')
+  })
 })
 
 describe('renderMarkdown', () => {
@@ -110,6 +120,7 @@ describe('renderMarkdown', () => {
           {
             kind: 'behavior',
             breaking: false,
+            title: '<b>t</b> @team',
             summary: 'changed, see I1',
             refs: ['I1'],
           },
@@ -121,11 +132,13 @@ describe('renderMarkdown', () => {
     })
     const md = renderMarkdown(report([p]))
     expect(md).toContain(
-      '[#9 crash](https://github.com/o/r/issues/9): see this',
+      '[#\u200b9 crash](https://github.com/o/r/issues/9): see this',
     )
     expect(md).toContain('`src/a.ts:3`: may break')
     expect(md).not.toContain('<img')
     expect(md).toContain('@​everyone')
+    expect(md).not.toContain('<b>t</b>')
+    expect(md).toContain('  - &lt;b&gt;t&lt;/b&gt; @\u200bteam')
   })
 
   it('stays within the budget and reports omitted details and rows', () => {
@@ -173,6 +186,7 @@ describe('renderMarkdown', () => {
           {
             kind: 'behavior',
             breaking: false,
+            title: '[t](https://evil.example/t)',
             summary: '![img](https://evil.example/i.png)',
             refs: ['R1'],
           },
@@ -1529,28 +1543,48 @@ describe('what changed', () => {
         {
           kind: 'behavior',
           breaking: false,
+          title: 'fetch: FormData Content-Type',
           summary: 'fetch sets Content-Type for FormData',
           refs: ['F1', 'C1'],
         },
         {
           kind: 'fix',
           breaking: false,
+          title: 'data: URL size check',
           summary: 'data: URLs are size-checked',
           refs: ['C1', 'R1'],
         },
         {
           kind: 'behavior',
           breaking: true,
+          title: '`AxiosError.cause`: `unknown`',
           summary: 'AxiosError.cause is unknown',
           refs: ['A1'],
         },
       ]),
     })
     const md = renderMarkdown(report([p]))
-    const section = md.slice(md.indexOf('### 무엇이 바뀌었나 (1.0.0 → 1.1.0)'))
-    expect(section).toContain(
-      '**한 줄 요약**: FormData headers changed; data: URLs are size-checked',
+    // Open, above the details: the titles, grouped with breaking ones first, and no truncation.
+    const open = md.slice(
+      md.indexOf('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나'),
+      md.indexOf('<details><summary><b>axios</b>'),
     )
+    expect(open).toBe(
+      [
+        '### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나',
+        '',
+        '- **⚠️ 깨질 수 있는 변경**',
+        '  - `AxiosError.cause`: `unknown` _(우리 코드가 쓰는 API)_',
+        '- **동작 변경**',
+        '  - fetch: FormData Content-Type',
+        '- **버그 수정**',
+        '  - data: URL size check',
+        '',
+        '',
+      ].join('\n'),
+    )
+    const section = md.slice(md.indexOf('### 변경 상세 (1.0.0 → 1.1.0)'))
+    expect(section).not.toContain('한 줄 요약')
     const order = [
       '#### ⚠️ 깨질 수 있는 변경',
       '#### 동작 변경',
@@ -1559,13 +1593,13 @@ describe('what changed', () => {
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     expect(section).toContain(
-      '- AxiosError.cause is unknown _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `axios: AxiosError changed`',
+      '- **`AxiosError.cause`: `unknown`**: AxiosError.cause is unknown _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `axios: AxiosError changed`',
     )
     expect(section).toContain(
-      '- fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js:10-80` (일부만 봄), CHANGELOG.md 1.12.0',
+      '- **fetch: FormData Content-Type**: fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js:10-80` (일부만 봄), CHANGELOG.md 1.12.0',
     )
     expect(section).toContain(
-      '- data: URLs are size-checked _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.12.0, [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)',
+      '- **data: URL size check**: data: URLs are size-checked _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.12.0, [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)',
     )
     expect(section).toContain(
       '<details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>',
@@ -1652,7 +1686,7 @@ describe('what changed', () => {
     )
     expect(md).toContain('- **`CHANGELOG.md`의 1.1.0 항목**')
     expect(md).toContain(
-      '  - 1.1.0 Bug Fixes: fetch-adapter: set correct Content-Type for Node FormData (#6998)',
+      '  - 1.1.0 Bug Fixes: fetch-adapter: set correct Content-Type for Node FormData (#\u200b6998)',
     )
     expect(md).toContain(
       '[v1.1.0](https://github.com/o/r/releases/tag/v1.1.0) (본문 일부 잘림)',
@@ -1664,7 +1698,7 @@ describe('what changed', () => {
     expect(md).toContain('- 그 밖에 바뀐 파일: 번들 1, 문서 1')
     expect(md).toContain('`exports["./dist/node/axios.cjs"]`')
     expect(md).toContain(
-      '| fetch-adapter: set correct Content-Type for Node FormData (#6998) |',
+      '| fetch-adapter: set correct Content-Type for Node FormData (#\u200b6998) |',
     )
 
     e.changelog = {
@@ -1711,6 +1745,7 @@ describe('what changed', () => {
         Array.from({length: 8}, (_, i) => ({
           kind: 'fix' as const,
           breaking: false,
+          title: `title ${i}`,
           summary: `fix ${i}`,
           refs: ['C1'],
         })),
@@ -1720,9 +1755,11 @@ describe('what changed', () => {
     const md = renderMarkdown(report([p]), {budget: 4500})
     expect(md.length).toBeLessThanOrEqual(4500)
     expect(md).toContain('댓글 길이 예산 때문에')
-    expect(md).toContain('### 무엇이 바뀌었나')
-    expect(md).toContain('- fix 4')
-    expect(md).not.toContain('- fix 5')
+    // Every title stays open; the folded details keep the first five summaries.
+    expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
+    expect(md).toContain('  - title 7\n')
+    expect(md).toContain('- **title 4**: fix 4')
+    expect(md).not.toContain('fix 5')
     expect(md).toContain('… +3')
   })
 
@@ -1733,6 +1770,7 @@ describe('what changed', () => {
         Array.from({length: 8}, (_, i) => ({
           kind: 'behavior' as const,
           breaking: false,
+          title: `title ${i}`,
           summary: `change ${i} ${'x'.repeat(600)}`,
           refs: ['F1', 'C1', 'R1', 'A1'],
         })),
@@ -1741,7 +1779,8 @@ describe('what changed', () => {
     p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(500))
     const md = renderMarkdown(report([p]), {budget: 4500})
     expect(md.length).toBeLessThanOrEqual(4500)
-    expect(md).toContain('### 무엇이 바뀌었나')
+    expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
+    expect(md).toContain('  - title 0 _(우리 코드가 쓰는 API)_\n')
     expect(md).toContain(
       '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
     )
@@ -1771,6 +1810,7 @@ describe('what changed', () => {
         Array.from({length: 5}, (_, i) => ({
           kind: 'behavior' as const,
           breaking: false,
+          title: `title ${i}`,
           summary: `change ${i} ${'x'.repeat(180)}`,
           refs: ['F1', 'C1', 'R1'],
         })),
@@ -1792,12 +1832,129 @@ describe('what changed', () => {
   it('ends the folded change sources with a blank line so the area table renders', () => {
     const p = pkg('axios', 'review', {
       refs,
-      llm: llm([{kind: 'fix', breaking: false, summary: 's', refs: ['C1']}]),
+      llm: llm([
+        {kind: 'fix', breaking: false, title: 't', summary: 's', refs: ['C1']},
+      ]),
     })
     expect(renderMarkdown(report([p]))).toContain(
       '</details>\n\n| 축 | 판정 근거 | 수집한 범위 |',
     )
     const plain = renderMarkdown(report([pkg('p', 'safe')]))
     expect(plain).toMatch(/\n\n\| 축 \| 판정 근거 \| 수집한 범위 \|/)
+  })
+
+  it('keeps balanced code spans in LLM text as code, with markup and ids inside left alone', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            title: '`a|b` and `<img src=x>` keep F1, stray ` tick',
+            summary: 'uses `F1` and F1',
+            refs: ['C1'],
+          },
+        ]),
+        headline: `${'long headline '.repeat(10)}with \`x|y\``,
+      },
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '  - `a|b` and `<img src=x>` keep lib/adapters/fetch.js, stray \\` tick',
+    )
+    expect(md).toContain(': uses `F1` and lib/adapters/fetch.js')
+    // The table and the box get the whole headline, code span and its pipe included.
+    expect(md).toContain(`| ${'long headline '.repeat(10)}with \`x\\|y\` |`)
+    expect(md).not.toMatch(/long headline[^|\n]*…/)
+    // The box is no table: its code span keeps the pipe as written.
+    expect(md).toContain('with `x|y`.')
+  })
+
+  it('escapes a code span of only spaces, so it cannot end the span before it and free markup', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            title: '`[x](https://evil.example)`` `',
+            summary: 's',
+            refs: ['C1'],
+          },
+        ]),
+        headline: '`<img src=x>`` `',
+      },
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain('  - `[x](https://evil.example)`\\` \\`\n')
+    expect(md).toContain('| `<img src=x>`\\` \\` |')
+    expect(md).not.toContain('```')
+  })
+
+  it('escapes each pipe in a table code span once, which GitHub reads back as written', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            title: 't',
+            summary: 's',
+            refs: ['C1'],
+          },
+        ]),
+        headline: '`a\\|https://evil.example/y` and `b\\\\|c`',
+      },
+    })
+    const row = renderMarkdown(report([p]))
+      .split('\n')
+      .find((l) => l.startsWith('| `axios`'))
+    // Checked with the GitHub markdown API: in a cell, a code span with two backslashes before a pipe
+    // shows one and three show two, and neither ends the cell.
+    expect(row).toContain('`a\\\\|https://evil.example/y` and `b\\\\\\|c`')
+    // Pipes with no backslash before them end cells: seven columns, eight pipes.
+    expect((row ?? '').match(/(?<!\\)\|/g)).toHaveLength(8)
+  })
+
+  it('escapes evidence labels together with the text around them, so they cannot complete a link', () => {
+    const p = pkg('axios', 'review', {
+      refs: [
+        ...refs,
+        {id: 'A9', kind: 'api', label: 'p: https changed', short: 'https'},
+      ],
+      llm: llm([
+        {
+          kind: 'fix',
+          breaking: false,
+          title: 'see A9://evil.example/x',
+          summary: 'A9://evil.example/y',
+          refs: ['A9'],
+        },
+      ]),
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toContain('https://evil')
+    expect(md).toContain('  - see https:\u200b//evil.example/x')
+  })
+
+  it('breaks a www link after an underscore, which GitHub would link', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm([
+        {
+          kind: 'fix',
+          breaking: false,
+          title: 'a_www.evil.example',
+          summary: 's',
+          refs: ['C1'],
+        },
+      ]),
+    })
+    expect(renderMarkdown(report([p]))).toContain(
+      '  - a\\_www\u200b.evil.example',
+    )
   })
 })

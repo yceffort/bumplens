@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD024 MD033 MD041 -->
+<!-- markdownlint-disable MD024 MD033 MD038 MD041 -->
 
 # Example report: fastify 5.12.4 to 5.12.8 (from a recently vulnerable version to the latest)
 
@@ -36,16 +36,20 @@ await app.listen({port: 3000})
 
 // src/plugins/auth.ts
 import type {FastifyPluginAsync} from 'fastify'
+import fp from 'fastify-plugin'
 
-export const auth: FastifyPluginAsync = async (app) => {
+// fastify-plugin keeps the hook in the parent context, so it runs for routes registered on the app.
+const plugin: FastifyPluginAsync = async (app) => {
   app.decorateRequest('user', null)
   app.addHook('onRequest', async (request, reply) => {
     if (!request.headers['x-api-key']) return reply.code(401).send({error: 'missing key'})
   })
 }
+
+export const auth = fp(plugin, {name: 'auth', fastify: '5.x'})
 ```
 
-The first section of the package details, "What changed", shows how behavior differs between 5.12.4 and 5.12.8, the security fixes included, with the evidence for each change.
+The main changes in the table and the open "what changed" list below it show how behavior differs between 5.12.4 and 5.12.8, the security fixes included. The evidence for each change is in "Changes in detail" in the folded package details.
 
 The rest of this page is the pull request comment bumplens posts, unchanged.
 
@@ -57,43 +61,60 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 > [!WARNING]
 > **Some changes have items a person should review.** Analyzed 1: 🟡 review 1.
 >
-> - `fastify` 5.12.4 → 5.12.8, 🟡 review: the declaration of `FastifyPluginAsync`, which we use, changed and 1 more (deterministic rule). Security change: 2 resolved, 0 introduced, 0 remaining. Main changes: fastify 5.12.8 stops sending Transfer-Encoding on HTTP/2 trailer replies, lowercases header names in propertyNames enum….
+> - `fastify` 5.12.4 → 5.12.8, 🟡 review: the declaration of `FastifyPluginAsync`, which we use, changed and 1 more (deterministic rule). Security change: 2 resolved, 0 introduced, 0 remaining. Main changes: statusCode clamped to 400-599, HTTP/2 trailers fixed, propertyNames lowercased.
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
 | Package | Version | Type | Main changes | Verdict | Reason | Evidence |
 |---|---|---|---|---|---|---|
-| `fastify` | 5.12.4 → 5.12.8 | direct, patch | fastify 5.12.8 stops sending Transfer-Encoding on HTTP/2 trailer replies, lowercases header names in propertyNames enum… | 🟡 review | used `FastifyPluginAsync` changed and 1 more | releases partial |
+| `fastify` | 5.12.4 → 5.12.8 | direct, patch | statusCode clamped to 400-599, HTTP/2 trailers fixed, propertyNames lowercased | 🟡 review | used `FastifyPluginAsync` changed and 1 more | releases partial |
+
+### `fastify` 5.12.4 → 5.12.8: what changed
+
+- **⚠️ May break existing code**
+  - error statusCode: clamped to 400-599, else 500
+  - headers schema: propertyNames enum/const lowercased
+  - QUERY requests: empty body no longer rejected with 400
+  - types: `addresses()` may return strings, hook `this` kept
+- **new feature**
+  - routerOptions.compile: new find-my-way compiler mode
+  - onClose: accepts disposable objects
+- **bug fix**
+  - HTTP/2 trailers: Transfer-Encoding no longer set
+  - custom content-type parsers: sync throws now caught
+  - fallback error handler: aborts if headers already sent
+  - reply.header: set-cookie arrays are copied
+  - reply.mediaType: content-type read via getHeader
+- **internal change**
+  - internals: FIFO content-type cache, single getter read
 
 <details><summary><b>fastify</b> 5.12.4 → 5.12.8: 🟡 review, used <code>FastifyPluginAsync</code> changed and 1 more</summary>
 
-### What changed (5.12.4 → 5.12.8)
-
-**In one line**: fastify 5.12.8 stops sending Transfer-Encoding on HTTP/2 trailer replies, lowercases header names in propertyNames enum/const, limits error status codes to 400 to 599, and aborts instead of crashing when an error occurs after headers were sent.
+### Changes in detail (5.12.4 → 5.12.8)
 
 #### ⚠️ May break existing code
 
-- Before, header schemas were lowercased, but enum/const values under propertyNames kept their original case, so header-name allow-lists or deny-lists with uppercase letters never matched the lowercased request headers. Now enum/const strings inside propertyNames are lowercased (per the shown comment; the hunks doing it are cut). A new FSTSEC003 warning fires when propertyNames uses a $ref that cannot be normalized. This applies to routes whose headers schema uses propertyNames. _(behavior change)_ Evidence: `lib/validation.js:13-83` (partly seen), `lib/warnings.js:7-100`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [GHSA-389g-gv7q-r4x8](https://osv.dev/vulnerability/GHSA-389g-gv7q-r4x8)
-- Before, an error's statusCode (or its status, but only when statusCode was falsy) was used whenever it was 400 or higher, including values above 599. Now statusCode is used only if it is between 400 and 599, then status is tried in the same range, and otherwise the reply gets 500. This applies when an error is sent and the reply has no explicit status or is still 200. _(behavior change)_ Evidence: `lib/error-status.js:6-15`, [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
-- Before, an HTTP QUERY request that had a Content-Type but an empty body was rejected with 400 FST\_ERR\_ROUTE\_MISSING\_CONTENT. Now that check is removed and the request proceeds to parsing and the handler. The error code is still exported but is no longer thrown. This applies only to routes that handle the QUERY method. _(behavior change)_ Evidence: `lib/handle-request.js:6-64` (partly seen), `lib/errors.js:460-466`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
-- FastifyInstance.addresses() was typed as AddressInfo\[\] and is now Array&lt;AddressInfo \| string&gt;, so it can include socket paths. TypeScript code that reads .port or .address from the entries without narrowing will fail type checking; the shown lines do not change runtime behavior. This is the main change that reaches FastifyPluginAsync and the default export through FastifyInstance. _(bug fix, an API our code uses)_ Evidence: `types/instance.d.ts:130-136` (partly seen), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `fastify: FastifyPluginAsync changed`, `fastify: default changed`
+- **error statusCode: clamped to 400-599, else 500**: Before, the error status was `err.statusCode || err.status` whenever it was `>= 400`, so values like `600` or `999` passed through. Now `err.statusCode` is used only when it is between 400 and 599, then `err.status` in the same range, and otherwise `500`. This applies when an error is sent on a reply with no explicit status or with status 200. _(behavior change)_ Evidence: `lib/error-status.js:6-15`, [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
+- **headers schema: propertyNames enum/const lowercased**: Before, `enum` and `const` values inside a headers schema `propertyNames` kept their case, so allow-lists or deny-lists of header names did not match the lowercased request headers. Now those values are lowercased, but only inside `propertyNames`. A `$ref` inside `propertyNames` is not normalized and emits the new `FSTSEC003` warning. Validation results can change for routes whose `headers` schema uses `propertyNames`. _(bug fix)_ Evidence: `lib/validation.js:13-83` (partly seen), `lib/warnings.js:7-100`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [GHSA-389g-gv7q-r4x8](https://osv.dev/vulnerability/GHSA-389g-gv7q-r4x8)
+- **QUERY requests: empty body no longer rejected with 400**: Before, a request on the method branch shown here that had a `Content-Type` but an empty body got a 400 `FST_ERR_ROUTE_MISSING_CONTENT`. Now that check is removed. The error stays exported but is never thrown. A missing `Content-Type` still returns `FST_ERR_ROUTE_MISSING_CONTENT_TYPE`. The notes identify this as the HTTP `QUERY` method. The method condition itself is cut from the shown diff. _(behavior change)_ Evidence: `lib/handle-request.js:6-64` (partly seen), `lib/errors.js:460-466`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
+- **types: `addresses()` may return strings, hook `this` kept**: `FastifyInstance.addresses()` was typed `AddressInfo[]` and is now `Array<AddressInfo | string>` to allow socket paths. TypeScript code that reads `.port` on the items without narrowing stops compiling. Route shorthand hooks now keep the `this` type of the hook they wrap, and `RouteShorthandOptions` gains `logSerializers`. The 5.12.6 notes also mention restricted route lookup method types, which are not in the shown diff. _(bug fix)_ Evidence: `types/instance.d.ts:130-136` (partly seen), `types/route.d.ts:46-74`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), `fastify: FastifyInstance changed`, `fastify: RouteShorthandOptions changed`
 
 #### new feature
 
-- New opt-in routerOptions.compile: when true, routes are compiled in find-my-way compiler mode at preReady, and later route changes recompile lazily. Router lookup is now called through an arrow function instead of a bound function, so a compiled lookup is picked up. The find-my-way minimum rises from ^9.6.0 to ^9.10.0 for every install, but routing is unchanged unless compile is set. Evidence: `lib/route.js:6-121` (partly seen), `fastify.js:1-411` (partly seen), `fastify.d.ts:97-103`, `package.json dependencies.find-my-way`, [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
-- onClose can now accept disposables. Helpers wrap objects that have Symbol.asyncDispose or Symbol.dispose into close hooks that call them and pass errors to done. The helpers are shown, but the hunk that wires them into onClose is cut, so the notes are the source for the integration. This applies only when such an object is registered; existing function hooks are unaffected. Evidence: `fastify.js:1-411` (partly seen), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
+- **routerOptions.compile: new find-my-way compiler mode**: This adds a new `routerOptions.compile` option. When it is `true`, the main and 404 routers are compiled at `preReady`, and find-my-way lazily recompiles routes added or removed later. The option is off unless set. For all apps, `find-my-way` moves from `^9.6.0` to `^9.10.0`, and routing now calls `router.lookup` through a wrapper instead of a bound copy. Evidence: `lib/route.js:6-121` (partly seen), `fastify.js:1-411` (partly seen), `fastify.d.ts:97-103`, `docs/Reference/Server.md:43-49` (partly seen), `package.json dependencies.find-my-way`, [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
+- **onClose: accepts disposable objects**: The 5.12.8 notes state that `onClose` now supports disposables. The diff adds helpers that call `Symbol.asyncDispose` or `Symbol.dispose` and forward errors to `done`. The hunk that wires them into `onClose` is cut. Existing function hooks are not shown to change. Evidence: `fastify.js:1-411` (partly seen), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
 
 #### bug fix
 
-- Before, a reply with trailers always got Transfer-Encoding: chunked, even though HTTP/2 forbids that header. Now the header is set only for non-HTTP/2 replies, and HTTP/2 sends trailers natively. This applies to http2 servers on routes that call reply.trailer(). The 5.12.8 notes also state that stream trailers are now sent after the stream finishes; the shown hunks do not cover that part. Evidence: `lib/reply.js:95-620` (partly seen), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), [GHSA-4mh8-r7rc-xpvc](https://osv.dev/vulnerability/GHSA-4mh8-r7rc-xpvc), `src/server.ts:1`
-- Before, the fallback error handler called writeHead even after the response had started (for example, a stream that timed out after its headers were sent), which could raise an uncaught ERR\_HTTP\_HEADERS\_SENT. Now it destroys the raw response with the error in that case, and also when writeHead fails with ERR\_HTTP\_HEADERS\_SENT. This applies to the fallback error path; part of the hunk is cut. Evidence: `lib/error-handler.js:33-56` (partly seen)
-- Before, a synchronous throw from a custom content type parser escaped the parser run. Now it is caught and passed to the done callback as a request error. The done callback keeps the async context through runInAsyncScope instead of AsyncResource.bind, and parsers matched by media type are now cached per content-type string. This applies to apps that register parsers with addContentTypeParser. Evidence: `lib/content-type-parser.js:140-234` (partly seen), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
-- Before, reply.header('set-cookie', array) stored the caller's array, so later set-cookie calls pushed into it and a shared constant could grow across requests. Now the array is copied. reply.mediaType now reads content-type through getHeader, which per the 5.12.6 notes resolves headers from the raw response. This applies to code that sets cookies as arrays or reads reply.mediaType. Evidence: `lib/reply.js:95-620` (partly seen), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
-- Route shorthand hook types now keep the this type of the underlying hook handler, and RouteShorthandOptions gains an optional logSerializers field. The 5.12.6 notes also state that the types for route lookup methods were restricted; that diff is not shown. These changes affect TypeScript checking only. Evidence: `types/route.d.ts:46-74`, [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
+- **HTTP/2 trailers: Transfer-Encoding no longer set**: Before, any reply with trailers got `Transfer-Encoding: chunked`, a header that HTTP/2 forbids. This lines up with the HTTP/2 trailer DoS advisory. Now that header is added only for HTTP/1 replies, and `Trailer` is still set. The 5.12.8 notes also state that stream trailers are now sent after the stream actually finishes. That hunk is not in the shown diff. Evidence: `lib/reply.js:95-620` (partly seen), [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8), [GHSA-4mh8-r7rc-xpvc](https://osv.dev/vulnerability/GHSA-4mh8-r7rc-xpvc)
+- **custom content-type parsers: sync throws now caught**: Before, a custom parser `fn` that threw synchronously propagated out of `ContentTypeParser.run`. Now the throw is caught and passed to `done`, so the request fails through the normal error path. Lookups that resolve to a custom parser by media type are now also cached. This only applies to custom parsers. Evidence: `lib/content-type-parser.js:140-234` (partly seen), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
+- **fallback error handler: aborts if headers already sent**: Before, if the fallback error handler ran after the response had started (for example a stream that timed out after its headers were sent), `writeHead` could raise an uncaught `ERR_HTTP_HEADERS_SENT`. Now the handler checks `headersSent` and `destroyed` and destroys the raw response with the error instead. The rest of this hunk is cut in the shown diff. Evidence: `lib/error-handler.js:33-56` (partly seen)
+- **reply.header: set-cookie arrays are copied**: Before, `reply.header('set-cookie', array)` stored the caller's array. Later `set-cookie` calls pushed into it, so a module-level array could grow across requests. Now the array is copied with `slice()` when it is stored. Evidence: `lib/reply.js:95-620` (partly seen), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
+- **reply.mediaType: content-type read via getHeader**: Before, `reply.mediaType` read `content-type` only from Fastify's internal header map. Now it goes through `reply.getHeader('content-type')`. The 5.12.6 notes state this resolves the value from raw response headers as well. Evidence: `lib/reply.js:95-620` (partly seen), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
 
 #### internal change
 
-- The shared content-type cache switches from LRU to FIFO, still with 100 entries. getDecorator now reads an instance getter once instead of twice, and the request port regex moves to module level. The 5.12.5 and 5.12.6 notes also list performance work on validation reads, string body decoding and child logger levels, but those diffs are not shown. None of these is meant to change behavior. Evidence: `lib/content-type.js:1-88`, `lib/decorate.js:38-49`, `lib/request.js:20-267`, [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6)
+- **internals: FIFO content-type cache, single getter read**: The shared cache of parsed content-types switched from LRU to FIFO (100 entries), and the port regex is now defined at module level. The parser `done` callback now uses `runInAsyncScope` instead of `AsyncResource.bind`. `getDecorator` on instance decorators now reads a getter once instead of twice, which only changes behavior for getters with side effects. Evidence: `lib/content-type.js:1-88`, `lib/request.js:20-267`, `lib/content-type-parser.js:140-234` (partly seen), `lib/decorate.js:38-49`, [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
 
 <details><summary>Change evidence (changelog, release notes, changed files, package.json)</summary>
 
@@ -188,28 +209,28 @@ flowchart LR
 - Target version published 24 days ago
 - **Release notes in range**: [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [v5.12.7](https://github.com/fastify/fastify/releases/tag/v5.12.7), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
 - **Related issue candidates**
-  - [#7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268) (open)
-  - [#7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231) (open)
-  - [#7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258) (open)
-  - [#7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208) (closed)
+  - [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268) (open)
+  - [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231) (open)
+  - [#​7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258) (open)
+  - [#​7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208) (closed)
 - diff excerpts 59,964 chars collected, 4 files omitted, 21 files given to the LLM (prompt budget)
 
 ### LLM interpretation
 
 #### Known issues
 
-- [#7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): Open report: os.networkInterfaces() can throw during startup address logging when the server binds to 0.0.0.0. Our server enables the logger (src/server.ts:1), so if it listens on 0.0.0.0 on an affected platform, startup could crash. This is unconfirmed, and the evidence does not show it was introduced in this range.
-- [#7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): Open report, said to affect 5.9.0 through 5.12.8: router-level errors such as FST\_ERR\_BAD\_URL and FST\_ERR\_MAX\_PARAM\_LENGTH skip hooks and setErrorHandler. This predates the range, so it is not a regression from this bump, but the onRequest hook in our auth plugin (src/plugins/auth.ts:1) would not run for those requests.
-- [#7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258): Open report that $ref in response schemas misbehaves on 5.12.8. It matters only if our routes use $ref in response schemas, which the usage evidence does not show.
+- [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): Open candidate: when the server binds to `0.0.0.0`, `logServerAddress()` calls `os.networkInterfaces()` without a guard, which can crash the process on some platforms. This matters if our server listens on `0.0.0.0`. The listen call is not in our usage snippets.
+- [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): Open candidate, reported for 5.9.0 through 5.12.8, so not introduced by this range: router-level errors such as `FST_ERR_BAD_URL` skip hooks and `setErrorHandler`, which would include our `onRequest` hook.
+- [#​7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258): Open candidate reported on 5.12.8 about `$ref` in response schemas. The body is truncated, so the defect is unconfirmed. It only matters if we use `$ref` in response schemas.
 
 #### Impact on our code
 
-- `src/server.ts:1`: This server is created with http2: true, so the HTTP/2 trailer fix applies to any route that calls reply.trailer(). Without trailers, that path is not exercised. The error status limit, the headers-sent guard and the propertyNames lowercasing apply to every route registered on this server. The default export's type changed only through FastifyInstance (addresses() and FastifyRouterOptions.compile), and the logger and http2 options used here are unaffected.
-- `src/plugins/auth.ts:1`: FastifyPluginAsync's declared signature is identical before and after. The difference comes from FastifyInstance, mainly addresses() now returning AddressInfo \| string. The decorateRequest and onRequest hook code shown here should keep compiling and running, unless the plugin calls addresses() or throws errors whose statusCode falls outside 400 to 599.
+- `src/plugins/auth.ts:1`: `FastifyPluginAsync` (FastifyPluginAsync) is flagged as changed only through referenced types (`FastifyInstance`, `HTTPMethods`). Its own signature text is identical. `decorateRequest` and the `onRequest` hook are not shown to change, so a TypeScript build is the check here. Routes in this plugin that throw errors with a `statusCode` outside 400-599 now respond with 500.
+- `src/server.ts:1`: `Fastify({logger: true, http2: true})` (default) runs the HTTP/2 path, so the trailer fix and GHSA-4mh8-r7rc-xpvc apply if any route uses `reply.trailer`. The snippet does not show trailers. The `default` export change comes from `FastifyRouterOptions` gaining an optional `compile` field, which is additive and does not affect this call.
 
 #### Recommendation
 
-Take the upgrade: it resolves GHSA-389g-gv7q-r4x8 and GHSA-4mh8-r7rc-xpvc, and the HTTP/2 trailer fix applies to us because the server runs with http2. Before merging, check three things in our code: headers schemas that use propertyNames with enum/const or $ref (validation results can change, and FSTSEC003 may appear), errors thrown with a statusCode outside 400 to 599 or code that relies on status when statusCode is also set, and any TypeScript use of app.addresses(). Then run the type check and the tests against the HTTP/2 s…
+Take the upgrade. It resolves GHSA-389g-gv7q-r4x8 and GHSA-4mh8-r7rc-xpvc, and GHSA-4mh8-r7rc-xpvc concerns the HTTP/2 mode we enable. The 5.12.8 notes also list a third advisory fix. Before merging, run the TypeScript build to confirm the plugin typings and any `addresses()` callers. Also search for errors thrown with a `statusCode` outside 400-599 and for `headers` schemas using `propertyNames`, since both now behave differently. If any route sends trailers over HTTP/2, exercise it once. The registry data lists no later versions.
 
 </details>
 
@@ -225,4 +246,4 @@ Take the upgrade: it resolves GHSA-389g-gv7q-r4x8 and GHSA-4mh8-r7rc-xpvc, and t
 
 </details>
 
-<sub>bumplens, model: claude, package-lock.json, 5454c6e..d9a0689, analyzed 2026-11-27 02:42 UTC</sub>
+<sub>bumplens, model: claude, package-lock.json, 5359fa8..88024ae, analyzed 2026-11-27 03:18 UTC</sub>

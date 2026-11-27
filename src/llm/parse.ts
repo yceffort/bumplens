@@ -6,6 +6,8 @@ export type ChangeKind = (typeof CHANGE_KINDS)[number]
 export interface LlmChange {
   kind: ChangeKind
   breaking: boolean
+  /** A short label shown without folding: the subject and what changed about it. */
+  title: string
   summary: string
   /** Evidence ids, every one known; at least one can establish the change (F, A, M, C, R in range). */
   refs: string[]
@@ -23,6 +25,9 @@ export interface LlmResult {
 const MAX_TEXT = 500
 /** Change summaries carry before, after and when; the prompt asks for at most 600 characters. */
 const MAX_SUMMARY = 900
+/** Shown in the table and the open change list; the prompt asks for 80 and 60 characters. */
+const MAX_HEADLINE = 200
+const MAX_TITLE = 100
 const MAX_ITEMS = 10
 const MAX_CHANGES = 12
 const CHANGE_REFS = new Set<EvidenceRef['kind']>([
@@ -55,8 +60,14 @@ function firstObject(text: string): string | null {
 }
 
 /** Cut long text and say so, so a clipped sentence never reads as complete. */
-const clip = (value: string) =>
-  value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT - 1)}…` : value
+const clip = (value: string, max = MAX_TEXT) =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value
+
+/** The given title, else the summary's first sentence: a reply without titles still lists its changes. */
+function titleOf(title: unknown, summary: string): string {
+  const given = typeof title === 'string' ? title.trim() : ''
+  return clip(given || (summary.split(/(?<=[.。])\s/)[0] as string), MAX_TITLE)
+}
 
 /**
  * Changes with their evidence checked: unknown ids are dropped, and a change left without any id
@@ -74,6 +85,7 @@ function changesOf(
     const {
       kind,
       breaking,
+      title,
       summary,
       refs: cited,
     } = item as Record<string, unknown>
@@ -105,10 +117,8 @@ function changesOf(
       out.push({
         kind: kind as ChangeKind,
         breaking: breaking === true,
-        summary:
-          summary.trim().length > MAX_SUMMARY
-            ? `${summary.trim().slice(0, MAX_SUMMARY - 1)}…`
-            : summary.trim(),
+        title: titleOf(title, summary.trim()),
+        summary: clip(summary.trim(), MAX_SUMMARY),
         refs: [...new Set(known)],
       })
   }
@@ -166,7 +176,7 @@ export function parseLlmResponse(
   return {
     result: {
       verdict: verdict as LlmResult['verdict'],
-      headline: clip(headline),
+      headline: clip(headline.trim(), MAX_HEADLINE),
       changes,
       knownIssues,
       impact,

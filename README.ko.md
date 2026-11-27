@@ -21,47 +21,68 @@ pnpm 12 저장소에서 axios를 1.16.0에서 1.21.1로 올린 PR에 bumplens가
 > [!WARNING]
 > **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 1개: 🟡 검토 필요 1. 분석하지 않은 변경 4개.
 >
-> - `axios` 1.16.0 → 1.21.1, 🟡 검토 필요: 사용 중인 `AxiosError` 선언 변경 외 3건 (결정론적 규칙). 보안 변화: 해소 20, 신규 0, 남음 0. 주요 변경: 헤더 기본값 인식 규칙 변경, NO\_PROXY와 프록시 TLS 처리 변경, 순환 params 거부와 폼 깊이 제한 같은 입력 검증 강화가 핵심이며, 우리 코드의 \`axios.create\`(baseURL만 지정….
+> - `axios` 1.16.0 → 1.21.1, 🟡 검토 필요: 사용 중인 `AxiosError` 선언 변경 외 3건 (결정론적 규칙). 보안 변화: 해소 20, 신규 0, 남음 0. 주요 변경: 헤더 defaults 판별 엄격화, 순환 params 거부, 프록시 TLS와 NO\_PROXY 매칭 변경.
 >
 > 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
 
 | 패키지 | 버전 | 구분 | 주요 변경 | 판정 | 사유 | 근거 수집 |
 |---|---|---|---|---|---|---|
-| `axios` | 1.16.0 → 1.21.1 | 직접, minor | 헤더 기본값 인식 규칙 변경, NO\_PROXY와 프록시 TLS 처리 변경, 순환 params 거부와 폼 깊이 제한 같은 입력 검증 강화가 핵심이며, 우리 코드의 \`axios.create\`(baseURL만 지정… | 🟡 검토 필요 | 쓰는 `AxiosError` 선언 변경 외 3건 | 모두 수집됨 |
+| `axios` | 1.16.0 → 1.21.1 | 직접, minor | 헤더 defaults 판별 엄격화, 순환 params 거부, 프록시 TLS와 NO\_PROXY 매칭 변경 | 🟡 검토 필요 | 쓰는 `AxiosError` 선언 변경 외 3건 | 모두 수집됨 |
 | `agent-base` | - → 6.0.2 | 전이, 추가 | - | - | - | - |
 | `debug` | - → 4.4.3 | 전이, 추가 | - | - | - | - |
 | `https-proxy-agent` | - → 5.0.1 | 전이, 추가 | - | - | - | - |
 | `ms` | - → 2.1.3 | 전이, 추가 | - | - | - | - |
 
+#### `axios` 1.16.0 → 1.21.1: 무엇이 바뀌었나
+
+- **⚠️ 깨질 수 있는 변경**
+  - 헤더 defaults: plain object와 `AxiosHeaders`만 기본값으로 인식
+  - params/form: 순환 참조는 `ERR_BAD_OPTION_VALUE`로 거부
+  - formDataToJSON: 중첩 깊이 초과 시 `AxiosError` throw
+  - HTTPS 프록시: CONNECT 터널에 origin TLS 옵션 적용
+  - NO\_PROXY: `0.0.0.0`과 CIDR, 끝 점 정규화로 매칭 확대
+- **동작 변경**
+  - AxiosError: `stack`에 `Caused by:` 추가, `cause` 비열거 _(우리 코드가 쓰는 API)_
+- **새 기능**
+  - transitional: zstd, `validateStatus`, Basic auth 옵션 추가
+  - HttpStatusCode: RFC 9110 별칭(`ContentTooLarge` 등) 추가 _(우리 코드가 쓰는 API)_
+  - 응답: `response.duration`(ms) 추가
+- **버그 수정**
+  - HTTP/2: GOAWAY 후 세션 재사용 중단, idle 타이머 정리
+  - fetch 어댑터: 암묵 `cache: 'default'` 제거, multipart 직접 구성
+- **내부 변경**
+  - 의존성: `follow-redirects`, `form-data` 하한 상향
+
 <details><summary><b>axios</b> 1.16.0 → 1.21.1: 🟡 검토 필요, 쓰는 <code>AxiosError</code> 선언 변경 외 3건</summary>
 
-#### 무엇이 바뀌었나 (1.16.0 → 1.21.1)
-
-**한 줄 요약**: 헤더 기본값 인식 규칙 변경, NO\_PROXY와 프록시 TLS 처리 변경, 순환 params 거부와 폼 깊이 제한 같은 입력 검증 강화가 핵심이며, 우리 코드의 \`axios.create\`(baseURL만 지정)와 AxiosError, isCancel 사용은 보이는 범위에서 런타임 영향이 없고 타입 선언 변경만 확인이 필요합니다.
+#### 변경 상세 (1.16.0 → 1.21.1)
 
 ##### ⚠️ 깨질 수 있는 변경
 
-- 1.21.0부터 공통 또는 메서드별 헤더 기본값으로는 일반 객체, null-prototype 맵, 호환되는 \`AxiosHeaders\` 인스턴스만 인식합니다. 이전에 기본값 맵으로 해석될 수 있던 \`Link\` 같은 리터럴 헤더는 이제 그대로 보존된다고 노트가 밝힙니다. 커스텀 클래스 인스턴스를 헤더 기본값으로 넘기던 코드는 일반 객체로 바꾸지 않으면 기본값이 적용되지 않을 수 있습니다. diff에서는 defaults와 Axios.js가 \`methodList\`를 새로 import하는 부분만 보이고 판정 로직 hunk는 잘렸습니다. _(동작 변경)_ 근거: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), `lib/defaults/index.js:7-13` (일부만 봄), `lib/core/Axios.js:6-11` (일부만 봄)
-- Node http 어댑터의 프록시 우회 판정에서 루프백 목록이 \`localhost\`에서 \`localhost\`와 \`0.0.0.0\`으로 넓어졌고, 호스트 끝 점 제거와 \`domainToASCII\` 정규화가 추가됐습니다(7개 hunk 중 1개만 표시). NO\_PROXY의 CIDR 항목이 무시되던 문제도 고쳐져, 프록시 환경변수를 쓰는 환경에서는 프록시를 타던 요청이 직접 연결로 바뀔 수 있습니다. \`https-proxy-agent\`가 새 의존성으로 추가되어 http 어댑터가 import하며, 노트에 따르면 HTTPS CONNECT 터널이 명시적 \`httpsAgent\` 또는 \`https.globalAgent\`의 TLS 옵션(커스텀 CA 등)을 적용합니다. _(동작 변경)_ 근거: `lib/helpers/shouldBypassProxy.js:1-14` (일부만 봄), `lib/adapters/http.js:3-9` (일부만 봄), `package.json dependencies.https-proxy-agent`, CHANGELOG.md 1.21.0, [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx)
-- 이전에는 없던 입력 검증이 추가됐습니다. 순환 참조가 있는 \`params\`는 \`ERR\_BAD\_OPTION\_VALUE\`로 거부되며(mergeConfig에 \`assertParamsAcyclic\` import 추가), \`formDataToJSON\`은 \`toFormData.js\`의 \`DEFAULT\_FORM\_DATA\_MAX\_DEPTH\`를 넘는 깊이에서 AxiosError를 던집니다(상수 값은 발췌에 없음). 노트에 따르면 희소 배열이나 인덱스가 아닌 숫자 키를 가진 폼 필드는 키 형태로 직렬화되어 전송 형식이 달라질 수 있으며, 해당 입력을 쓰는 경우에만 적용됩니다. _(동작 변경)_ 근거: CHANGELOG.md 1.21.0, `lib/core/mergeConfig.js:2-10` (일부만 봄), `lib/helpers/formDataToJSON.js:1-11` (일부만 봄), `lib/helpers/toFormData.js:4-8` (일부만 봄), [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3)
-- 1.18.1부터 \`AxiosError#cause\`가 열거 불가 속성이 되었고, 1.21.0부터는 감싼 에러의 스택이 \`error.stack\` 뒤에 \`Caused by:\`로 덧붙는다고 노트가 밝힙니다. 에러 객체를 스프레드하거나 키를 순회하는 로깅, 스택 문자열을 파싱하는 도구는 결과가 달라질 수 있습니다. AxiosError의 \`config\`, \`constructor\`, \`from\`, \`response\` 타입 선언도 바뀌었으나 구체 내용은 증거에 없고, diff 발췌는 \`REDACTED\` 상수를 export로 바꾼 부분만 보여줍니다. _(동작 변경, 우리 코드가 쓰는 API)_ 근거: [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `axios: AxiosError changed`, `lib/core/AxiosError.js:3-9` (일부만 봄)
+- **헤더 defaults: plain object와 `AxiosHeaders`만 기본값으로 인식**: 1.21.0부터 plain object, null-prototype map, 호환되는 `AxiosHeaders` 인스턴스만 공통 또는 메서드별 헤더 기본값으로 취급한다고 changelog와 릴리즈 노트가 밝힙니다. `Link` 같은 리터럴 헤더가 이제 보존된다고 적혀 있어, 이전에는 기본값 판별 과정에서 이런 헤더가 사라질 수 있었음을 시사합니다. 커스텀 클래스 인스턴스를 헤더 기본값으로 쓰는 코드는 plain map으로 바꿔야 합니다. _(동작 변경, 릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0)
+- **params/form: 순환 참조는 `ERR_BAD_OPTION_VALUE`로 거부**: 1.21.0부터 순환 참조가 있는 `params`는 `ERR_BAD_OPTION_VALUE`로 reject되며, diff에서 `mergeConfig`가 `assertParamsAcyclic`를 새로 import하는 것으로 검사가 새로 들어왔음을 확인할 수 있습니다. changelog는 희소 배열이나 인덱스가 아닌 숫자 키를 가진 form 필드가 keyed 형태로 직렬화되도록 바뀌었다고도 밝히지만 원문이 잘려 정확한 출력 형식은 확인할 수 없습니다. 해당 형태의 `params`나 form 데이터를 보내는 요청에만 적용됩니다. _(동작 변경)_ 근거: CHANGELOG.md 1.21.0, `lib/core/mergeConfig.js:2-10` (일부만 봄)
+- **formDataToJSON: 중첩 깊이 초과 시 `AxiosError` throw**: 이전 `formDataToJSON`에는 깊이 검사가 없었고, 이제 인덱스가 `DEFAULT_FORM_DATA_MAX_DEPTH`를 넘으면 `AxiosError`를 던집니다(한계값과 에러 코드는 잘린 diff에 보이지 않습니다). 1.16.1 노트는 같은 함수의 prototype pollution 방어 강화도 밝힙니다. `FormData`를 JSON으로 변환하는 경로에서 매우 깊게 중첩된 필드명을 쓸 때만 동작이 달라집니다. _(버그 수정)_ 근거: `lib/helpers/formDataToJSON.js:1-11` (일부만 봄), [v1.16.1](https://github.com/axios/axios/releases/tag/v1.16.1), [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3)
+- **HTTPS 프록시: CONNECT 터널에 origin TLS 옵션 적용**: Node HTTP 어댑터에서 HTTPS CONNECT 터널이 이제 명시한 `httpsAgent`의 TLS 옵션을, 없으면 `https.globalAgent`의 옵션을 origin 연결에 적용하며, changelog는 이것이 프로세스 전역 커스텀 CA 설정을 터널에서 유지하기 위한 변경이라고 밝힙니다. 이를 위해 `https-proxy-agent` `^5.0.1`이 의존성에 추가되었고 http 어댑터가 import합니다(27개 hunk 중 import 1개만 보입니다). 프록시를 거치는 Node 요청에서 TLS 검증 결과가 이전과 달라질 수 있습니다. _(동작 변경)_ 근거: CHANGELOG.md 1.21.0, `package.json dependencies.https-proxy-agent`, `lib/adapters/http.js:3-9` (일부만 봄)
+- **NO\_PROXY: `0.0.0.0`과 CIDR, 끝 점 정규화로 매칭 확대**: 프록시 우회 판정의 루프백 목록이 `localhost`에서 `localhost`, `0.0.0.0`으로 늘었고, 호스트명 끝의 `.`을 제거하는 함수와 `domainToASCII` 정규화가 추가되었습니다. 1.19.0 노트는 NO\_PROXY 매칭 수정을, GHSA-44g4-m2mj-wpvx는 CIDR 형식 항목이 무시되던 문제를 다루며, diff는 7개 hunk 중 1개만 보여 CIDR 처리 코드 자체는 확인할 수 없습니다. 환경변수로 프록시를 쓰는 Node 실행에서 이전에 프록시를 타던 요청이 직접 연결로 바뀔 수 있습니다. _(동작 변경)_ 근거: `lib/helpers/shouldBypassProxy.js:1-14` (일부만 봄), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx)
 
 ##### 동작 변경
 
-- 노트에 따르면 1.18.0에서 Node HTTP 어댑터에 리다이렉트 시 헤더 안전 처리가 추가됐으나, 본문이 잘려 어떤 헤더를 언제 제거하는지는 확인되지 않습니다. \`follow-redirects\` 하한이 \`^1.16.0\`에서 \`^1.16.2\`로 올라갔고, 1.21.1 노트는 공개된 CVE 수정 때문이라고 밝힙니다. Node에서 리다이렉트를 따라가는 요청에 해당합니다. 근거: [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), `package.json dependencies.follow-redirects`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
-- 새 \`createMultipartBody\`와 \`formDataToBlob\` 헬퍼가 추가되어 fetch 어댑터가 import합니다. 헬퍼에는 값의 줄바꿈을 CRLF로 정규화하고 이름의 CR, LF, 큰따옴표를 \`%0D\`, \`%0A\`, \`%22\`로 이스케이프하는 함수가 정의돼 있으며, 노트는 이를 어댑터 간 멀티파트 업로드와 크기 계산 정렬로 설명합니다. fetch 어댑터가 어떤 조건에서 이 경로를 쓰는지는 hunk가 잘려 확인되지 않습니다. 근거: `lib/core/createMultipartBody.js:1-7` (일부만 봄), `lib/adapters/fetch.js:3-9` (일부만 봄), `lib/helpers/formDataToBlob.js:1-10` (일부만 봄), CHANGELOG.md 1.21.0
+- **AxiosError: `stack`에 `Caused by:` 추가, `cause` 비열거**: 1.21.0부터 감싼 원래 에러의 stack이 `error.stack` 뒤에 `Caused by:`로 덧붙고, 1.18.1부터 `AxiosError#cause`가 non-enumerable이 되었다고 노트가 밝힙니다. API diff상 `AxiosError`의 `config`, `constructor`, `from`, `response` 선언이 바뀌었고, 코드 diff는 redaction 상수 `REDACTED`가 export로 바뀐 부분만 보여줍니다. stack 문자열을 파싱하거나 스프레드, `Object.keys`로 `cause`를 읽는 코드에서만 결과가 달라집니다. _(우리 코드가 쓰는 API)_ 근거: CHANGELOG.md 1.21.0, [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), `axios: AxiosError changed`, `lib/core/AxiosError.js:3-9` (일부만 봄)
 
 ##### 새 기능
 
-- \`transitional\`에 \`advertiseZstdAcceptEncoding: false\`, \`validateStatusUndefinedResolves: true\`, \`encodeBasicAuthUsername: false\` 기본값이 추가됐습니다. 노트상 1.17.0은 Node HTTP zstd 해제, 1.18.0은 validateStatus 의미 정리, 1.21.0은 XHR/Fetch의 유니코드 Basic 인증 사용자명 지원을 넣었고, Basic 인증은 기본값이 기존 동작을 유지한다고 명시돼 있습니다. 나머지 두 플래그도 기존 동작 유지 방향으로 보이나 이는 추정이며, zstd 응답 해제가 기본 활성인지는 발췌로 확인되지 않습니다. 근거: `lib/defaults/transitional.js:5-11`, [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), CHANGELOG.md 1.21.0
-- 응답 객체와 \`error.response\`에 어댑터 실행 시간을 밀리초로 담은 \`response.duration\`이 추가됐습니다. 인터셉터와 transform은 측정에서 빠지고, 스트림 응답은 스트림을 받을 수 있게 된 시점에 측정을 멈추며, 기존에 공급된 \`duration\` 값은 axios가 대체한다고 노트가 밝힙니다(본문 잘림). 1.21.0의 이 타이머가 Next.js 프리렌더링을 실패시킨 문제는 1.21.1에서 고쳐졌습니다. _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.21.0, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
+- **transitional: zstd, `validateStatus`, Basic auth 옵션 추가**: `transitional` 기본값에 `advertiseZstdAcceptEncoding: false`, `validateStatusUndefinedResolves: true`, `encodeBasicAuthUsername: false`가 추가되었습니다. 노트상 1.17.0은 Node HTTP zstd 해제를, 1.18.0은 `validateStatus` 설정 의미 개선을, 1.21.0은 XHR과 Fetch의 UTF-8 Basic auth 사용자명 지원을 넣었습니다. CHANGELOG.md 1.21.0는 `encodeBasicAuthUsername` 기본값이 기존 인증 동작을 유지한다고 명시하지만, 나머지 두 기본값이 이전 동작과 같은지는 잘린 노트로 확인되지 않습니다. 근거: `lib/defaults/transitional.js:5-11`, CHANGELOG.md 1.21.0, [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0)
+- **HttpStatusCode: RFC 9110 별칭(`ContentTooLarge` 등) 추가**: 1.20.0 노트는 Breaking Changes &amp; Deprecations 항목에서 `ContentTooLarge`(413) 등 RFC 9110 상태 코드 별칭 추가를 밝히고, API diff에서도 `HttpStatusCode` 선언이 바뀐 것으로 나옵니다. 노트가 잘려 기존 이름이 deprecated 되었는지 제거되었는지는 확인할 수 없고 코드 diff 근거는 없습니다. `HttpStatusCode` 열거형을 직접 쓰는 코드에서만 해당합니다. _(우리 코드가 쓰는 API)_ 근거: [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), `axios: create changed`
+- **응답: `response.duration`(ms) 추가**: 1.21.0부터 응답과 `error.response`에 어댑터 실행 시간이 `response.duration`(ms)으로 붙으며, 인터셉터와 transform 시간은 제외되고 스트림 응답은 스트림이 사용 가능해진 시점에 측정을 멈춥니다. 노트는 기존에 들어 있던 `duration` 값을 axios가 덮어쓴다고 밝히고(원문 잘림), 1.21.1은 이 타이머가 일으킨 Next.js prerender 실패를 수정했습니다. 응답 객체에 `duration`을 직접 넣던 커스텀 어댑터 등에서만 영향이 있습니다. _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
 
 ##### 버그 수정
 
-- API 비교상 \`create\`, \`default\`, \`isCancel\`의 타입 선언이 바뀌었지만 무엇이 바뀌었는지는 증거에 없습니다. 노트상 1.21.0은 응답 기본값 마커 타입을 공개해 선언 생성 시 \`TS2527\`을 해소했고, 1.21.1은 \`getAdapter\` 타입을 바로잡았습니다. 1.20.0은 RFC 9110 상태 코드 별칭(\`ContentTooLarge\`(413) 등)을 'Breaking Changes &amp; Deprecations' 항목으로 추가했으나 본문이 잘려 기존 이름 폐기 여부는 확인되지 않습니다. _(우리 코드가 쓰는 API)_ 근거: `axios: create changed`, `axios: default changed`, `axios: isCancel changed`, CHANGELOG.md 1.21.0, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0)
-- Node 전용 \`Http2Sessions\` 헬퍼가 새로 생겨 HTTP/2 세션 관리가 분리됐습니다. 노트에 따르면 GOAWAY 직후 세션을 재사용하지 않고, 드레이닝 중인 세션이 유휴 타이머를 걸어 프로세스 종료를 늦추던 문제가 고쳐졌습니다. HTTP/2 어댑터 경로를 쓰는 경우에만 해당하며, DNS lookup과 프록시 설정 우회, 세션 초기화 시 처리되지 않은 'error' 이벤트 취약점 수정과 같은 영역입니다. 근거: `lib/helpers/Http2Sessions.js:1-8` (일부만 봄), CHANGELOG.md 1.21.0, [GHSA-3pq3-5fj3-cg6v](https://osv.dev/vulnerability/GHSA-3pq3-5fj3-cg6v), [GHSA-542g-h47m-68v8](https://osv.dev/vulnerability/GHSA-542g-h47m-68v8)
-- fetch 어댑터가 암묵적으로 넣던 \`cache: 'default'\` 때문에 Cloudflare Workers 같은 런타임에서 요청이 거부되던 문제가 고쳐졌고, 호출자가 명시한 값은 유지됩니다. 응답 크기 초과 실패는 런타임 래퍼가 원인을 바꿔도 \`ERR\_BAD\_RESPONSE\`와 요청 문맥을 유지합니다. 타임아웃과 abort signal을 합치는 \`composeSignals\`도 재작성됐으나 hunk가 잘려 동작 차이는 확인되지 않습니다. 근거: CHANGELOG.md 1.21.0, `lib/helpers/composeSignals.js:3-5` (일부만 봄)
-- \`\_\_proto\_\_\`라는 이름의 헤더가 인스턴스 프로토타입을 바꾸지 않고 보존되며, \`has()\`, \`delete()\`, \`clear()\`의 함수 매처가 headers 인스턴스를 \`this\`로 받습니다. 숫자 문자열 인터셉터 ID로 제거하는 동작이 복구됐고, XHR은 지원 환경에서 XSRF 토큰을 Cookie Store로 비동기 조회하며 진행률 리스너를 완료, 실패, 타임아웃, 취소 시 제거합니다. 대소문자 무관 URL 스킴과 Base64 data URL 디코딩 수정, 설정 병합 성능 개선도 포함됩니다. 근거: CHANGELOG.md 1.21.0, `lib/core/AxiosHeaders.js:2-12` (일부만 봄), `lib/core/InterceptorManager.js:2-13` (일부만 봄), `lib/adapters/xhr.js:3-7` (일부만 봄), `lib/helpers/estimateDataURLDecodedBytes.js:1` (일부만 봄)
+- **HTTP/2: GOAWAY 후 세션 재사용 중단, idle 타이머 정리**: Node HTTP 어댑터의 HTTP/2 경로에서 GOAWAY를 받은 세션을 즉시 재사용하지 않고, draining 세션이 프로세스 종료를 늦추는 idle 타이머를 걸지 않도록 바뀌었다고 changelog가 밝힙니다. diff상 세션 관리가 새 Node 전용 helper로 분리되었으나 내용은 잘려 있습니다. HTTP/2를 사용하는 Node 요청에만 적용됩니다. 근거: CHANGELOG.md 1.21.0, `lib/helpers/Http2Sessions.js:1-8` (일부만 봄), [GHSA-3pq3-5fj3-cg6v](https://osv.dev/vulnerability/GHSA-3pq3-5fj3-cg6v), [GHSA-542g-h47m-68v8](https://osv.dev/vulnerability/GHSA-542g-h47m-68v8)
+- **fetch 어댑터: 암묵 `cache: 'default'` 제거, multipart 직접 구성**: Cloudflare Workers처럼 암묵적인 `cache: 'default'`를 거부하는 런타임에서 요청이 다시 동작하고, 호출자가 명시한 `cache`는 유지되며, 응답 크기 초과 에러는 `ERR_BAD_RESPONSE`와 요청 컨텍스트를 유지한다고 changelog가 밝힙니다. diff상 fetch 어댑터가 새 `createMultipartBody`를 import하고, 새 `formDataToBlob`에는 줄바꿈을 CRLF로 바꾸는 함수와 필드 이름의 `\r`, `\n`, `"`를 `%0D`, `%0A`, `%22`로 바꾸는 함수가 있습니다(적용 위치는 잘려 확인 불가). fetch 어댑터로 요청하거나 `FormData`를 보낼 때 적용됩니다. 근거: CHANGELOG.md 1.21.0, `lib/adapters/fetch.js:3-9` (일부만 봄), `lib/core/createMultipartBody.js:1-7` (일부만 봄), `lib/helpers/formDataToBlob.js:1-10` (일부만 봄)
+
+##### 내부 변경
+
+- **의존성: `follow-redirects`, `form-data` 하한 상향**: `follow-redirects`가 `^1.16.0`에서 `^1.16.2`로, `form-data`가 `^4.0.5`에서 `^4.0.6`으로 올라갔고 `https-proxy-agent` `^5.0.1`이 새로 추가되었습니다. 1.21.1 노트는 `follow-redirects` 상향이 공개된 CVE 수정 목적이라고, 1.19.0 노트는 form-data 보안 하한 상향이라고 밝힙니다. 설치 시 lockfile에 새 패키지와 버전이 반영됩니다. 근거: `package.json dependencies.follow-redirects`, `package.json dependencies.form-data`, `package.json dependencies.https-proxy-agent`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0)
 
 <details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>
 
@@ -71,16 +92,16 @@ pnpm 12 저장소에서 axios를 1.16.0에서 1.21.1로 올린 PR에 bumplens가
   - 1.21.0 🚀 New Features: UTF-8 Basic Authentication: Added \`transitional.encodeBasicAuthUsername: true\` to support Unicode usernames in XHR and Fetch requests. The option defaults to \`false\`, preserving existing authentication behavior; applications opting in should supply the original Unicode username and remove manual pr…
   - 1.21.0 🐛 Bug Fixes: Fetch Compatibility: Restored requests in runtimes such as Cloudflare Workers that reject the implicit \`cache: 'default'\`, while preserving explicit caller settings. Response-size failures now retain their original \`ERR\_BAD\_RESPONSE\` and request context when runtime wrappers replace the underlying …
   - 1.21.0 🐛 Bug Fixes: Runtime Consistency: Aligned encoded-byte size accounting, multipart uploads, proxy routing, same-origin resolution, parameter merging, and form serialization across adapters. Circular parameters now reject with \`ERR\_BAD\_OPTION\_VALUE\`, and sparse or non-index numeric form fields serialize as keyed …
-  - 1.21.0 🐛 Bug Fixes: Header Handling: Preserved headers named \`\_\_proto\_\_\` using safe casing without changing the \`AxiosHeaders\` instance prototype. Function matchers in \`has()\`, \`delete()\`, and \`clear()\` now receive the headers instance as \`this\`, matching their declared contract. (#11134, #11216)
-  - 1.21.0 🐛 Bug Fixes: URL and Data URL Parsing: Accepted case-insensitive supported URL schemes and Base64 markers, and corrected decoding of percent-encoded Base64 data URLs. Node data URL allocation estimates remain aligned with decoding so configured size limits apply before allocation. (#11138, #11163, #11294)
-  - 1.21.0 🐛 Bug Fixes: Error Diagnostics: Preserved short reconstructed request stacks and appended wrapped error stacks under \`Caused by:\` so tooling that reads only \`error.stack\` retains the original failure context. (#11132, #11142)
-  - 1.21.0 🐛 Bug Fixes: Interceptor Removal: Restored removal through canonical numeric-string interceptor IDs, including after registry compaction. (#11139)
-  - 1.21.0 🐛 Bug Fixes: Proxy TLS: HTTPS CONNECT tunnels now apply current origin TLS options from an explicit \`httpsAgent\`, or from \`https.globalAgent\` when no explicit agent is supplied. This preserves process-wide custom CA settings through proxy tunnels. (#11178)
-  - 1.21.0 🐛 Bug Fixes: XHR Lifecycle: Used asynchronous Cookie Store reads for XSRF tokens where supported, preserving cookie fallback, timeout accounting, and cancellation. Upload and download progress listeners are now removed on completion, failure, timeout, and cancellation. (#11166, #11225)
-  - 1.21.0 🐛 Bug Fixes: HTTP/2 Sessions: Stopped reusing sessions immediately after GOAWAY and prevented draining sessions from scheduling idle timers that could delay process exit. (#11210)
-  - 1.21.0 🐛 Bug Fixes: TypeScript Declarations: Exposed the response-default marker as a public type to resolve \`TS2527\` when consumers emit declarations involving unresolved response generics, covering both ESM and CommonJS. (#11125)
-  - 1.21.0 🔧 Maintenance &amp; Chores: Configuration Performance: Reduced request configuration merge overhead, particularly for requests with many headers, while preserving merge semantics and prototype-pollution guards. (#11208)
-  - 1.21.0 🔧 Maintenance &amp; Chores: Same-Origin Checks: Removed obsolete Internet Explorer detection without changing origin decisions in supported environments. (#11174)
+  - 1.21.0 🐛 Bug Fixes: Header Handling: Preserved headers named \`\_\_proto\_\_\` using safe casing without changing the \`AxiosHeaders\` instance prototype. Function matchers in \`has()\`, \`delete()\`, and \`clear()\` now receive the headers instance as \`this\`, matching their declared contract. (#​11134, #​11216)
+  - 1.21.0 🐛 Bug Fixes: URL and Data URL Parsing: Accepted case-insensitive supported URL schemes and Base64 markers, and corrected decoding of percent-encoded Base64 data URLs. Node data URL allocation estimates remain aligned with decoding so configured size limits apply before allocation. (#​11138, #​11163, #​11294)
+  - 1.21.0 🐛 Bug Fixes: Error Diagnostics: Preserved short reconstructed request stacks and appended wrapped error stacks under \`Caused by:\` so tooling that reads only \`error.stack\` retains the original failure context. (#​11132, #​11142)
+  - 1.21.0 🐛 Bug Fixes: Interceptor Removal: Restored removal through canonical numeric-string interceptor IDs, including after registry compaction. (#​11139)
+  - 1.21.0 🐛 Bug Fixes: Proxy TLS: HTTPS CONNECT tunnels now apply current origin TLS options from an explicit \`httpsAgent\`, or from \`https.globalAgent\` when no explicit agent is supplied. This preserves process-wide custom CA settings through proxy tunnels. (#​11178)
+  - 1.21.0 🐛 Bug Fixes: XHR Lifecycle: Used asynchronous Cookie Store reads for XSRF tokens where supported, preserving cookie fallback, timeout accounting, and cancellation. Upload and download progress listeners are now removed on completion, failure, timeout, and cancellation. (#​11166, #​11225)
+  - 1.21.0 🐛 Bug Fixes: HTTP/2 Sessions: Stopped reusing sessions immediately after GOAWAY and prevented draining sessions from scheduling idle timers that could delay process exit. (#​11210)
+  - 1.21.0 🐛 Bug Fixes: TypeScript Declarations: Exposed the response-default marker as a public type to resolve \`TS2527\` when consumers emit declarations involving unresolved response generics, covering both ESM and CommonJS. (#​11125)
+  - 1.21.0 🔧 Maintenance &amp; Chores: Configuration Performance: Reduced request configuration merge overhead, particularly for requests with many headers, while preserving merge semantics and prototype-pollution guards. (#​11208)
+  - 1.21.0 🔧 Maintenance &amp; Chores: Same-Origin Checks: Removed obsolete Internet Explorer detection without changing origin decisions in supported environments. (#​11174)
   - … 외 63개
 - **범위 안 릴리즈 노트**: [v1.16.1](https://github.com/axios/axios/releases/tag/v1.16.1), [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0) (본문 일부 잘림), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
 - **바뀐 코드 파일**
@@ -213,36 +234,33 @@ flowchart LR
 - 대상 버전 배포 후 17일
 - **범위 안 릴리즈 노트**: [v1.16.1](https://github.com/axios/axios/releases/tag/v1.16.1), [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
 - **관련 이슈 후보**
-  - [#11495 AxiosHeaders#toString() joins multi-value headers on one line, merging Set-Cookie values](https://github.com/axios/axios/issues/11495) (open)
-  - [#11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493) (open)
-  - [#11505 Fetch adapter times out after 1 ms when timeout exceeds 2^31-1 ms](https://github.com/axios/axios/issues/11505) (open)
-  - [#11450 maxRate transfers stall when the system clock moves backwards](https://github.com/axios/axios/issues/11450) (open)
-  - [#11460 Node HTTP multipart serializer does not normalize line endings in field names](https://github.com/axios/axios/issues/11460) (open)
-  - [#11494 Default transformRequest matches Content-Type media types case-sensitively](https://github.com/axios/axios/issues/11494) (open)
-  - [#11446 fetch adapter: stream responses without a body leave the abort listener and timeout timer behind](https://github.com/axios/axios/issues/11446) (open)
-  - [#11448 http adapter: a form-data request canceled while its length is computed is still sent](https://github.com/axios/axios/issues/11448) (open)
-  - [#11463 In-flight HTTP upload cancellation leaves an adapter-created Blob reader open](https://github.com/axios/axios/issues/11463) (open)
-  - [#11440 http adapter: req.setTimeout(0) via follow-redirects leaves a socket destroy listener that breaks other clients sharing http.globalAgent (socket hang up)](https://github.com/axios/axios/issues/11440) (open)
+  - [#​11495 AxiosHeaders#toString() joins multi-value headers on one line, merging Set-Cookie values](https://github.com/axios/axios/issues/11495) (open)
+  - [#​11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493) (open)
+  - [#​11505 Fetch adapter times out after 1 ms when timeout exceeds 2^31-1 ms](https://github.com/axios/axios/issues/11505) (open)
+  - [#​11450 maxRate transfers stall when the system clock moves backwards](https://github.com/axios/axios/issues/11450) (open)
+  - [#​11460 Node HTTP multipart serializer does not normalize line endings in field names](https://github.com/axios/axios/issues/11460) (open)
+  - [#​11494 Default transformRequest matches Content-Type media types case-sensitively](https://github.com/axios/axios/issues/11494) (open)
+  - [#​11446 fetch adapter: stream responses without a body leave the abort listener and timeout timer behind](https://github.com/axios/axios/issues/11446) (open)
+  - [#​11448 http adapter: a form-data request canceled while its length is computed is still sent](https://github.com/axios/axios/issues/11448) (open)
+  - [#​11463 In-flight HTTP upload cancellation leaves an adapter-created Blob reader open](https://github.com/axios/axios/issues/11463) (open)
+  - [#​11440 http adapter: req.setTimeout(0) via follow-redirects leaves a socket destroy listener that breaks other clients sharing http.globalAgent (socket hang up)](https://github.com/axios/axios/issues/11440) (open)
 - diff 발췌 59,963자 수집, 생략 0개 파일, LLM에는 19개 파일 전달 (프롬프트 예산)
 
 #### LLM 해석
 
 ##### 알려진 이슈
 
-- [#11505 Fetch adapter times out after 1 ms when timeout exceeds 2^31-1 ms](https://github.com/axios/axios/issues/11505): fetch 어댑터에서 2^31-1ms를 넘는 timeout이 1ms 만에 만료된다는 미해결 후보 이슈입니다. 이번 범위에서 \`composeSignals\`가 재작성돼(lib/helpers/composeSignals.js) 관련 가능성이 있으나 확인되지 않았고, fetch 어댑터를 쓰면서 큰 timeout을 설정했다면 src/retry.ts:1 재시도 로직이 즉시 실패를 반복할 수 있습니다.
-- [#11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493): fetch 어댑터가 \`withCredentials: false\`일 때 \`credentials: 'omit'\`을 보내 같은 출처 쿠키가 빠진다는 후보 이슈입니다. 브라우저에서 fetch 어댑터와 쿠키 인증을 함께 쓰는 경우에만 해당합니다.
-- [#11495 AxiosHeaders#toString() joins multi-value headers on one line, merging Set-Cookie values](https://github.com/axios/axios/issues/11495): \`AxiosHeaders#toString()\`이 다중 값 헤더를 한 줄로 합쳐 Set-Cookie 값이 섞인다는 후보 이슈입니다. 응답 헤더를 문자열로 직렬화해 전달하는 코드가 있다면 확인이 필요합니다.
-- [#11460 Node HTTP multipart serializer does not normalize line endings in field names](https://github.com/axios/axios/issues/11460): Node HTTP 멀티파트 직렬화가 필드 이름의 줄바꿈을 정규화하지 않는다는 후보 이슈로, 이번에 추가된 \`formDataToBlob\` 이스케이프(lib/helpers/formDataToBlob.js)와 어댑터별 처리 차이가 남아 있을 수 있음을 시사합니다.
-- [#11450 maxRate transfers stall when the system clock moves backwards](https://github.com/axios/axios/issues/11450): 시스템 시계가 뒤로 가면 \`maxRate\` 전송이 멈춘다는 후보 이슈로, \`maxRate\`를 쓰는 경우에만 관련됩니다.
+- [#​11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493): fetch 어댑터에서 `withCredentials: false`일 때 `credentials: 'omit'`이 전송되어 same-origin 쿠키가 빠진다는 미해결 이슈 후보입니다. snippet에는 어댑터 설정이 보이지 않아 해당 여부는 실행 환경에 달려 있으며, 확인된 결함은 아닙니다.
+- [#​11505 Fetch adapter times out after 1 ms when timeout exceeds 2^31-1 ms](https://github.com/axios/axios/issues/11505): fetch 어댑터에서 `timeout`이 2^31-1 ms를 넘으면 1 ms 만에 타임아웃된다는 이슈 후보입니다. snippet에는 `timeout` 설정이 없어 영향 가능성은 낮습니다.
 
 ##### 우리 코드 영향
 
-- `src/client.ts:1`: \`axios.create\`에 \`baseURL\`만 넘기고 헤더 기본값을 쓰지 않으므로 보이는 범위에서는 헤더 기본값 변경(CHANGELOG.md 1.21.0)의 영향이 없습니다. 다만 4행과 6\~8행이 발췌에 없어 실제 요청 옵션은 확인하지 못했고, Node에서 프록시 환경변수를 쓰면 프록시 경로 변경(lib/helpers/shouldBypassProxy.js, CHANGELOG.md 1.21.0)이 적용됩니다. \`create\`와 \`default\`의 타입 선언 변경(create, default)은 내용이 없으므로 타입체크로 확인해야 합니다.
-- `src/retry.ts:1`: \`isCancel\`(isCancel)과 AxiosError(AxiosError)의 타입 선언이 바뀌었으나 내용이 없어, \`isCancel(error)\`와 \`error.response.status\` 접근이 그대로 컴파일되는지 타입체크가 필요합니다. 런타임에서는 응답 없는 AxiosError를 재시도하므로, 새로 생긴 순환 \`params\`의 \`ERR\_BAD\_OPTION\_VALUE\`나 폼 깊이 초과 에러(CHANGELOG.md 1.21.0, lib/helpers/formDataToJSON.js)는 즉시 던져지지 않고 재시도 횟수만큼 반복된 뒤 던져집니다. \`status &lt; 500\` 분기 자체를 바꾸는 변경은 증거에 없습니다.
+- `src/client.ts:1`: `axios.create`에 `baseURL`만 넘기고 헤더 기본값을 주지 않으므로 CHANGELOG.md 1.21.0 헤더 defaults 변경은 해당하지 않습니다. create, default로 `create`와 default export 선언이, AxiosError로 `AxiosError` 선언이 바뀌었으나 evidence에는 `instanceof AxiosError` 판정 자체가 바뀐다는 근거가 없습니다. Node에서 프록시 환경변수나 `NO_PROXY`를 쓰는 배포라면 `api` 인스턴스 요청의 프록시 경유 여부와 TLS 검증이 바뀔 수 있습니다.
+- `src/retry.ts:1`: 재시도 로직이 `isCancel(error)`와 `error instanceof AxiosError && error.response && error.response.status < 500`에 의존합니다. isCancel, AxiosError로 `isCancel`과 `AxiosError.response` 선언이 바뀌었으므로 타입 좁히기와 `status` 접근이 그대로 컴파일되는지 타입체크가 필요합니다. 런타임에서 `isCancel` 판정이나 `status` 의미가 바뀌었다는 근거는 evidence에 없고, `error.response.duration` 추가는 이 코드에 영향이 없습니다.
 
 ##### 권장 조치
 
-1.21.1로 올리되, 머지 전에 타입체크와 src/client.ts:1, src/retry.ts:1 경로 테스트를 실행해 AxiosError, create, default, isCancel 타입 변경이 컴파일에 영향이 없는지 확인하시기 바랍니다. Node에서 HTTP\_PROXY, HTTPS\_PROXY, NO\_PROXY를 쓰는 배포 환경이라면 프록시를 거치던 요청이 직접 연결로 바뀌지 않는지와 커스텀 CA가 터널에 적용되는지를 스테이징에서 확인하시고, 코드베이스 다른 곳에서 커스텀 클래스 인스턴스를 헤더 기본값으로 쓰지 않는지도 검색해 주십시오. 레지스트리상 1.21.1 이후 버전이 없어 다른 재지정 대상은 없습니다.
+업그레이드를 진행하되 머지 전에 타입체크를 실행해 `AxiosError`, `isCancel`, `create` 선언 변경 후에도 src/client.ts:1, src/retry.ts:1가 그대로 컴파일되는지 확인하십시오. Node 배포 환경에서 프록시 환경변수나 `NO_PROXY`를 쓴다면 `api` 요청의 프록시 경유와 TLS 검증을 스테이징에서 한 번 확인하십시오. src/retry.ts:1 재시도 경로(취소는 즉시 throw, 4xx는 재시도 없음)에 테스트가 있다면 함께 실행하십시오.
 
 </details>
 
@@ -258,7 +276,7 @@ flowchart LR
 
 </details>
 
-<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, 분석 2026-11-27 02:21 UTC</sub>
+<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, 분석 2026-11-27 03:18 UTC</sub>
 
 <!-- markdownlint-enable MD024 MD033 -->
 
@@ -279,11 +297,12 @@ LLM의 주 임무는 두 버전 사이에 무엇이 바뀌었는지를 이전 �
 ## 댓글 읽는 법
 
 1. **요약 상자**(GitHub 경고 상자): 전체 결과, 판정별 개수, 그리고 안전이 아닌 패키지마다 가장 강한 사유와 그 출처(결정론적 규칙, LLM, 수집 실패), 보안 변화(해소, 신규, 남는 취약점 수).
-2. **표**: 패키지마다 주요 변경, 판정, 주된 사유, 수집하지 못한 근거.
-3. **패키지별 상세**(접힘): 맨 앞에 **무엇이 바뀌었나**. LLM 변경 목록과 항목마다 근거(파일은 본 줄 범위와 일부만 봤는지, export는 우리 코드가 쓰는지, `package.json` 필드, CHANGELOG 버전, 릴리즈 노트)를 보여 주고, 그 아래 접힌 절에 수집한 근거 자체(범위 안 CHANGELOG 항목, 릴리즈 노트, 크기순으로 바뀐 코드 파일, 종류별 그 밖의 파일 수, `package.json` 변경)를 둡니다. LLM이 없거나, 실패하거나, 근거 검증을 통과한 변경이 없으면 수집한 근거를 대신 보여 줍니다. 빈 목록은 변경이 없다는 뜻이 아닙니다. 그다음 세 축(변경 내용, 알려진 이슈, 우리 코드)에서 판정 근거와 수집한 범위를 나눈 표, 그리고 **확인할 것**. 바뀐 사용 중 export의 전후 선언, 그 export를 쓰는 곳의 링크(Action에서는 분석한 커밋의 고정 링크), 새로 생기거나 남는 취약점과 심각도 분포, deprecated, 수집 실패를 보여 줍니다. 목록보다 그림이 나을 때만 Mermaid 다이어그램이 붙습니다. 전이 의존성이면 우리 importer부터 그 패키지까지의 lockfile 경로(텍스트로도 항상 씀)를, 직접 의존성이면 바뀐 export를 우리 파일 중 어디서 import하는지(파일 2개 이상일 때만)를 그립니다. 그 뒤에 수집된 사실과 LLM 해석이 이어집니다.
-4. **이 리포트 읽는 법**(접힘, 맨 아래): 판정 단계의 뜻, 하한과 LLM의 결합 방식, "수집됨", "참조 지점", "이슈 후보"가 뜻하는 것과 뜻하지 않는 것.
+2. **표**: 패키지마다 주요 변경(LLM이 쓴 80자 안팎의 요약, 자르지 않음), 판정, 주된 사유, 수집하지 못한 근거.
+3. **무엇이 바뀌었나**(펼쳐 둠): 패키지마다 변경 제목을 깨질 수 있는 변경, 동작 변경, 새 기능, 버그 수정, 내부 변경으로 묶어 보여 줍니다. 우리 코드가 쓰는 API에 걸린 변경은 따로 표시합니다. LLM 변경이 없으면 범위 안 CHANGELOG 항목을 보여 줍니다.
+4. **패키지별 상세**(접힘): 맨 앞에 **변경 상세**. 변경마다 이전 동작, 이후 동작, 적용 조건과 근거(파일은 본 줄 범위와 일부만 봤는지, export는 우리 코드가 쓰는지, `package.json` 필드, CHANGELOG 버전, 릴리즈 노트)를 보여 주고, 그 아래 접힌 절에 수집한 근거 자체(범위 안 CHANGELOG 항목, 릴리즈 노트, 크기순으로 바뀐 코드 파일, 종류별 그 밖의 파일 수, `package.json` 변경)를 둡니다. LLM이 없거나, 실패하거나, 근거 검증을 통과한 변경이 없으면 수집한 근거를 대신 보여 줍니다. 빈 목록은 변경이 없다는 뜻이 아닙니다. 그다음 세 축(변경 내용, 알려진 이슈, 우리 코드)에서 판정 근거와 수집한 범위를 나눈 표, 그리고 **확인할 것**. 바뀐 사용 중 export의 전후 선언, 그 export를 쓰는 곳의 링크(Action에서는 분석한 커밋의 고정 링크), 새로 생기거나 남는 취약점과 심각도 분포, deprecated, 수집 실패를 보여 줍니다. 목록보다 그림이 나을 때만 Mermaid 다이어그램이 붙습니다. 전이 의존성이면 우리 importer부터 그 패키지까지의 lockfile 경로(텍스트로도 항상 씀)를, 직접 의존성이면 바뀐 export를 우리 파일 중 어디서 import하는지(파일 2개 이상일 때만)를 그립니다. 그 뒤에 수집된 사실과 LLM 해석이 이어집니다.
+5. **이 리포트 읽는 법**(접힘, 맨 아래): 판정 단계의 뜻, 하한과 LLM의 결합 방식, "수집됨", "참조 지점", "이슈 후보"가 뜻하는 것과 뜻하지 않는 것.
 
-다이어그램은 github.com(Mermaid 12.3.0)이 그리는 flowchart 문법만 씁니다. 사내 GHES에서 코드로 보이면 `diagrams: false`로 끄세요. 댓글이 예산을 넘으면 요약 상자와 표는 남기고, 패키지 상세는 무엇이 바뀌었나, 세 축 표, 확인할 것만 남긴 축약형으로 먼저 줄인 뒤에야 생략합니다.
+다이어그램은 github.com(Mermaid 12.3.0)이 그리는 flowchart 문법만 씁니다. 사내 GHES에서 코드로 보이면 `diagrams: false`로 끄세요. 댓글이 예산을 넘으면 요약 상자, 표, 변경 제목 목록(가장 빠듯할 때는 패키지마다 5개까지)은 남기고, 패키지 상세는 변경 상세, 세 축 표, 확인할 것만 남긴 축약형으로 먼저 줄인 뒤에야 생략합니다.
 
 ## 지원하는 패키지 매니저
 
