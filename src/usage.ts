@@ -637,8 +637,8 @@ function scanFile(
       step = step.expression
     )
       if (ts.isCallExpression(step) || ts.isNewExpression(step))
-        chain.unshift(step)
-    for (const call of chain)
+        chain.push(step)
+    for (const call of chain.reverse())
       for (const arg of call.arguments ?? []) {
         const value = unwrapValue(arg)
         if (ts.isObjectLiteralExpression(value))
