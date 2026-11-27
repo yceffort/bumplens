@@ -366,6 +366,7 @@ node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 | `--max-packages <n>` | `20` | Analyze at most n bumps; the rest are listed |
 | `--llm-base-url`, `--llm-model` | | OpenAI-compatible endpoint |
 | `--llm-command <cmd>` | | Command backend |
+| `--llm-cache <dir>` | | Keep LLM answers in dir and reuse one when the same model gets the same prompt again |
 | `--no-osv`, `--no-github` | | Skip OSV or upstream GitHub lookups |
 | `--no-diagrams` | | Leave Mermaid diagrams out of the markdown report |
 
@@ -404,7 +405,7 @@ jobs:
           language: en
 ```
 
-Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `language`, `max-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Output: `report-path` (the full JSON report, useful with `actions/upload-artifact`).
+Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Output: `report-path` (the full JSON report, useful with `actions/upload-artifact`).
 
 - **GitHub Enterprise Server**: GitHub Connect only brings public github.com actions to GHES, and this repository is private. Mirror it into your GHES instance with its tags (an authenticated `git push --mirror`; `actions-sync` only fetches public repositories) and use `<your-org>/bumplens@v0`. In the mirror's Settings, under Actions, allow access from repositories in your organization (Access: accessible from repositories owned by the organization), or other repositories cannot use it. `dist/` is committed, so the mirror needs nothing else. The comment goes to `GITHUB_API_URL` with `github-token`; upstream lookups go to api.github.com with `upstream-github-token`, because a GHES token does not work on github.com. The runner needs version 2.327.1 or later for the `node24` runtime, and network access to your npm registry, api.osv.dev and api.github.com.
 - **Dependabot**: workflows triggered by Dependabot only see Dependabot secrets. Add the LLM key under Dependabot secrets and keep `pull-requests: write` in `permissions`.
@@ -412,6 +413,20 @@ Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, 
 - **npm registry**: npm runs in an empty directory, so a `.npmrc` changed by the pull request is not read. Configure the registry on the runner (for example `actions/setup-node` with `registry-url`) or with the `npm-registry` input.
 
 The comment is updated in place on every run. bumplens only edits comments written by a bot that start with `<!-- bumplens -->`, and skips posting if the pull request head moved while it was running.
+
+**Reusing LLM answers.** Every run analyzes the pull request again, and an LLM can answer the same evidence differently, so the verdict and checks can change on a push that changed nothing the analysis reads. With `llm-cache`, bumplens keeps each answer that parsed under a hash of the model and the prompt, and reuses it when the same prompt comes again. Anything that changes the prompt asks again: the lockfile, the code that uses the package, an advisory or an upstream issue that appeared, the target version's age in days (so at least once a day). Keep the directory between runs with `actions/cache`, before the bumplens step:
+
+```yaml
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/bumplens-cache
+          key: bumplens-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          restore-keys: bumplens-${{ github.event.pull_request.number }}-
+      - uses: yceffort/bumplens@v0
+        with:
+          llm-cache: ${{ runner.temp }}/bumplens-cache
+          # and the LLM inputs as above
+```
 
 ## Limits
 
