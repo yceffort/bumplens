@@ -1232,8 +1232,9 @@ function changesSection(
       ...(ours ? [m.ourApi] : []),
       ...(notesOnly ? [m.notesOnly] : []),
     ]
-    const basis =
-      cited.length > 0 ? ` ${m.evidence}: ${cited.map(citeRef).join(', ')}` : ''
+    // The same export changed under import and require reads the same; cite it once.
+    const shown = [...new Set(cited.map(citeRef))]
+    const basis = shown.length > 0 ? ` ${m.evidence}: ${shown.join(', ')}` : ''
     return `- ${prose(c.summary, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
   }
   const breaking = changes.filter((c) => c.breaking)

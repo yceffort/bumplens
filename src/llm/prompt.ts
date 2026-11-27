@@ -204,7 +204,12 @@ export function buildPrompt(
         : {}),
     },
     manifestChanges: e.manifest.map((m) => {
-      const field = m.key ? `${m.field}.${m.key}` : m.field
+      // Subpath keys of exports start with a dot; brackets keep them readable.
+      const field = !m.key
+        ? m.field
+        : m.key.startsWith('.')
+          ? `${m.field}["${m.key}"]`
+          : `${m.field}.${m.key}`
       return {
         id: ref('M', {
           kind: 'manifest',
