@@ -361,10 +361,12 @@ function scanFile(
   // `const plugin: FastifyPluginAsync`) are followed, so calls on them are seen. Their member names
   // are not package exports and never count as used names.
   const derived = new Map<ts.Symbol, PendingSite>()
+  // A binding assigned again (`client = other`) may hold anything by the time it is called: calls on
+  // it are not followed. Its member names still count as used, the cautious side for the floor.
   const tracked = (node: ts.Node): PendingSite | undefined => {
     if (!ts.isIdentifier(node)) return undefined
     const symbol = checker.getSymbolAtLocation(node)
-    return symbol
+    return symbol && !reassigned.has(symbol)
       ? (binding.get(symbol) ?? owner.get(symbol) ?? derived.get(symbol))
       : undefined
   }
@@ -425,8 +427,11 @@ function scanFile(
         markTargets(ts.isSpreadElement(element) ? element.expression : element)
     } else if (ts.isObjectLiteralExpression(target)) {
       for (const prop of target.properties) {
-        if (ts.isShorthandPropertyAssignment(prop)) markTargets(prop.name)
-        else if (ts.isPropertyAssignment(prop)) markTargets(prop.initializer)
+        if (ts.isShorthandPropertyAssignment(prop)) {
+          // `({app} = other)` and `({app = x} = other)` assign the variable, not the property.
+          const symbol = checker.getShorthandAssignmentValueSymbol(prop)
+          if (symbol) reassigned.add(symbol)
+        } else if (ts.isPropertyAssignment(prop)) markTargets(prop.initializer)
         else if (ts.isSpreadAssignment(prop)) markTargets(prop.expression)
       }
     } else if (
@@ -448,6 +453,11 @@ function scanFile(
         node.operator === ts.SyntaxKind.MinusMinusToken)
     )
       markTargets(node.operand)
+    else if (
+      (ts.isForOfStatement(node) || ts.isForInStatement(node)) &&
+      !ts.isVariableDeclarationList(node.initializer)
+    )
+      markTargets(node.initializer)
     ts.forEachChild(node, findAssignments)
   }
   if (binding.size > 0) findAssignments(source)
@@ -473,7 +483,19 @@ function scanFile(
     return true
   }
   /** The function a callback argument is: written inline, or named and declared in this file. */
-  const functionOf = (node: ts.Node): ts.SignatureDeclaration | undefined => {
+  const unwrapValue = (node: ts.Node): ts.Node =>
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node)
+      ? unwrapValue(node.expression)
+      : node
+  const functionOf = (
+    written: ts.Node,
+  ): ts.SignatureDeclaration | undefined => {
+    // `handler as Handler`, `(handler)`, `handler satisfies Handler` are still the handler.
+    const node = unwrapValue(written)
     if (
       ts.isArrowFunction(node) ||
       ts.isFunctionExpression(node) ||
@@ -489,13 +511,11 @@ function scanFile(
     const declaration = symbol?.valueDeclaration
     if (!symbol || !declaration || reassigned.has(symbol)) return undefined
     if (ts.isFunctionDeclaration(declaration)) return declaration
-    if (
-      ts.isVariableDeclaration(declaration) &&
-      declaration.initializer &&
-      (ts.isArrowFunction(declaration.initializer) ||
-        ts.isFunctionExpression(declaration.initializer))
-    )
-      return declaration.initializer
+    if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+      const value = unwrapValue(declaration.initializer)
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+        return value
+    }
     return undefined
   }
   const followParams = (node: ts.Node, site: PendingSite): boolean => {
@@ -565,17 +585,15 @@ function scanFile(
     const calls = (site.calls ??= [])
     if (calls.length >= MAX_CALLS) return
     const written = node.getText(source).replace(/\s+/g, ' ')
-    const options: string[] = []
+    // Enough keys to show, then no more looking: an object can have thousands.
+    const options = new Set<string>()
     for (const arg of node.arguments ?? []) {
       if (!ts.isObjectLiteralExpression(arg)) continue
       for (const prop of arg.properties) {
+        if (options.size >= MAX_OPTIONS) break
         const name = prop.name
-        if (
-          name &&
-          (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) &&
-          !options.includes(name.text)
-        )
-          options.push(name.text)
+        if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)))
+          options.add(name.text)
       }
     }
     calls.push({
@@ -584,7 +602,7 @@ function scanFile(
         written.length > CALL_TEXT
           ? `${written.slice(0, CALL_TEXT - 1)}…`
           : written,
-      options: options.slice(0, MAX_OPTIONS),
+      options: [...options],
     })
   }
   if (binding.size > 0) {

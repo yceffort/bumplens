@@ -273,6 +273,36 @@ describe('scanUsage follows values that come from the package', () => {
       'app.notFromPackage()',
       '',
     ].join('\n'),
+    'src/reassign2.ts': [
+      "import Fastify from 'fastify'",
+      'let a = Fastify();',
+      '({a} = other);',
+      'a.viaShorthand()',
+      'let b = Fastify();',
+      '({b = fallback} = other);',
+      'b.viaDefault()',
+      'let c = Fastify();',
+      'for (c of others) c.viaLoop()',
+      '',
+    ].join('\n'),
+    'src/wrapped.ts': [
+      "import Fastify from 'fastify'",
+      'const app = Fastify()',
+      'const h = (async (request, reply) => {',
+      '  reply.code(1)',
+      '}) as any',
+      'function named(request, reply) {',
+      "  reply.header('a', 'b')",
+      '}',
+      "app.get('/', h as any)",
+      "app.get('/2', (named) satisfies any)",
+      '',
+    ].join('\n'),
+    'src/many.ts': [
+      "import Fastify from 'fastify'",
+      `Fastify({${Array.from({length: 20_000}, (_, i) => `k${i}: ${i}`).join(', ')}})`,
+      '',
+    ].join('\n'),
     'src/chain.ts': [
       "import Fastify from 'fastify'",
       "Fastify()['get']('/a');",
@@ -295,7 +325,8 @@ describe('scanUsage follows values that come from the package', () => {
     'src/long.ts': [
       "import Fastify from 'fastify'",
       'Fastify()',
-      `unrelated${'.next()'.repeat(800)}`,
+      // Deep enough to show a chain is walked once, well inside the stack of a test worker.
+      `unrelated${'.next()'.repeat(300)}`,
       '',
     ].join('\n'),
     'src/client.ts': [
@@ -415,5 +446,52 @@ describe('scanUsage follows values that come from the package', () => {
       allImporters: ['.'],
     })
     expect(usage.status).toBe('failed')
+  })
+
+  it('stops following variables assigned through shorthand destructuring or a loop', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/reassign2.ts')!
+    expect(site.calls?.map((c) => c.text)).toEqual([
+      'Fastify()',
+      'Fastify()',
+      'Fastify()',
+    ])
+  })
+
+  it('follows callbacks behind type assertions, satisfies and parentheses', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/wrapped.ts')!
+    expect(site.calls?.map((c) => c.text.split('(')[0])).toEqual([
+      'Fastify',
+      'reply.code',
+      'reply.header',
+      'app.get',
+      'app.get',
+    ])
+  })
+
+  it('keeps the first option keys of a huge object and stops there', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/many.ts')!
+    expect(site.calls?.[0]?.options).toEqual(
+      Array.from({length: 12}, (_, i) => `k${i}`),
+    )
+  })
+
+  it('does not follow a require binding assigned again', async () => {
+    const dir2 = mkdtempSync(join(tmpdir(), 'bumplens-usage-req-'))
+    writeFileSync(
+      join(dir2, 'a.cjs'),
+      "let client = require('fastify')\nclient = other\nclient.get()\n",
+    )
+    await runOk('git', ['init', '-q'], {cwd: dir2})
+    await runOk('git', ['add', '.'], {cwd: dir2})
+    const usage = await scanUsage({
+      cwd: dir2,
+      importNames: ['fastify'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites[0]?.calls).toEqual([])
   })
 })
