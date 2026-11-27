@@ -123,9 +123,10 @@ function codeSafe(value: string): string {
       .replace(/`/g, "'")
       .replace(/\s+/g, ' ')
       .trim()
-      // A table ends a cell at a pipe unless an odd run of backslashes comes before it, even inside
-      // a code span: double the run the value has, then escape the pipe.
-      .replace(/(\\*)\|/g, (_, run: string) => `${run}${run}\\|`)
+      // GitHub (cmark-gfm) reads a pipe after any backslash as escaped, inside a code span too, and
+      // drops one backslash: one more before each pipe keeps the cell and shows the value as written.
+      // micromark ends the cell after an even run instead; the comment is rendered by GitHub.
+      .replace(/\|/g, '\\|')
   )
 }
 
@@ -1317,7 +1318,8 @@ function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
   if (p.llm && p.llm.changes.length > 0)
     return prose(p.llm.headline, p.refs, table)
   const first = p.evidence.changelog.entries[0]
-  if (first) return escapeText(clip(first.text, 100))
+  // Whole as well: an entry is at most 300 characters, and the comment budget bounds the table.
+  if (first) return escapeText(first.text)
   const {files} = codeFiles(p)
   return files.length > 0 ? m.codeFilesChanged(files.length) : '-'
 }

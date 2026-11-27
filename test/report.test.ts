@@ -1893,7 +1893,7 @@ describe('what changed', () => {
     expect(md).not.toContain('```')
   })
 
-  it('keeps a backslash before a pipe from ending the table cell inside a code span', () => {
+  it('escapes each pipe in a table code span once, which GitHub reads back as written', () => {
     const p = pkg('axios', 'review', {
       refs,
       llm: {
@@ -1912,12 +1912,11 @@ describe('what changed', () => {
     const row = renderMarkdown(report([p]))
       .split('\n')
       .find((l) => l.startsWith('| `axios`'))
-    // Odd runs of backslashes before each pipe: the table parser reads every pipe as escaped.
-    expect(row).toContain(
-      '`a\\\\\\|https://evil.example/y` and `b\\\\\\\\\\|c`',
-    )
-    // A cell ends at a pipe after an even run of backslashes: seven columns, eight such pipes.
-    expect((row ?? '').match(/(?<!\\)(?:\\\\)*\|/g)).toHaveLength(8)
+    // Checked with the GitHub markdown API: in a cell, a code span with two backslashes before a pipe
+    // shows one and three show two, and neither ends the cell.
+    expect(row).toContain('`a\\\\|https://evil.example/y` and `b\\\\\\|c`')
+    // Pipes with no backslash before them end cells: seven columns, eight pipes.
+    expect((row ?? '').match(/(?<!\\)\|/g)).toHaveLength(8)
   })
 
   it('escapes evidence labels together with the text around them, so they cannot complete a link', () => {
