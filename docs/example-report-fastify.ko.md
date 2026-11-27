@@ -209,20 +209,20 @@ flowchart LR
 - 대상 버전 배포 후 24일
 - **범위 안 릴리즈 노트**: [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [v5.12.7](https://github.com/fastify/fastify/releases/tag/v5.12.7), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
 - **관련 이슈 후보**
-  - [#7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268) (open)
-  - [#7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231) (open)
-  - [#7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258) (open)
-  - [#7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208) (closed)
+  - [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268) (open)
+  - [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231) (open)
+  - [#​7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258) (open)
+  - [#​7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208) (closed)
 - diff 발췌 59,964자 수집, 생략 4개 파일, LLM에는 21개 파일 전달 (프롬프트 예산)
 
 ### LLM 해석
 
 #### 알려진 이슈
 
-- [#7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): 열린 이슈 후보로, `0.0.0.0`에 listen할 때 주소 로깅 과정의 `os.networkInterfaces()` 호출이 예외를 던져 프로세스가 종료될 수 있다는 보고입니다. 우리 코드의 listen 주소는 증거에 없어 해당 여부를 확인하지 못했고, 어느 버전부터인지도 본문 일부로는 알 수 없습니다. `logger: true`를 쓰므로 주소 로깅 경로를 탈 가능성이 있습니다(추정).
-- [#7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): router 수준 에러(`FST_ERR_MAX_PARAM_LENGTH`, `FST_ERR_BAD_URL`)가 hook, `setErrorHandler`, 요청 로깅을 거치지 않는다는 열린 이슈 후보입니다. 본문상 5.9.0부터 5.12.6에도 있던 동작이라 5.12.4에도 해당하며, 이번 업그레이드로 새로 생긴 문제는 아닌 것으로 보입니다.
-- [#7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258): 5.12.8에서 response 스키마의 `$ref`가 기대대로 동작하지 않는다는 열린 이슈 후보입니다. 회귀 여부와 재현 조건은 본문 일부로 판단할 수 없고, 우리 코드가 response 스키마에 `$ref`를 쓰는지도 증거에 없습니다.
-- [#7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208): prefix 아래 `/`의 명시적 HEAD 라우트가 `prefixTrailingSlash`를 무시한다는 이슈로 이미 닫혔습니다. 수정 버전은 증거에 없으며 우리 사용처와의 관련도 확인되지 않습니다.
+- [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): 열린 이슈 후보로, `0.0.0.0`에 listen할 때 주소 로깅 과정의 `os.networkInterfaces()` 호출이 예외를 던져 프로세스가 종료될 수 있다는 보고입니다. 우리 코드의 listen 주소는 증거에 없어 해당 여부를 확인하지 못했고, 어느 버전부터인지도 본문 일부로는 알 수 없습니다. `logger: true`를 쓰므로 주소 로깅 경로를 탈 가능성이 있습니다(추정).
+- [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): router 수준 에러(`FST_ERR_MAX_PARAM_LENGTH`, `FST_ERR_BAD_URL`)가 hook, `setErrorHandler`, 요청 로깅을 거치지 않는다는 열린 이슈 후보입니다. 본문상 5.9.0부터 5.12.6에도 있던 동작이라 5.12.4에도 해당하며, 이번 업그레이드로 새로 생긴 문제는 아닌 것으로 보입니다.
+- [#​7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258): 5.12.8에서 response 스키마의 `$ref`가 기대대로 동작하지 않는다는 열린 이슈 후보입니다. 회귀 여부와 재현 조건은 본문 일부로 판단할 수 없고, 우리 코드가 response 스키마에 `$ref`를 쓰는지도 증거에 없습니다.
+- [#​7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208): prefix 아래 `/`의 명시적 HEAD 라우트가 `prefixTrailingSlash`를 무시한다는 이슈로 이미 닫혔습니다. 수정 버전은 증거에 없으며 우리 사용처와의 관련도 확인되지 않습니다.
 
 #### 우리 코드 영향
 

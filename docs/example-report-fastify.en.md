@@ -209,19 +209,19 @@ flowchart LR
 - Target version published 24 days ago
 - **Release notes in range**: [v5.12.5](https://github.com/fastify/fastify/releases/tag/v5.12.5), [v5.12.6](https://github.com/fastify/fastify/releases/tag/v5.12.6), [v5.12.7](https://github.com/fastify/fastify/releases/tag/v5.12.7), [v5.12.8](https://github.com/fastify/fastify/releases/tag/v5.12.8)
 - **Related issue candidates**
-  - [#7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268) (open)
-  - [#7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231) (open)
-  - [#7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258) (open)
-  - [#7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208) (closed)
+  - [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268) (open)
+  - [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231) (open)
+  - [#​7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258) (open)
+  - [#​7208 Explicit HEAD routes on \`/\` under a prefix ignore \`prefixTrailingSlash\`](https://github.com/fastify/fastify/issues/7208) (closed)
 - diff excerpts 59,964 chars collected, 4 files omitted, 21 files given to the LLM (prompt budget)
 
 ### LLM interpretation
 
 #### Known issues
 
-- [#7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): Open candidate: when the server binds to `0.0.0.0`, `logServerAddress()` calls `os.networkInterfaces()` without a guard, which can crash the process on some platforms. This matters if our server listens on `0.0.0.0`. The listen call is not in our usage snippets.
-- [#7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): Open candidate, reported for 5.9.0 through 5.12.8, so not introduced by this range: router-level errors such as `FST_ERR_BAD_URL` skip hooks and `setErrorHandler`, which would include our `onRequest` hook.
-- [#7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258): Open candidate reported on 5.12.8 about `$ref` in response schemas. The body is truncated, so the defect is unconfirmed. It only matters if we use `$ref` in response schemas.
+- [#​7268 os.networkInterfaces() can throw and crash the process when listening on 0.0.0.0](https://github.com/fastify/fastify/issues/7268): Open candidate: when the server binds to `0.0.0.0`, `logServerAddress()` calls `os.networkInterfaces()` without a guard, which can crash the process on some platforms. This matters if our server listens on `0.0.0.0`. The listen call is not in our usage snippets.
+- [#​7231 Router-level errors (FST\_ERR\_MAX\_PARAM\_LENGTH, FST\_ERR\_BAD\_URL) bypass hooks, setErrorHandler and request logging](https://github.com/fastify/fastify/issues/7231): Open candidate, reported for 5.9.0 through 5.12.8, so not introduced by this range: router-level errors such as `FST_ERR_BAD_URL` skip hooks and `setErrorHandler`, which would include our `onRequest` hook.
+- [#​7258 Using $ref in response work really strange/not at all](https://github.com/fastify/fastify/issues/7258): Open candidate reported on 5.12.8 about `$ref` in response schemas. The body is truncated, so the defect is unconfirmed. It only matters if we use `$ref` in response schemas.
 
 #### Impact on our code
 
