@@ -6,7 +6,7 @@ bumplens는 npm 의존성 버전을 바꾸는 PR을 검토하는 도구입니다
 
 보안 권고가 나왔을 때 패치 버전을 바로 merge해도 되는지 빨리 판단하려고 만들었습니다. 목표 버전은 고르지 않습니다. 그건 Renovate, Dependabot, 사람이 정합니다.
 
-예시 리포트는 [axios 1.11.0 → 1.12.0](docs/example-report.ko.md)(타입 변경, 새 취약점, 후속 버전 제안이 있는 직접 의존성)과 [express 4.21.1 → 4.21.2](docs/example-report-express.ko.md)(의존 경로 그림이 있는 전이 의존성 path-to-regexp 업데이트)를 참고하세요.
+예시 리포트는 [axios 1.16.0 → 1.21.1(최신)](docs/example-report.ko.md)(취약점 20건이 해소되는 업그레이드에서 바뀐 동작, 바뀐 export를 두 파일이 쓰는 import 관계도, 아래 예제와 같음)과 [fastify 5.12.4 → 5.12.8(최신)](docs/example-report-fastify.ko.md)(최근 취약점 두 건이 있는 버전에서 최신으로 올릴 때, 보안 수정과 함께 들어오는 동작 변경)을 참고하세요.
 
 <!-- example:start -->
 
