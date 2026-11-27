@@ -629,11 +629,21 @@ function scanFile(
       path: string
       depth: number
     }[] = []
-    for (const arg of node.arguments ?? []) {
-      const value = unwrapValue(arg)
-      if (ts.isObjectLiteralExpression(value))
-        objects.push({value, path: '', depth: 1})
-    }
+    // Every call of the chain: in `api.get(url, {params}).then(h)` the options are get's.
+    const chain: (ts.CallExpression | ts.NewExpression)[] = []
+    for (
+      let step: ts.Node = node;
+      wrapper(step) || link(step);
+      step = step.expression
+    )
+      if (ts.isCallExpression(step) || ts.isNewExpression(step))
+        chain.unshift(step)
+    for (const call of chain)
+      for (const arg of call.arguments ?? []) {
+        const value = unwrapValue(arg)
+        if (ts.isObjectLiteralExpression(value))
+          objects.push({value, path: '', depth: 1})
+      }
     for (
       let i = 0;
       i < objects.length && !(left && options.size >= MAX_OPTIONS);

@@ -344,6 +344,7 @@ describe('scanUsage follows values that come from the package', () => {
       'const app = Fastify()',
       "app.get('/r', {schema: {response: {200: ok}}}, h)",
       "app.get('/s', {...base, [name]: 1, url: '/s'}, h)",
+      "app.inject({method: 'GET', query: {a: 1}}).then(done)",
       '',
     ].join('\n'),
     'src/many.ts': [
@@ -721,6 +722,8 @@ describe('scanUsage follows values that come from the package', () => {
     expect(site.calls?.slice(1).map((c) => c.options)).toEqual([
       ['schema', 'schema.response', 'schema.response.200'],
       ['url', '…'],
+      // A chain is one call: the options of each call in it are what our code passes.
+      ['method', 'query', 'query.a'],
     ])
   })
 })
