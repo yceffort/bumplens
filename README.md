@@ -21,24 +21,94 @@ The comment bumplens leaves on a pull request that bumps axios from 1.16.0 to 1.
 > [!WARNING]
 > **Some changes have items a person should review.** Analyzed 1: 🟡 review 1. 4 changes not analyzed.
 >
-> - `axios` 1.16.0 → 1.21.1, 🟡 review: the declaration of `AxiosError`, which we use, changed and 3 more (deterministic rule). Security change: 20 resolved, 0 introduced, 0 remaining.
+> - `axios` 1.16.0 → 1.21.1, 🟡 review: the declaration of `AxiosError`, which we use, changed and 3 more (deterministic rule). Security change: 20 resolved, 0 introduced, 0 remaining. Main changes: Header defaults now only recognize plain objects, null-prototype maps and compatible AxiosHeaders, the Node http adapte….
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
-| Package | Version | Type | Verdict | Reason | Evidence |
-|---|---|---|---|---|---|
-| `axios` | 1.16.0 → 1.21.1 | direct, minor | 🟡 review | used `AxiosError` changed and 3 more | vulnerabilities partial |
-| `agent-base` | - → 6.0.2 | transitive, added | - | - | - |
-| `debug` | - → 4.4.3 | transitive, added | - | - | - |
-| `https-proxy-agent` | - → 5.0.1 | transitive, added | - | - | - |
-| `ms` | - → 2.1.3 | transitive, added | - | - | - |
+| Package | Version | Type | Main changes | Verdict | Reason | Evidence |
+|---|---|---|---|---|---|---|
+| `axios` | 1.16.0 → 1.21.1 | direct, minor | Header defaults now only recognize plain objects, null-prototype maps and compatible AxiosHeaders, the Node http adapte… | 🟡 review | used `AxiosError` changed and 3 more | all collected |
+| `agent-base` | - → 6.0.2 | transitive, added | - | - | - | - |
+| `debug` | - → 4.4.3 | transitive, added | - | - | - | - |
+| `https-proxy-agent` | - → 5.0.1 | transitive, added | - | - | - | - |
+| `ms` | - → 2.1.3 | transitive, added | - | - | - | - |
 
 <details><summary><b>axios</b> 1.16.0 → 1.21.1: 🟡 review, used <code>AxiosError</code> changed and 3 more</summary>
 
+#### What changed (1.16.0 → 1.21.1)
+
+**In one line**: Header defaults now only recognize plain objects, null-prototype maps and compatible AxiosHeaders, the Node http adapter adds https-proxy-agent with origin TLS options carried through CONNECT tunnels and stricter NO\_PROXY matching, and circular params and deep FormData now reject, alongside new response.duration and transitional options.
+
+##### ⚠️ May break existing code
+
+- Before: the old rule for which header maps count as defaults is not described. Now: the 1.21.0 notes state that only plain objects, null-prototype maps and compatible AxiosHeaders instances count as common or method-specific header defaults, and literal headers such as \`Link\` are kept as headers. Applies when defaults or axios.create headers contain custom class instances, which the notes say must be converted to plain maps. The shown defaults diff lines only add a methodList import, so the imp… _(behavior change)_ Evidence: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), `lib/defaults/index.js:7-13` (partly seen)
+- Before: shouldBypassProxy treated only \`localhost\` as a loopback hostname. Now: \`0.0.0.0\` is also treated as loopback, trailing dots are trimmed from hostnames, and the module imports domainToASCII (the rest of the hunk is cut). The 1.19.0 notes state NO\_PROXY matching was fixed, and the resolved advisory covers CIDR-form NO\_PROXY entries being ignored. Applies in Node with a proxy and NO\_PROXY in effect: hosts that now match go direct instead of through the proxy. _(behavior change)_ Evidence: `lib/helpers/shouldBypassProxy.js:1-14` (partly seen), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx)
+- Before: the notes do not say how circular params were handled. Now: the 1.21.0 notes state that circular \`params\` reject with ERR\_BAD\_OPTION\_VALUE and that sparse or non-index numeric form fields serialize as keyed fields (text truncated). Size accounting, multipart uploads, proxy routing, same-origin resolution and parameter merging are also aligned across adapters. The diff shows mergeConfig importing a new assertParamsAcyclic helper and a large rewrite (hunk cut). Applies to requests with se… _(behavior change)_ Evidence: CHANGELOG.md 1.21.0, `lib/core/mergeConfig.js:2-10` (partly seen)
+- Before: formDataToJSON had no depth guard. Now: it throws an AxiosError once nesting exceeds DEFAULT\_FORM\_DATA\_MAX\_DEPTH, and that value is not in the shown lines. Applies when axios converts FormData to JSON with deeply nested keys; inputs past the limit that previously recursed now fail. _(behavior change)_ Evidence: `lib/helpers/formDataToJSON.js:1-11` (partly seen), [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3)
+
+##### behavior change
+
+- Before: the http adapter did not import https-proxy-agent, and the dependency was absent. Now: https-proxy-agent ^5.0.1 is a new dependency and the Node http adapter imports HttpsProxyAgent. Only 1 of 27 hunks is shown, so how proxied requests use it is not visible. The notes state that HTTPS CONNECT tunnels now apply origin TLS options from an explicit httpsAgent, or from https.globalAgent when none is given, so process-wide custom CA settings carry through proxies. Applies in Node when a prox… Evidence: `package.json dependencies.https-proxy-agent`, `lib/adapters/http.js:3-9` (partly seen), CHANGELOG.md 1.21.0
+- The 1.18.1 notes state that AxiosError#cause became non-enumerable to prevent circular serialization (text truncated). The 1.21.0 notes state that error.stack keeps short reconstructed request stacks and appends wrapped error stacks under \`Caused by:\`. The shown diff only exports the REDACTED marker from AxiosError.js (1 of 2 hunks), and type declarations for config, constructor, from and response changed. Applies to code that enumerates, logs or parses AxiosError objects or their stacks. The e… _(an API our code uses)_ Evidence: [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `lib/core/AxiosError.js:3-9` (partly seen), `axios: AxiosError changed`
+
+##### new feature
+
+- Three transitional options are added with these defaults: advertiseZstdAcceptEncoding false, validateStatusUndefinedResolves true, and encodeBasicAuthUsername false. The notes state that 1.17.0 added Node HTTP zstd decompression, 1.18.0 changed validateStatus configuration semantics (text truncated), and encodeBasicAuthUsername opts into Unicode usernames for XHR and Fetch Basic auth, with false keeping existing behavior. Inference from the names and defaults: zstd is not advertised and an unde… Evidence: `lib/defaults/transitional.js:5-11`, CHANGELOG.md 1.21.0, [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0)
+- Before: responses had no duration field. Now: the notes state that response.duration (milliseconds) is set, also on error.response when present. It measures adapter execution, excludes interceptors and transforms, and stops when a streamed response becomes available. The notes also state that Axios replaces any existing \`duration\` value (text truncated). The 1.21.1 notes state that a Next.js prerendering failure caused by the duration timer was fixed. Applies to every response. _(per the release notes)_ Evidence: CHANGELOG.md 1.21.0, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
+
+##### bug fix
+
+- The notes state that fetch requests work again in runtimes such as Cloudflare Workers that reject the implicit \`cache: 'default'\`, while explicit caller settings are kept, and that response-size failures keep ERR\_BAD\_RESPONSE with request context. The diff adds createMultipartBody and formDataToBlob, which normalize line endings in values to CRLF and percent-escape CR, LF and quotes in names, and the fetch adapter now imports createMultipartBody. Applies to the fetch adapter, including multipar… Evidence: CHANGELOG.md 1.21.0, `lib/adapters/fetch.js:3-9` (partly seen), `lib/core/createMultipartBody.js:1-7` (partly seen), `lib/helpers/formDataToBlob.js:1-10` (partly seen), [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2)
+- The notes state that HTTP/2 sessions are no longer reused right after GOAWAY and that draining sessions no longer schedule idle timers that delay process exit. Session handling moves to a new Node-only Http2Sessions helper. For XHR, XSRF token reads use the asynchronous Cookie Store where supported, and progress listeners are removed on completion, failure, timeout and cancellation. Applies to the Node http2 option and to the browser XHR adapter. Evidence: CHANGELOG.md 1.21.0, `lib/helpers/Http2Sessions.js:1-8` (partly seen), `lib/adapters/xhr.js:3-7` (partly seen), [GHSA-3pq3-5fj3-cg6v](https://osv.dev/vulnerability/GHSA-3pq3-5fj3-cg6v), [GHSA-542g-h47m-68v8](https://osv.dev/vulnerability/GHSA-542g-h47m-68v8)
+- Declarations for create, default, AxiosError and isCancel changed (details not listed). The notes state that the response-default marker is now a public type to fix TS2527 on declaration emit, that 1.21.1 corrects getAdapter typings, and that 1.20.0 adds RFC 9110 status aliases such as ContentTooLarge (413) under Breaking Changes &amp; Deprecations (rest truncated). The evidence does not show whether any existing typing stops compiling. Applies to TypeScript consumers. _(an API our code uses)_ Evidence: `axios: create changed`, `axios: default changed`, `axios: AxiosError changed`, `axios: isCancel changed`, CHANGELOG.md 1.21.0, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0)
+
+##### internal change
+
+- Dependency floors rise: follow-redirects from ^1.16.0 to ^1.16.2 (the 1.21.1 notes state this fixes a published CVE) and form-data from ^4.0.5 to ^4.0.6 (the 1.19.0 notes state a raised form-data security floor). Applies to installs that resolved older patch versions. Evidence: `package.json dependencies.follow-redirects`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), `package.json dependencies.form-data`, [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0)
+
+<details><summary>Change evidence (changelog, release notes, changed files, package.json)</summary>
+
+- **`CHANGELOG.md` entries for 1.21.0, 1.19.0, 1.18.0, 1.17.0, 1.16.1**
+  - 1.21.0 ⚠️ Breaking Changes &amp; Deprecations: Header Defaults: Only plain objects, null-prototype maps, and compatible \`AxiosHeaders\` instances are treated as common or method-specific defaults; literal headers such as \`Link\` are now preserved. Applications using custom class instances as defaults must convert them to plain maps, for example \`…
+  - 1.21.0 🚀 New Features: Response Timing: Added \`response.duration\`, in milliseconds, including on \`error.response\` when present. Timing measures adapter execution and excludes interceptors and transforms; streamed responses stop timing when the stream becomes available. Axios replaces any existing \`duration\` value supplie…
+  - 1.21.0 🚀 New Features: UTF-8 Basic Authentication: Added \`transitional.encodeBasicAuthUsername: true\` to support Unicode usernames in XHR and Fetch requests. The option defaults to \`false\`, preserving existing authentication behavior; applications opting in should supply the original Unicode username and remove manual pr…
+  - 1.21.0 🐛 Bug Fixes: Fetch Compatibility: Restored requests in runtimes such as Cloudflare Workers that reject the implicit \`cache: 'default'\`, while preserving explicit caller settings. Response-size failures now retain their original \`ERR\_BAD\_RESPONSE\` and request context when runtime wrappers replace the underlying …
+  - 1.21.0 🐛 Bug Fixes: Runtime Consistency: Aligned encoded-byte size accounting, multipart uploads, proxy routing, same-origin resolution, parameter merging, and form serialization across adapters. Circular parameters now reject with \`ERR\_BAD\_OPTION\_VALUE\`, and sparse or non-index numeric form fields serialize as keyed …
+  - 1.21.0 🐛 Bug Fixes: Header Handling: Preserved headers named \`\_\_proto\_\_\` using safe casing without changing the \`AxiosHeaders\` instance prototype. Function matchers in \`has()\`, \`delete()\`, and \`clear()\` now receive the headers instance as \`this\`, matching their declared contract. (#11134, #11216)
+  - 1.21.0 🐛 Bug Fixes: URL and Data URL Parsing: Accepted case-insensitive supported URL schemes and Base64 markers, and corrected decoding of percent-encoded Base64 data URLs. Node data URL allocation estimates remain aligned with decoding so configured size limits apply before allocation. (#11138, #11163, #11294)
+  - 1.21.0 🐛 Bug Fixes: Error Diagnostics: Preserved short reconstructed request stacks and appended wrapped error stacks under \`Caused by:\` so tooling that reads only \`error.stack\` retains the original failure context. (#11132, #11142)
+  - 1.21.0 🐛 Bug Fixes: Interceptor Removal: Restored removal through canonical numeric-string interceptor IDs, including after registry compaction. (#11139)
+  - 1.21.0 🐛 Bug Fixes: Proxy TLS: HTTPS CONNECT tunnels now apply current origin TLS options from an explicit \`httpsAgent\`, or from \`https.globalAgent\` when no explicit agent is supplied. This preserves process-wide custom CA settings through proxy tunnels. (#11178)
+  - 1.21.0 🐛 Bug Fixes: XHR Lifecycle: Used asynchronous Cookie Store reads for XSRF tokens where supported, preserving cookie fallback, timeout accounting, and cancellation. Upload and download progress listeners are now removed on completion, failure, timeout, and cancellation. (#11166, #11225)
+  - 1.21.0 🐛 Bug Fixes: HTTP/2 Sessions: Stopped reusing sessions immediately after GOAWAY and prevented draining sessions from scheduling idle timers that could delay process exit. (#11210)
+  - 1.21.0 🐛 Bug Fixes: TypeScript Declarations: Exposed the response-default marker as a public type to resolve \`TS2527\` when consumers emit declarations involving unresolved response generics, covering both ESM and CommonJS. (#11125)
+  - 1.21.0 🔧 Maintenance &amp; Chores: Configuration Performance: Reduced request configuration merge overhead, particularly for requests with many headers, while preserving merge semantics and prototype-pollution guards. (#11208)
+  - 1.21.0 🔧 Maintenance &amp; Chores: Same-Origin Checks: Removed obsolete Internet Explorer detection without changing origin decisions in supported environments. (#11174)
+  - … 63 more
+- **Release notes in range**: [v1.16.1](https://github.com/axios/axios/releases/tag/v1.16.1), [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0) (body cut), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
+- **Changed code files**
+  - `lib/adapters/http.js` (modified, 787 lines)
+  - `lib/adapters/fetch.js` (modified, 406 lines)
+  - `lib/helpers/shouldBypassProxy.js` (modified, 348 lines)
+  - `lib/utils.js` (modified, 310 lines)
+  - `lib/core/mergeConfig.js` (modified, 265 lines)
+  - `lib/helpers/estimateDataURLDecodedBytes.js` (modified, 191 lines)
+  - `lib/adapters/xhr.js` (modified, 186 lines)
+  - `lib/core/AxiosHeaders.js` (modified, 151 lines)
+  - `lib/core/Axios.js` (modified, 142 lines)
+  - `lib/core/InterceptorManager.js` (modified, 126 lines)
+  - … +34
+- Other changed files: types 2, bundle 6, docs 1, other 6
+- **package.json changes**
+  - `dependencies.follow-redirects`: `"^1.16.0"` → `"^1.16.2"`
+  - `dependencies.form-data`: `"^4.0.5"` → `"^4.0.6"`
+  - `dependencies.https-proxy-agent`: - → `"^5.0.1"`
+
+</details>
 | Area | Verdict signals | What was collected |
 |---|---|---|
-| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 61 files changed (9 added, 4 removed), API `axios` import: 44 changes, API `axios` require: 38 changes, 3 package.json changes, diff excerpts 58,328 chars (26 files, 0 given to the LLM) |
-| 🛡️ Known issues | none | 20 OSV ids (9 with details), 20 resolved, vulnerabilities partial, 10 upstream issue candidates (unconfirmed), 8 release notes in range, not deprecated |
+| 📦 What changed | not used for the verdict directly (see the LLM interpretation) | 61 files changed (9 added, 4 removed), code 44, bundle 6, types 2, docs 1, other 6, API `axios` import: 44 changes, API `axios` require: 38 changes, 3 package.json changes, diff excerpts 59,963 chars collected (47 files), 19 diff excerpts given to the LLM (18 in part), 12 changes in the LLM summary |
+| 🛡️ Known issues | none | 20 OSV ids (10 with details), 20 resolved, 10 upstream issue candidates (unconfirmed), 8 release notes in range, not deprecated |
 | 🎯 Our code | 🟡 used `AxiosError` changed, 🟡 used `create` changed, 🟡 used `default` changed, and 1 more | 2 references (2 files), 2 use a changed declaration |
 
 #### What to check
@@ -93,12 +163,8 @@ flowchart LR
 
 #### Collected facts
 
-**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities partial, registry collected, releases collected, issues collected
+**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
 
-- **package.json changes**
-  - `dependencies.follow-redirects`: `"^1.16.0"` → `"^1.16.2"`
-  - `dependencies.form-data`: `"^4.0.5"` → `"^4.0.6"`
-  - `dependencies.https-proxy-agent`: - → `"^5.0.1"`
 - **Public API changes** (`axios`, import, bundled)
   - ⚠️ `AxiosError` changed \[config changed, constructor changed, from changed, response changed\]
   - ⚠️ `create` changed (via Axios, AxiosDefaults, AxiosHeaderParameters, AxiosHeaderParser, AxiosHeaders, AxiosHeaders.parseParameters, AxiosInstance, AxiosInterceptorManager, AxiosRequestConfig, AxiosRequestConfig.P, AxiosResponse, AxiosResponse.H, AxiosResponse.T, AxiosResponseDefault, AxiosResponseHeaders, AxiosResponseResult, CancelToken, CreateAxiosDefaults, CreateAxiosDefaults.P, CustomParamsSerializer, HttpStatusCode, InternalAxiosRequestConfig, P, ParamsSerializerOptions, R, RawAxiosResponseHeaders, TransitionalOptions)
@@ -130,15 +196,15 @@ flowchart LR
 
   | Group | CRITICAL | HIGH | MODERATE | LOW | Unknown |
   |---|---|---|---|---|---|
-  | resolved | 0 | 3 | 6 | 0 | 11 |
+  | resolved | 0 | 3 | 7 | 0 | 10 |
 
-  Counted by OSV id. Details were fetched for 9 of 20, so the rest have unknown severity.
+  Counted by OSV id. Details were fetched for 10 of 20, so the rest have unknown severity.
 
 - **Vulnerabilities this change moves out of**
   - [GHSA-3pq3-5fj3-cg6v](https://osv.dev/vulnerability/GHSA-3pq3-5fj3-cg6v) (HIGH): Axios: HTTP/2 adapter bypasses configured DNS lookup and proxy controls
   - [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3) (MODERATE): Axios: Excessive recursion in formDataToJSON can cause denial of service
   - [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx) (MODERATE): Axios: CIDR-form NO\_PROXY entries are ignored, causing proxy exclusion bypass for internal IP ranges
-  - [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2)
+  - [GHSA-4hqw-qxg8-jxx2](https://osv.dev/vulnerability/GHSA-4hqw-qxg8-jxx2) (MODERATE): Axios: Fetch Adapter Header Injection via Inherited FormData getHeaders
   - [GHSA-542g-h47m-68v8](https://osv.dev/vulnerability/GHSA-542g-h47m-68v8) (HIGH): Axios: Denial of Service via Unhandled 'error' Event in HTTP/2 ClientHttp2Session Initialization
   - [GHSA-7q8q-rj6j-mhjq](https://osv.dev/vulnerability/GHSA-7q8q-rj6j-mhjq) (MODERATE): Axios: Nested axios option objects can consume polluted prototype values
   - [GHSA-9fr6-4gfg-395g](https://osv.dev/vulnerability/GHSA-9fr6-4gfg-395g) (MODERATE): Axios: Prototype-Pollution Gadget in the Default Instance Allows Inherited Object.prototype.method to Override HTTP Method
@@ -159,37 +225,26 @@ flowchart LR
   - [#11448 http adapter: a form-data request canceled while its length is computed is still sent](https://github.com/axios/axios/issues/11448) (open)
   - [#11463 In-flight HTTP upload cancellation leaves an adapter-created Blob reader open](https://github.com/axios/axios/issues/11463) (open)
   - [#11440 http adapter: req.setTimeout(0) via follow-redirects leaves a socket destroy listener that breaks other clients sharing http.globalAgent (socket hang up)](https://github.com/axios/axios/issues/11440) (open)
-- diff excerpts 58,328 chars collected, 26 files omitted, 0 files given to the LLM (prompt budget)
+- diff excerpts 59,963 chars collected, 0 files omitted, 19 files given to the LLM (prompt budget)
 
 #### LLM interpretation
 
-**In one line**: Upgrading axios from 1.16.0 to 1.21.1 resolves 20 advisories and introduces none, and the changes to the APIs we use are additive type parameters, so only the error logging in src/client.ts:1 and any proxy setup need a quick check.
-
-##### Changes
-
-- AxiosError, InternalAxiosRequestConfig and AxiosResponse gain a third generic parameter P that defaults to any, in both the ESM and CJS typings (AxiosError, AxiosError, default).
-- isCancel now takes generics T, D and P, all with defaults, and narrows to CanceledError&lt;T, D, P&gt; (isCancel).
-- The create signature text is unchanged; it is flagged only because types it references changed (create, default).
-- AxiosError#cause is now non-enumerable, to prevent circular JSON serialisation failures (v1.18.1).
-- Header defaults are now recognized only when they are plain objects, null-prototype maps or AxiosHeaders instances (breaking change in v1.21.0).
-- HttpStatusCode adds ContentTooLarge and UnprocessableContent and keeps the old names as deprecated aliases (v1.20.0).
-- Dependency floors are raised: follow-redirects goes to ^1.16.2 for a CVE (v1.21.1) and form-data goes to ^4.0.6 (v1.19.0).
-- https-proxy-agent ^5.0.1 is added as a new runtime dependency.
-- The release adds an HTTP/2 session helper, NO\_PROXY and proxy fixes, and prototype pollution hardening across the adapters and config handling (v1.16.1, v1.17.0, v1.18.0, v1.19.0, v1.20.0).
-- Source map files are removed from several dist bundles.
-
 ##### Known issues
 
-- [#11440 http adapter: req.setTimeout(0) via follow-redirects leaves a socket destroy listener that breaks other clients sharing http.globalAgent (socket hang up)](https://github.com/axios/axios/issues/11440): Open issue: when no timeout is configured, the http adapter calls req.setTimeout(0) through follow-redirects, which can cause socket hang ups for other clients sharing http.globalAgent. The api instance in src/client.ts:1 sets no timeout and uses the default redirects, so it matches the trigger conditions. The issue dates the behavior to v1.13.2, so it already affects 1.16.0 and is not a regression from this bump.
+- [#11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493): Open candidate with no comments: the fetch adapter may send credentials 'omit' for withCredentials false and drop same-origin cookies. This matters if this code runs on the fetch adapter in a browser, but the adapter in use is not shown in our snippets.
+- [#11495 AxiosHeaders#toString() joins multi-value headers on one line, merging Set-Cookie values](https://github.com/axios/axios/issues/11495): Open candidate: AxiosHeaders#toString() may merge multi-value headers such as Set-Cookie onto one line. It only matters for code that stringifies response headers, and our snippets do not.
+- [#11505 Fetch adapter times out after 1 ms when timeout exceeds 2^31-1 ms](https://github.com/axios/axios/issues/11505): Open candidate: the fetch adapter may time out after 1 ms when timeout exceeds 2^31-1 ms. The shown axios.create call sets no timeout.
+- [#11460 Node HTTP multipart serializer does not normalize line endings in field names](https://github.com/axios/axios/issues/11460): Open candidate: the Node HTTP multipart serializer may not normalize line endings in field names. It only matters for multipart uploads, which our snippets do not show.
+- [#11450 maxRate transfers stall when the system clock moves backwards](https://github.com/axios/axios/issues/11450): Open candidate: maxRate transfers may stall when the system clock moves backwards. It only matters if maxRate is configured, and it is not in the shown code.
 
 ##### Impact on our code
 
-- `src/client.ts:1`: axios.create with only baseURL is unaffected by the signature (create) and by the header defaults change in v1.21.0. The instanceof AxiosError narrowing and error.cause?.message still type-check with the new defaulted generic P (AxiosError), and a non-enumerable cause is still readable at runtime (v1.18.1). JSON.stringify(error) normally goes through AxiosError's toJSON (AxiosError), so the v1.18.1 change should not alter the logged output, but confirm the log line still contains what you rely on.
-- `src/retry.ts:1`: The isCancel call site needs no change, because the added generics all have defaults (isCancel). After the instanceof AxiosError check, error.response is typed as AxiosResponse&lt;T, D, {}, P&gt; (AxiosError) and still exposes status, so the status &lt; 500 retry check keeps working.
+- `src/client.ts:1`: axios.create is called with only baseURL, so the header-defaults change (CHANGELOG.md 1.21.0) does not apply to this instance per the shown snippet. The create and default declarations changed (create, default), so this file should pass a typecheck. The AxiosError instanceof check at line 9 is not shown to change. The body of load between lines 5 and 9 is not visible, so other options it might pass are unknown.
+- `src/retry.ts:1`: The retry logic depends on isCancel and error.response.status. The isCancel and AxiosError declarations changed (isCancel, AxiosError), and the abort and timeout composition used by the fetch adapter was rewritten (lib/helpers/composeSignals.js, hunk cut, semantics not visible), so the cancellation and timeout paths deserve a test. The 1.18.0 notes mention a validateStatus semantics change (v1.18.0, truncated). Our instance does not set validateStatus in the shown snippet, and the new validateStatusUndefinedResolves default is true (lib/defaults/transitional.js).
 
 ##### Recommendation
 
-Take the upgrade. It fixes 20 advisories against 1.16.0, including HIGH severity GHSA-3pq3-5fj3-cg6v, GHSA-542g-h47m-68v8 and GHSA-gcfj-64vw-6mp9, and none remain or are introduced. Before merging, run the typecheck and tests, and check that the console.error(JSON.stringify(error)) output in src/client.ts:1 is unchanged. If the deployment relies on HTTP\_PROXY or NO\_PROXY, also confirm request routing, because the NO\_PROXY and proxy fixes (GHSA-44g4-m2mj-wpvx, GHSA-f4gw-2p7v-4548, GHSA-gcfj-64vw-6mp9) and the new https-proxy-agent dependency can change which requests go through the proxy. Note that the OSV l…
+Proceed with 1.21.1 after running the TypeScript build to cover the declaration changes (AxiosError, create, default, isCancel) and running tests on the src/retry.ts:1 retry path, including cancellation, timeout and 4xx versus 5xx handling. If this code runs in Node behind HTTP\_PROXY, HTTPS\_PROXY or NO\_PROXY, verify both proxied and bypassed requests, because the http adapter now pulls in https-proxy-agent (dependencies.https-proxy-agent, lib/adapters/http.js) and NO\_PROXY matching changed (lib/helpers/shouldBypassProxy.js). Search the rest of the codebase for header defaults built from custom class …
 
 </details>
 
@@ -205,7 +260,7 @@ Take the upgrade. It fixes 20 advisories against 1.16.0, including HIGH severity
 
 </details>
 
-<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, analyzed 2026-11-26 23:56 UTC</sub>
+<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, analyzed 2026-11-27 02:03 UTC</sub>
 
 <!-- markdownlint-enable MD024 MD033 -->
 
@@ -216,21 +271,21 @@ Take the upgrade. It fixes 20 advisories against 1.16.0, including HIGH severity
 bumplens collects facts with code first, then asks an LLM to interpret them.
 
 1. **Version changes**: reads `pnpm-lock.yaml` (lockfileVersion 9, the format pnpm 9 through 12 write; the package manager document pnpm 12 puts first is skipped) or `package-lock.json` (lockfileVersion 2 and 3) at the base commit and at `HEAD`. Direct changes are matched per importer; transitive changes are matched through parent edges in the lockfile.
-2. **Diff**: downloads both versions with `npm pack`, compares `package.json` (dependencies, peers, engines, exports, install scripts), changed files, and the public type surface (`.d.ts` per `import` and `require` condition, including class and interface members and internal types the exports reference).
+2. **What changed**: downloads both versions with `npm pack` and compares `package.json` (dependencies, peers, engines, exports, install scripts), the changed files and the public type surface (`.d.ts` per `import` and `require` condition, including class and interface members and internal types the exports reference). Changed files are sorted into code, bundles, types, docs and tests; diffs of code come first, spread over files and cut at hunk boundaries, and bundles are read only when no other code changed. The changelog the newer version ships is read for the versions in the range (`CHANGELOG`, `HISTORY` or `RELEASES` in Markdown, text or reStructuredText), and upstream release notes in the range are kept up to 8,000 characters each.
 3. **Known issues**: OSV vulnerabilities split into resolved, still present, and introduced; `deprecated` on the target version; later versions in the same major; upstream GitHub releases in range; upstream issues that mention the target version (shown as candidates). When the target version still matches vulnerabilities, the later stable versions in the same major (up to 30) are looked up on OSV in one batch, and the lowest one with no match is suggested as a version to retarget to, with its deprecation if npm has one. It is not checked for compatibility; analyze it again after retargeting.
 4. **Impact**: scans your git-tracked JS and TS files for `import`, `export from`, `require()` and `import()` of the package, including members used on namespace and default bindings.
 5. **Verdict**: deterministic rules set a floor (a used export removed or a vulnerability introduced is `risky`; a used export changed, a type entry removed, a vulnerability still present, or a deprecated target is at least `review`; a failed tarball, file diff, API, usage or OSV step forbids `safe`). The final verdict is never below the floor. Without a floor the LLM verdict is used, and with neither the verdict is `unknown`.
 
-The LLM cites evidence by id only. bumplens builds every link and code location itself, drops ids it does not know, and escapes LLM text before it goes into the comment.
+The LLM's main job is to explain what changed between the two versions: before, after and when it applies, sorted into behavior changes, new features, fixes and internal changes, with the ones that may break existing code flagged. Diffs and release notes are the last things trimmed from its prompt. Every change must cite a diff excerpt, an API change, a `package.json` change, a changelog entry or a release note inside the range; a change without one is dropped, and so are ids the LLM made up or release notes of later versions. bumplens builds every link and code location itself and escapes LLM text before it goes into the comment.
 
 ## Reading the comment
 
 1. **Summary box** (a GitHub alert): the overall outcome, verdict counts, and for each package that is not safe, the strongest reason with where it came from (a deterministic rule, the LLM, or failed collection) and the security change (resolved, introduced, remaining vulnerabilities).
-2. **Table**: one row per package with its verdict, its main reason and any evidence that could not be collected.
-3. **Per package** (folded): a table over the three areas (what changed, known issues, our code) that separates verdict signals from what was collected, then **what to check**: the before and after of each used export that changed, links to where we use it (in the Action, permalinks to the analyzed commit), new and remaining vulnerabilities with a severity breakdown, deprecation and failed sources. Two Mermaid diagrams appear when they say something a list cannot: for a transitive package, the lockfile chains from your importers to it (always also written as text), and for a direct one, which of your files import which changed exports when that reaches two files or more. The collected facts and the LLM interpretation follow.
+2. **Table**: one row per package with its main changes, its verdict, its main reason and any evidence that could not be collected.
+3. **Per package** (folded): first **what changed**, the LLM's list with the evidence behind each change (files with the lines it saw, marked when only part was seen; exports, flagged when your code uses them; `package.json` fields; changelog versions; release notes) and, folded below it, the collected evidence itself: changelog entries in the range, release notes, changed code files by size, other changed files by kind and `package.json` changes. Without an LLM, or when its answer fails or has no change that passes the evidence check, the collected evidence is shown instead; an empty list never means nothing changed. Then a table over the three areas (what changed, known issues, our code) that separates verdict signals from what was collected, then **what to check**: the before and after of each used export that changed, links to where we use it (in the Action, permalinks to the analyzed commit), new and remaining vulnerabilities with a severity breakdown, deprecation and failed sources. Two Mermaid diagrams appear when they say something a list cannot: for a transitive package, the lockfile chains from your importers to it (always also written as text), and for a direct one, which of your files import which changed exports when that reaches two files or more. The collected facts and the LLM interpretation follow.
 4. **How to read this report** (folded, at the end): what each verdict means, how the floor and the LLM combine, and what "collected", "references" and "issue candidates" do and do not mean.
 
-Diagrams use only flowchart syntax, which github.com (Mermaid 12.3.0) renders; turn them off with `diagrams: false` if your GitHub Enterprise Server shows them as code. When the comment would exceed its budget, the summary box and the table stay; package details shrink to the area table and what to check before any is dropped.
+Diagrams use only flowchart syntax, which github.com (Mermaid 12.3.0) renders; turn them off with `diagrams: false` if your GitHub Enterprise Server shows them as code. When the comment would exceed its budget, the summary box and the table stay; package details shrink to what changed, the area table and what to check before any is dropped.
 
 ## Supported package managers
 
