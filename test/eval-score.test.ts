@@ -267,4 +267,35 @@ describe('eval case patterns', () => {
     )
     expect(duration.found).not.toContain('error-stack')
   })
+
+  it('keeps the patterns from the collisions review found', () => {
+    const axios = read('axios-1.16.0-1.21.1')
+    const fastify = read('fastify-5.12.4-5.12.8')
+    const found = (title: string, spec: Expect) =>
+      score({...result, changes: [change(title, 'unknown')]}, spec).found
+    expect(
+      found('Circular reference in response information', axios),
+    ).not.toContain('circular-params')
+    expect(
+      found(
+        "The wrapped error's stack is appended to the AxiosError stack",
+        axios,
+      ),
+    ).toContain('error-stack')
+    expect(
+      found(
+        'HTTP/2 non-stream response ends before trailers are sent',
+        fastify,
+      ),
+    ).not.toContain('stream-trailer')
+    const checks = (title: string) =>
+      score({...result, checks: [{title, detail: 'd', refs: ['U1']}]}, axios)
+        .checksFound
+    expect(
+      checks('Check that the application stack supports proxy settings'),
+    ).not.toContain('error-serialization')
+    expect(checks('Compare the logged error stack before and after')).toContain(
+      'error-serialization',
+    )
+  })
 })

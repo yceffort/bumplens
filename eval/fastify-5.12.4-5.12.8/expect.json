@@ -11,7 +11,7 @@
     },
     {
       "id": "stream-trailer",
-      "match": "(after|once|until)[^\\n]{0,40}stream[^\\n]{0,30}(ends|ended|finish|done)|stream[^\\n]{0,20}(actually )?(ends|ended|finishes|finished)|스트림[이가]? ?(실제로 )?(끝난|끝나|끝까지|완료된|완료되|종료된|종료되|마친)",
+      "match": "(after|once|until)[^\\n]{0,40}(?<!non-)stream[^\\n]{0,30}(ends|ended|finish|done)|(?<!non-)stream[^\\n]{0,20}(actually )?(ends|ended|finishes|finished)|스트림[이가]? ?(실제로 )?(끝난|끝나|끝까지|완료된|완료되|종료된|종료되|마친)",
       "applies": [
         "no"
       ],

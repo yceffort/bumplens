@@ -11,7 +11,7 @@
     },
     {
       "id": "circular-params",
-      "match": "(circular|순환)[^\\n]{0,80}(params|form|폼|파라미터)|(params|form|폼|파라미터)[^\\n]{0,80}(circular|순환)",
+      "match": "(circular|순환)[^\\n]{0,80}(\\bparams?\\b|\\bform\\b|폼|파라미터)|(\\bparams?\\b|\\bform\\b|폼|파라미터)[^\\n]{0,80}(circular|순환)",
       "applies": [
         "no"
       ],
@@ -33,7 +33,7 @@
     },
     {
       "id": "error-stack",
-      "match": "Caused by:",
+      "match": "Caused by:|(wrapped|감싼|래핑)[^\\n]{0,60}(stack|스택)|(stack|스택)[^\\n]{0,60}(wrapped|감싼|래핑)",
       "applies": [
         "yes"
       ],
@@ -102,7 +102,7 @@
       },
       {
         "id": "error-serialization",
-        "match": "stringify|Caused by:|\\bstack\\b|스택",
+        "match": "stringify|Caused by:|(error|오류|에러)[^\\n]{0,40}(stack|스택)|(stack|스택)[^\\n]{0,40}(error|오류|에러|serializ|직렬화)",
         "why": "The logged JSON of an error carries a longer `stack`."
       }
     ],

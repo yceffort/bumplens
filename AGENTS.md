@@ -73,7 +73,7 @@ CI runs `pnpm check`, fails when `dist/` differs from a fresh `pnpm build`, then
 
 ## Evaluation (eval/, scripts/eval*.ts)
 
-- After changing the prompt, the response rules or the evidence the LLM sees, run `pnpm eval` before and after and compare. Each case is `evidence.json` from a real run and `expect.json`; set expectations from the release notes and the demo code, never from an earlier answer, or the case locks in its mistakes. Unknown is never scored wrong.
+- After changing the prompt, the response rules or the evidence the LLM sees, run `pnpm eval` before and after and compare. Each case is `evidence.json` from a real run and `expect.json`; set expectations from the release notes and the demo code, never from an earlier answer, or the case locks in its mistakes. Unknown is never scored wrong. The patterns are heuristics: when one misjudges a real answer, narrow it and add that answer's wording as a test; read the answers in `--out` before trusting a flagged item.
 
 ## Docs and examples
 
