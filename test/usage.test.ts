@@ -658,4 +658,32 @@ describe('scanUsage follows values that come from the package', () => {
       "app.get('/kept')",
     ])
   })
+
+  it('takes a var that redeclares a parameter with a value as an assignment', async () => {
+    const dir2 = mkdtempSync(join(tmpdir(), 'bumplens-usage-param-'))
+    writeFileSync(
+      join(dir2, 'a.js'),
+      [
+        "import Fastify from 'fastify'",
+        'const app = Fastify()',
+        "app.get('/a', function (request, reply) { var reply = other; reply.send() })",
+        "app.get('/b', function (request, reply) { var reply; reply.code(1) })",
+        '',
+      ].join('\n'),
+    )
+    await runOk('git', ['init', '-q'], {cwd: dir2})
+    await runOk('git', ['add', '.'], {cwd: dir2})
+    const usage = await scanUsage({
+      cwd: dir2,
+      importNames: ['fastify'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites[0]?.calls?.map((c) => c.text.split('(')[0])).toEqual([
+      'Fastify',
+      'app.get',
+      'app.get',
+      'reply.code',
+    ])
+  })
 })

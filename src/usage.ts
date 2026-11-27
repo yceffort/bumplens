@@ -368,7 +368,9 @@ function scanFile(
     )
       markTargets(target.left)
   }
+  // A parameter holds a value from the start, as a destructured name does.
   const assigns = (d: ts.Declaration) =>
+    ts.isParameter(d) ||
     ts.isBindingElement(d) ||
     (ts.isVariableDeclaration(d) &&
       (d.initializer !== undefined ||
