@@ -63,7 +63,10 @@ export interface RenderOptions {
   diagrams?: boolean
 }
 
-/** Neutralizes HTML, @mentions and markdown emphasis in text from packages, upstream or the LLM. */
+/**
+ * Neutralizes HTML, @mentions, e-mail addresses, issue references and markdown emphasis in text from
+ * packages, upstream or the LLM.
+ */
 export function escapeText(value: string): string {
   return (
     value
@@ -73,12 +76,19 @@ export function escapeText(value: string): string {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/(^|[^\w.])@(?=[\w-])/g, '$1@\u200b')
+      // An e-mail address links as mailto: (a domain with a label starting with a letter, so
+      // `axios@1.14.1` stays as it is).
+      .replace(/(?<=[\w.+-])@(?=[\w-]+(?:\.[\w-]+)*\.[a-z])/gi, '@\u200b')
+      // `#123`, `owner/repo#123` and `GH-123` would link to issues of the repository the comment is in.
+      .replace(/#(?=\d)/g, '#\u200b')
+      .replace(/\b(GH)-(?=\d)/gi, '$1-\u200b')
       // Emphasis, code, tables and link brackets: links come only from evidence refs.
       .replace(/[*_`~|[\]]/g, (ch) => `\\${ch}`)
       .replace(/(https?|ftp):\/\//gi, '$1:\u200b//')
       // Not \b: GitHub links `_www.` too, and `_` is a word character.
       .replace(/(?<![a-z\d])www\./gi, 'www\u200b.')
-      .replace(/\r?\n/g, ' ')
+      // A lone CR ends a line too, and would split a table row.
+      .replace(/\r\n?|\n/g, ' ')
   )
 }
 

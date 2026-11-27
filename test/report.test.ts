@@ -55,6 +55,16 @@ describe('escapeText', () => {
       'via \\_\\_proto\\_\\_ \\*x\\* \\`y\\` a\\|b',
     )
   })
+
+  it('breaks e-mail addresses, issue references and lone CRs, which GitHub would link or split on', () => {
+    expect(escapeText('mail support@evil.example')).toBe(
+      'mail support@\u200bevil.example',
+    )
+    expect(escapeText('fix (#6998), axios/axios#7 and GH-12')).toBe(
+      'fix (#\u200b6998), axios/axios#\u200b7 and GH-\u200b12',
+    )
+    expect(escapeText('before\rafter\r\nend')).toBe('before after end')
+  })
 })
 
 describe('renderMarkdown', () => {
@@ -122,7 +132,7 @@ describe('renderMarkdown', () => {
     })
     const md = renderMarkdown(report([p]))
     expect(md).toContain(
-      '[#9 crash](https://github.com/o/r/issues/9): see this',
+      '[#\u200b9 crash](https://github.com/o/r/issues/9): see this',
     )
     expect(md).toContain('`src/a.ts:3`: may break')
     expect(md).not.toContain('<img')
@@ -1676,7 +1686,7 @@ describe('what changed', () => {
     )
     expect(md).toContain('- **`CHANGELOG.md`의 1.1.0 항목**')
     expect(md).toContain(
-      '  - 1.1.0 Bug Fixes: fetch-adapter: set correct Content-Type for Node FormData (#6998)',
+      '  - 1.1.0 Bug Fixes: fetch-adapter: set correct Content-Type for Node FormData (#\u200b6998)',
     )
     expect(md).toContain(
       '[v1.1.0](https://github.com/o/r/releases/tag/v1.1.0) (본문 일부 잘림)',
@@ -1688,7 +1698,7 @@ describe('what changed', () => {
     expect(md).toContain('- 그 밖에 바뀐 파일: 번들 1, 문서 1')
     expect(md).toContain('`exports["./dist/node/axios.cjs"]`')
     expect(md).toContain(
-      '| fetch-adapter: set correct Content-Type for Node FormData (#6998) |',
+      '| fetch-adapter: set correct Content-Type for Node FormData (#\u200b6998) |',
     )
 
     e.changelog = {
