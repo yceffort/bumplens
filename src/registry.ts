@@ -148,12 +148,45 @@ export interface RegistryEvidence {
   status: EvidenceStatus
   deprecated?: string
   repository?: string
+  /** The from version's repository, when it had one and the target's differs. */
+  previousRepository?: string
   repositoryChanged: boolean
   toPublishedAt?: string
   ageDays?: number
   /** Stable versions after `to` in the same major, oldest first. */
   later: {version: string; publishedAt?: string}[]
   versions: string[]
+}
+
+/**
+ * Where a repository URL points, so the forms npm writes for one repository compare equal:
+ * `git+https://github.com/a/b.git`, `https://github.com/A/b`, `github:a/b`, `git@github.com:a/b.git`.
+ */
+export function repositoryId(url: string): string {
+  const value = url
+    .trim()
+    .toLowerCase()
+    .replace(/[?#].*$/, '')
+  const id = /^[\w.-]+\/[\w.-]+$/.test(value)
+    ? `github.com/${value}`
+    : value
+        .replace(/^git\+/, '')
+        .replace(/^(github|gitlab|bitbucket):/, (_, host: string) =>
+          host === 'bitbucket' ? 'bitbucket.org/' : `${host}.com/`,
+        )
+        .replace(/^[a-z]+:\/\//, '')
+        .replace(/^[^@/]+@/, '')
+        .replace(/^([^/:]+):(?!\d)/, '$1/')
+        .replace(/^www\./, '')
+  const path = id.replace(/\/+$/, '').replace(/\.git$/, '')
+  // A GitHub URL can point inside the repository (`/tree/main/packages/x`): keep owner and name.
+  return path.startsWith('github.com/')
+    ? path
+        .split('/')
+        .slice(0, 3)
+        .join('/')
+        .replace(/\.git$/, '')
+    : path
 }
 
 export async function collectRegistry(
@@ -185,13 +218,19 @@ export async function collectRegistry(
         version,
         ...(meta.time[version] ? {publishedAt: meta.time[version]} : {}),
       }))
+    const id = (url?: string) => (url ? repositoryId(url) : undefined)
+    // Gained or lost counts too: upstream releases and issues are read from the target's.
+    const moved = Boolean(
+      previous && id(previous.repository) !== id(target.repository),
+    )
     return {
       status: previous === null ? 'partial' : 'ok',
       ...(target.deprecated ? {deprecated: target.deprecated} : {}),
       ...(target.repository ? {repository: target.repository} : {}),
-      repositoryChanged: Boolean(
-        previous && previous.repository !== target.repository,
-      ),
+      ...(moved && previous?.repository
+        ? {previousRepository: previous.repository}
+        : {}),
+      repositoryChanged: moved,
       ...(toPublishedAt
         ? {
             toPublishedAt,

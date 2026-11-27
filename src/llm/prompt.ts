@@ -6,7 +6,7 @@ import {
 } from '../diff/files.ts'
 import type {PackageEvidence} from '../evidence.ts'
 import {LANGUAGE_NAME, type Language} from '../i18n.ts'
-import {floorFor, usedFor} from '../verdict.ts'
+import {type FloorReason, floorFor, usedFor} from '../verdict.ts'
 
 export interface EvidenceRef {
   id: string
@@ -164,6 +164,24 @@ function trimPatch(patch: string, max: number): string {
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/** The package-controlled strings a floor reason carries, capped so they cannot crowd out the evidence. */
+function capReason(r: FloorReason): FloorReason {
+  switch (r.code) {
+    case 'deprecated':
+      return {...r, message: truncate(r.message, 300)}
+    case 'install-script':
+      return {...r, command: truncate(r.command, 300)}
+    case 'repository-changed':
+      return {
+        ...r,
+        ...(r.from ? {from: truncate(r.from, 300)} : {}),
+        ...(r.to ? {to: truncate(r.to, 300)} : {}),
+      }
+    default:
+      return r
+  }
 }
 
 /** A collected excerpt split into its header and hunks, so it can be shown a hunk at a time. */
@@ -518,9 +536,7 @@ export function buildPrompt(
     })),
     deterministicFloor: {
       floor: floor.floor,
-      reasons: floor.reasons.map((r) =>
-        r.code === 'deprecated' ? {...r, message: truncate(r.message, 300)} : r,
-      ),
+      reasons: floor.reasons.map(capReason),
       safeBlocked: floor.safeBlocked,
     },
     changedFiles: {
@@ -734,9 +750,7 @@ export function buildPrompt(
       evidence.registry.deprecated = truncate(evidence.registry.deprecated, 500)
     }
     evidence.deterministicFloor.reasons =
-      evidence.deterministicFloor.reasons.map((r) =>
-        r.code === 'deprecated' ? {...r, message: truncate(r.message, 300)} : r,
-      )
+      evidence.deterministicFloor.reasons.map(capReason)
   }
   // Set before the excerpts grow into what is left, so the count cannot push the prompt over.
   evidence.manifestOmitted = e.manifest.length - evidence.manifestChanges.length

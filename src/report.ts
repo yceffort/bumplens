@@ -177,6 +177,20 @@ function safeReason(reason: FloorReason): FloorReason {
       return {...reason, ids: reason.ids.map(escapeText)}
     case 'deprecated':
       return {...reason, message: escapeText(clip(reason.message, MAX_ENTRY))}
+    // The command and the URLs go only into the full reason, never into a table cell.
+    case 'install-script':
+      return {
+        ...reason,
+        command: codeSafe(clip(reason.command, MAX_NAME), false),
+      }
+    case 'repository-changed':
+      return {
+        ...reason,
+        ...(reason.from
+          ? {from: codeSafe(clip(reason.from, MAX_NAME), false)}
+          : {}),
+        ...(reason.to ? {to: codeSafe(clip(reason.to, MAX_NAME), false)} : {}),
+      }
   }
 }
 
@@ -664,7 +678,10 @@ function axes(p: PackageReport, m: Messages): string[] {
       diffScope.push(m.llmExcerpts(p.promptExcerpts, p.promptExcerptsCut ?? 0))
   }
   if (p.llm) diffScope.push(m.llmChangeCount(p.llm.changes.length))
-  const diffBlocked = blockedFor(['tarball', 'files', 'api'])
+  const diffSignals = [
+    ...reasonsFor(['install-script']),
+    ...blockedFor(['tarball', 'files', 'api']),
+  ]
 
   const osv = e.osv
   const issuesScope: string[] = []
@@ -748,13 +765,18 @@ function axes(p: PackageReport, m: Messages): string[] {
     '|---|---|---|',
     row(
       m.axes.diff,
-      diffBlocked.length > 0 ? diffBlocked : [m.notUsedForVerdict],
+      diffSignals.length > 0 ? diffSignals : [m.noInstallScript],
       diffScope,
     ),
     row(
       m.axes.issues,
       [
-        ...reasonsFor(['vuln-introduced', 'vuln-remaining', 'deprecated']),
+        ...reasonsFor([
+          'vuln-introduced',
+          'vuln-remaining',
+          'deprecated',
+          'repository-changed',
+        ]),
         ...blockedFor(['osv']),
       ],
       issuesScope,
@@ -871,9 +893,31 @@ function introduced(p: PackageReport, m: Messages): string[] {
   ]
 }
 
+/** An install script added or changed, a repository that moved: what to check for each. */
+function supplyChain(p: PackageReport, m: Messages): string[] {
+  return p.reasons.flatMap((r) => {
+    if (r.code === 'install-script')
+      return [
+        m.checkInstallScript(
+          code(r.script),
+          r.kind,
+          code(clip(r.command, MAX_ENTRY)),
+        ),
+      ]
+    if (r.code === 'repository-changed')
+      return [
+        m.checkRepository(
+          r.from ? code(clip(r.from, MAX_NAME)) : null,
+          r.to ? code(clip(r.to, MAX_NAME)) : null,
+        ),
+      ]
+    return []
+  })
+}
+
 /**
  * What the rules find that weighs on merging whatever the LLM says: new vulnerabilities, a
- * deprecated version, sources that failed.
+ * deprecated version, install scripts and a moved repository, sources that failed.
  */
 function alerts(p: PackageReport, m: Messages): string[] {
   return [
@@ -885,6 +929,7 @@ function alerts(p: PackageReport, m: Messages): string[] {
           ),
         ]
       : []),
+    ...supplyChain(p, m),
     ...p.safeBlocked.map((source) => m.checkBlocked(m.sources[source])),
   ]
 }
@@ -959,6 +1004,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     out.push(
       m.checkDeprecated(escapeText(clip(e.registry.deprecated, MAX_ENTRY))),
     )
+  out.push(...supplyChain(p, m))
   for (const source of p.safeBlocked)
     out.push(m.checkBlocked(m.sources[source]))
   if (leadOf(p)?.source === 'llm') out.push(m.checkLlm)

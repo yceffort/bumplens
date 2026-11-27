@@ -209,6 +209,7 @@ describe('collectRegistry', () => {
       status: 'ok',
       deprecated: 'use 1.1.1',
       repository: 'github:o/new',
+      previousRepository: 'github:o/old',
       repositoryChanged: true,
       toPublishedAt: '2026-11-20T00:00:00.000Z',
       ageDays: 7,
@@ -250,6 +251,41 @@ describe('collectRegistry', () => {
     expect(
       (await collectRegistry('pkg', '1.0.0', '1.1.0', added.deps))
         .repositoryChanged,
+    ).toBe(true)
+  })
+
+  it('does not count another way of writing the same repository as a change', async () => {
+    const pair = (before: string, after: string) =>
+      fakeNpm((args) => {
+        if (args[1] === 'pkg') return JSON.stringify(meta)
+        if (args[1] === 'pkg@1.1.0')
+          return JSON.stringify({version: '1.1.0', repository: {url: after}})
+        return JSON.stringify({version: '1.0.0', repository: before})
+      }).deps
+    for (const [before, after] of [
+      ['github:O/r', 'git+https://github.com/o/r.git'],
+      ['o/r', 'git+ssh://git@github.com/o/r.git'],
+      ['https://github.com/o/r/tree/main/packages/p', 'https://github.com/o/r'],
+      ['git@gitlab.com:g/r.git', 'https://gitlab.com/g/r'],
+    ] as const) {
+      const evidence = await collectRegistry(
+        'pkg',
+        '1.0.0',
+        '1.1.0',
+        pair(before, after),
+      )
+      expect([before, evidence.repositoryChanged]).toEqual([before, false])
+      expect(evidence.previousRepository).toBeUndefined()
+    }
+    expect(
+      (
+        await collectRegistry(
+          'pkg',
+          '1.0.0',
+          '1.1.0',
+          pair('github:o/r', 'https://github.com/evil/r'),
+        )
+      ).repositoryChanged,
     ).toBe(true)
   })
 

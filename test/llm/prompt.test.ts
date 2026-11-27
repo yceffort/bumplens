@@ -300,6 +300,36 @@ describe('buildPrompt', () => {
     expect(() => JSON.parse(small.user)).not.toThrow()
   })
 
+  it('caps the install script and repository a floor reason carries', () => {
+    const e = makeEvidence({
+      manifest: [
+        {
+          field: 'scripts',
+          key: 'postinstall',
+          kind: 'added',
+          after: 'x'.repeat(5_000),
+        },
+      ],
+      registry: {
+        status: 'ok',
+        repository: `https://github.com/o/${'r'.repeat(5_000)}`,
+        previousRepository: 'https://github.com/o/p',
+        repositoryChanged: true,
+        later: [],
+        versions: [],
+      },
+    })
+    const {reasons} = JSON.parse(buildPrompt(e, 'en').user).deterministicFloor
+    expect(reasons).toMatchObject([
+      {code: 'install-script', command: `${'x'.repeat(300)}…`},
+      {
+        code: 'repository-changed',
+        from: 'https://github.com/o/p',
+        to: `https://github.com/o/${'r'.repeat(279)}…`,
+      },
+    ])
+  })
+
   it('ignores id-like strings in package-controlled values', () => {
     const issues = Array.from({length: 10}, (_, i) => ({
       number: i,
