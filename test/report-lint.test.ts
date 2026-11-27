@@ -94,22 +94,58 @@ function rich(): Report {
   }
 }
 
+/** The same report with LLM changes, so the open change list and the change details are linted too. */
+function withChanges(): Report {
+  const report = rich()
+  const pkg = report.packages[0] as Report['packages'][number]
+  pkg.llm = {
+    ...(pkg.llm as NonNullable<typeof pkg.llm>),
+    headline: 'params encode `[` and `]`, data: URLs are size-checked',
+    changes: [
+      {
+        kind: 'behavior',
+        breaking: true,
+        title: '`AxiosError.cause`: `unknown`',
+        summary: 'before, after',
+        refs: ['I1'],
+      },
+      {
+        kind: 'fix',
+        breaking: false,
+        title: 'data: URL size check',
+        summary: 'before, after',
+        refs: ['I1'],
+      },
+      {
+        kind: 'internal',
+        breaking: false,
+        title: 'deps raised',
+        summary: 'before, after',
+        refs: ['I1'],
+      },
+    ],
+  }
+  return report
+}
+
 describe('rendered report', () => {
-  it.each(['ko', 'en'] as const)(
-    'passes markdownlint (%s)',
-    async (language) => {
-      const dir = mkdtempSync(join(tmpdir(), 'bumplens-mdlint-'))
-      writeFileSync(
-        join(dir, 'report.md'),
-        renderMarkdown({...rich(), language}),
-      )
-      // HTML (<details>) and the marker comment before the heading are part of the comment format.
-      writeFileSync(
-        join(dir, '.markdownlint-cli2.jsonc'),
-        '{"config": {"MD013": false, "MD033": false, "MD041": false, "MD060": false}}',
-      )
-      const result = await run(bin, ['report.md'], {cwd: dir})
-      expect(result.stdout + result.stderr).toContain('Summary: 0 error(s)')
-    },
-  )
+  it.each([
+    ['ko', 'without LLM changes', rich],
+    ['en', 'without LLM changes', rich],
+    ['ko', 'with LLM changes', withChanges],
+    ['en', 'with LLM changes', withChanges],
+  ] as const)('passes markdownlint (%s, %s)', async (language, _, build) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-mdlint-'))
+    writeFileSync(
+      join(dir, 'report.md'),
+      renderMarkdown({...build(), language}),
+    )
+    // HTML (<details>) and the marker comment before the heading are part of the comment format.
+    writeFileSync(
+      join(dir, '.markdownlint-cli2.jsonc'),
+      '{"config": {"MD013": false, "MD033": false, "MD041": false, "MD060": false}}',
+    )
+    const result = await run(bin, ['report.md'], {cwd: dir})
+    expect(result.stdout + result.stderr).toContain('Summary: 0 error(s)')
+  })
 })

@@ -128,7 +128,7 @@ describe('renderMarkdown', () => {
     expect(md).not.toContain('<img')
     expect(md).toContain('@​everyone')
     expect(md).not.toContain('<b>t</b>')
-    expect(md).toContain('- &lt;b&gt;t&lt;/b&gt; @\u200bteam')
+    expect(md).toContain('  - &lt;b&gt;t&lt;/b&gt; @\u200bteam')
   })
 
   it('stays within the budget and reports omitted details and rows', () => {
@@ -1563,17 +1563,12 @@ describe('what changed', () => {
       [
         '### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나',
         '',
-        '**⚠️ 깨질 수 있는 변경**',
-        '',
-        '- `AxiosError.cause`: `unknown` _(우리 코드가 쓰는 API)_',
-        '',
-        '**동작 변경**',
-        '',
-        '- fetch: FormData Content-Type',
-        '',
-        '**버그 수정**',
-        '',
-        '- data: URL size check',
+        '- **⚠️ 깨질 수 있는 변경**',
+        '  - `AxiosError.cause`: `unknown` _(우리 코드가 쓰는 API)_',
+        '- **동작 변경**',
+        '  - fetch: FormData Content-Type',
+        '- **버그 수정**',
+        '  - data: URL size check',
         '',
         '',
       ].join('\n'),
@@ -1752,7 +1747,7 @@ describe('what changed', () => {
     expect(md).toContain('댓글 길이 예산 때문에')
     // Every title stays open; the folded details keep the first five summaries.
     expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
-    expect(md).toContain('- title 7\n')
+    expect(md).toContain('  - title 7\n')
     expect(md).toContain('- **title 4**: fix 4')
     expect(md).not.toContain('fix 5')
     expect(md).toContain('… +3')
@@ -1775,7 +1770,7 @@ describe('what changed', () => {
     const md = renderMarkdown(report([p]), {budget: 4500})
     expect(md.length).toBeLessThanOrEqual(4500)
     expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
-    expect(md).toContain('- title 0 _(우리 코드가 쓰는 API)_\n')
+    expect(md).toContain('  - title 0 _(우리 코드가 쓰는 API)_\n')
     expect(md).toContain(
       '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
     )
@@ -1856,7 +1851,7 @@ describe('what changed', () => {
     })
     const md = renderMarkdown(report([p]))
     expect(md).toContain(
-      '- `a|b` and `<img src=x>` keep lib/adapters/fetch.js, stray \\` tick',
+      '  - `a|b` and `<img src=x>` keep lib/adapters/fetch.js, stray \\` tick',
     )
     expect(md).toContain(': uses `F1` and lib/adapters/fetch.js')
     // The table and the box get the whole headline, code span and its pipe included.

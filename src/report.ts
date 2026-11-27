@@ -1347,15 +1347,15 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
   let left = limit
   const group = (title: string, items: typeof changes) => {
     if (items.length === 0 || left <= 0) return
-    out.push(`**${title}**`, '')
+    // A group is a bold item with its titles nested: a list, not headings that the details repeat.
+    out.push(`- **${title}**`)
     for (const c of items.slice(0, left)) {
       const ours = c.refs.some((id) => {
         const r = refs.get(id)
         return r?.kind === 'api' && r.used
       })
-      out.push(`- ${prose(c.title, p.refs)}${ours ? ` _(${m.ourApi})_` : ''}`)
+      out.push(`  - ${prose(c.title, p.refs)}${ours ? ` _(${m.ourApi})_` : ''}`)
     }
-    out.push('')
     left -= items.length
   }
   group(
@@ -1368,7 +1368,6 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
       changes.filter((c) => !c.breaking && c.kind === kind),
     )
   if (changes.length > limit) out.push(`- … +${changes.length - limit}`)
-  while (out.at(-1) === '') out.pop()
   return out
 }
 
