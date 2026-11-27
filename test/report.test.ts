@@ -1860,4 +1860,53 @@ describe('what changed', () => {
     // The box is no table: its code span keeps the pipe as written.
     expect(md).toContain('with `x|y`.')
   })
+
+  it('escapes a code span of only spaces, so it cannot end the span before it and free markup', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            title: '`[x](https://evil.example)`` `',
+            summary: 's',
+            refs: ['C1'],
+          },
+        ]),
+        headline: '`<img src=x>`` `',
+      },
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain('  - `[x](https://evil.example)`\\` \\`\n')
+    expect(md).toContain('| `<img src=x>`\\` \\` |')
+    expect(md).not.toContain('```')
+  })
+
+  it('keeps a backslash before a pipe from ending the table cell inside a code span', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            title: 't',
+            summary: 's',
+            refs: ['C1'],
+          },
+        ]),
+        headline: '`a\\|https://evil.example/y` and `b\\\\|c`',
+      },
+    })
+    const row = renderMarkdown(report([p]))
+      .split('\n')
+      .find((l) => l.startsWith('| `axios`'))
+    // Odd runs of backslashes before each pipe: the table parser reads every pipe as escaped.
+    expect(row).toContain(
+      '`a\\\\\\|https://evil.example/y` and `b\\\\\\\\\\|c`',
+    )
+    // A cell ends at a pipe after an even run of backslashes: seven columns, eight such pipes.
+    expect((row ?? '').match(/(?<!\\)(?:\\\\)*\|/g)).toHaveLength(8)
+  })
 })

@@ -91,26 +91,30 @@ function prose(text: string, refs: EvidenceRef[], table = false): string {
   return text
     .trim()
     .split(/(`[^`\n]+`)/)
-    .map((part, i) =>
-      i % 2 === 1
-        ? table
-          ? code(part.slice(1, -1))
-          : `\`${part.slice(1, -1).replace(/\s+/g, ' ').trim()}\``
-        : escapeText(part).replace(/\b[ACFILMRUV]\d+\b/g, (id) => {
-            const ref = byId.get(id)
-            return ref ? escapeText(ref.short) : id
-          }),
-    )
+    .map((part, i) => {
+      const inner = part.slice(1, -1).replace(/\s+/g, ' ').trim()
+      // A span of only spaces would become an empty pair of backticks, which joins the closing
+      // backtick of the span before it and ends neither: it is escaped as text instead.
+      if (i % 2 === 1 && inner) return table ? code(inner) : `\`${inner}\``
+      return escapeText(part).replace(/\b[ACFILMRUV]\d+\b/g, (id) => {
+        const ref = byId.get(id)
+        return ref ? escapeText(ref.short) : id
+      })
+    })
     .join('')
 }
 
 /** Text that goes inside a code span: markdown is inert there, but backticks, newlines and pipes are not. */
 function codeSafe(value: string): string {
-  return value
-    .replace(/`/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\|/g, '\\|')
+  return (
+    value
+      .replace(/`/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+      // A table ends a cell at a pipe unless an odd run of backslashes comes before it, even inside
+      // a code span: double the run the value has, then escape the pipe.
+      .replace(/(\\*)\|/g, (_, run: string) => `${run}${run}\\|`)
+  )
 }
 
 function code(value: string): string {
