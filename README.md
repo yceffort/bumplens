@@ -420,6 +420,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 - Dependency paths of transitive packages are computed per `name@version` in the lockfile. When one version is installed in several places with different dependencies (nested npm installs, pnpm peer variants), a path that does not exist can appear.
 - Packages from pnpm named registries (`foo@work:1.0.0`) are listed as skipped, because the npm CLI cannot be pointed at that registry safely.
 - Packages without bundled types get no API diff; the LLM falls back to the file diff.
+- Usage is read from the tracked `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` files: imports, re-exports, `require()` and `import()`. A package used only from `.vue`, `.svelte` or `.astro` files, named as a string in a configuration (a plugin or a preset), or run as a command from `package.json` scripts shows no usage, and the rules that need usage do not apply to it.
 - Issue search results are candidates. A mention of the version does not prove the defect.
 - The comment is capped at 60,000 characters and 100 table rows. The GitHub comment limit is 65,536 characters; the limit on a given GHES instance was not checked.
 
