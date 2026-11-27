@@ -1246,3 +1246,220 @@ describe('import relation review round 2', () => {
     )
   })
 })
+
+describe('later versions', () => {
+  function remaining(later: PackageReport['evidence']['later']) {
+    const p = pkg('axios', 'review', {
+      reasons: [{code: 'vuln-remaining', ids: ['A']}],
+    })
+    p.evidence.osv = {
+      status: 'ok',
+      fromOnly: [],
+      both: [vuln('A', 'HIGH')],
+      toOnly: [],
+      detailed: 1,
+    }
+    if (later) p.evidence.later = later
+    return p
+  }
+
+  it('suggests the lowest later version without OSV matches, everywhere a reader looks', () => {
+    const md = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [
+            {version: '1.12.1', count: 32},
+            {version: '1.13.0', count: 36},
+            {version: '1.20.0', count: 0},
+          ],
+          total: 3,
+          clean: '1.20.0',
+        }),
+      ]),
+    )
+    expect(md).toContain(
+      '남음 1. OSV 매칭이 없는 가장 낮은 후속 버전: `1.20.0` (후속 안정 버전 3개 중 3개 조회, 호환성 미검증).',
+    )
+    expect(md).toContain(
+      '- 조회한 후속 안정 버전 3개 중 OSV 매칭이 없는 가장 낮은 버전은 `1.20.0`입니다. 호환성은 검증하지 않았으니',
+    )
+    expect(md).toContain(
+      '후속 버전 3개 중 3개 조회, 매칭 없는 가장 낮은 버전 `1.20.0`',
+    )
+    expect(md).toContain(
+      '- **후속 버전별 OSV 매칭 수**: `1.12.1` 32, `1.13.0` 36, `1.20.0` 0',
+    )
+  })
+
+  it('flags a deprecated candidate and says when none or not all were checked', () => {
+    const deprecated = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [{version: '1.14.1', count: 0}],
+          total: 1,
+          clean: '1.14.1',
+          cleanDeprecated: 'compromised <b>',
+        }),
+      ]),
+    )
+    expect(deprecated).toContain(
+      '`1.14.1` (후속 안정 버전 1개 중 1개 조회, 호환성 미검증, deprecated).',
+    )
+    expect(deprecated).toContain(
+      '`1.14.1`이지만 npm에서 deprecated입니다: compromised &lt;b&gt;. 이 버전으로 바꾸기 전에 deprecated 사유부터 확인하세요.',
+    )
+    expect(deprecated).not.toContain('대상을 이 버전으로 바꿔')
+    const unknown = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [{version: '1.3.0', count: 0}],
+          total: 1,
+          clean: '1.3.0',
+          cleanChecked: false,
+        }),
+      ]),
+    )
+    expect(unknown).toContain('deprecated 여부 미확인).')
+    expect(unknown).toContain('deprecated 여부를 확인하지 못했고')
+    const none = renderMarkdown(
+      report([
+        remaining({
+          status: 'ok',
+          checked: [{version: '1.13.0', count: 2}],
+          total: 40,
+        }),
+      ]),
+    )
+    expect(none).toContain(
+      '조회한 후속 안정 버전 1개 모두 OSV 매칭이 있습니다 (전체 40개 중 처음 1개만 조회).',
+    )
+    expect(none).toContain(
+      '**후속 버전별 OSV 매칭 수 (전체 40개 중 처음 1개)**',
+    )
+    const failed = renderMarkdown(
+      report([remaining({status: 'failed', checked: [], total: 3})]),
+    )
+    expect(failed).toContain(
+      '후속 버전의 OSV 조회가 실패해 다른 버전을 제안하지 못했습니다.',
+    )
+    expect(failed).not.toContain('매칭 없는 가장 낮은')
+  })
+})
+
+describe('collected facts', () => {
+  it('leaves out an API section with nothing to list', () => {
+    const p = pkg('p', 'safe')
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'none',
+        changes: [],
+        unresolved: [],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toContain('**공개 API 변화**')
+    expect(md).toContain('타입 선언이 없어 API 비교 안 함')
+  })
+})
+
+describe('later version summary under a tight budget', () => {
+  it('keeps the lookup scope and the compatibility caveat in the box', () => {
+    const p = pkg('axios', 'review', {
+      reasons: [{code: 'vuln-remaining', ids: ['A']}],
+    })
+    p.evidence.osv = {
+      status: 'ok',
+      fromOnly: [],
+      both: [vuln('A', 'HIGH')],
+      toOnly: [],
+      detailed: 1,
+    }
+    p.evidence.later = {
+      status: 'ok',
+      checked: Array.from({length: 30}, (_, i) => ({
+        version: `1.${i + 1}.0`,
+        count: i === 29 ? 0 : 1,
+      })),
+      total: 40,
+      clean: '1.30.0',
+      cleanChecked: true,
+    }
+    p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(400))
+    const md = renderMarkdown(report([p]), {budget: 1000})
+    expect(md.length).toBeLessThanOrEqual(1000)
+    expect(md).not.toContain('<b>axios</b>')
+    expect(md).toContain(
+      '`1.30.0` (후속 안정 버전 40개 중 30개 조회, 호환성 미검증)',
+    )
+  })
+})
+
+describe('later version citations', () => {
+  it('renders an LLM citation of the later-version lookup', () => {
+    const p = pkg('p', 'review', {
+      refs: [
+        {
+          id: 'L1',
+          kind: 'later',
+          label: 'OSV lookup of later versions (lowest without matches: 1.3.0)',
+          short: 'OSV: 1.3.0',
+        },
+      ],
+      llm: {
+        verdict: 'review',
+        headline: 'h',
+        diffSummary: [],
+        knownIssues: [{ref: 'L1', note: 'retarget per L1'}],
+        impact: [],
+        recommendation: 'r',
+      },
+    })
+    expect(renderMarkdown(report([p]))).toContain(
+      '- OSV lookup of later versions (lowest without matches: 1.3.0): retarget per OSV: 1.3.0',
+    )
+  })
+})
+
+describe('import relation export choice', () => {
+  it('keeps a second file in the drawing when top-ranked exports all sit in one file', () => {
+    const removed = Array.from({length: 8}, (_, i) => `gone${i}`)
+    const p = pkg('p', 'risky', {
+      reasons: [
+        ...removed.map((name) => ({code: 'export-removed' as const, name})),
+        {code: 'export-changed', name: 'z'},
+      ],
+    })
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 2,
+      sites: [site('src/a.ts', 1, removed), site('src/b.ts', 1, ['z'])],
+      usedBySpecifier: {p: [...removed, 'z']},
+    }
+    p.evidence.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          ...removed.map((name) => ({
+            name,
+            kind: 'removed' as const,
+            before: 'x',
+          })),
+          {name: 'z', kind: 'changed', before: 'a', after: 'b'},
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    const [graph] = mermaidBlocks(md)
+    expect(graph).toContain('["src/b.ts"]')
+    expect(graph).toContain('["z (변경)"]:::changed')
+    expect(md).toContain('export 9개 중 8개')
+  })
+})

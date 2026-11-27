@@ -2,8 +2,14 @@ import type {PackageReport, Report} from './analyze.ts'
 import {type ExportChange, importDiagram, pathDiagram} from './diagrams.ts'
 import type {ApiChange} from './diff/api.ts'
 import {realSpecifier} from './evidence.ts'
-import {MESSAGES, type Messages, type Severity, type VulnGroup} from './i18n.ts'
-import type {Vuln} from './issues/osv.ts'
+import {
+  type LaterDeprecation,
+  MESSAGES,
+  type Messages,
+  type Severity,
+  type VulnGroup,
+} from './i18n.ts'
+import type {LaterOsv, Vuln} from './issues/osv.ts'
 import type {EvidenceRef} from './llm/prompt.ts'
 import type {Bump} from './types.ts'
 import type {UsageSite} from './usage.ts'
@@ -73,7 +79,7 @@ export function escapeText(value: string): string {
 /** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
 function prose(text: string, refs: EvidenceRef[]): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text.trim()).replace(/\b[AIRUV]\d+\b/g, (id) => {
+  return escapeText(text.trim()).replace(/\b[AILRUV]\d+\b/g, (id) => {
     const ref = byId.get(id)
     return ref ? escapeText(ref.short) : id
   })
@@ -199,6 +205,15 @@ function sitesFor(
         s.imported.includes(name) ||
         s.members.includes(name)),
   )
+}
+
+function laterDeprecation(later: LaterOsv): LaterDeprecation {
+  if (later.cleanDeprecated)
+    return {
+      kind: 'deprecated',
+      message: escapeText(clip(later.cleanDeprecated, MAX_ENTRY)),
+    }
+  return later.cleanChecked === false ? {kind: 'unknown'} : {kind: 'none'}
 }
 
 function severityOf(v: Vuln): Severity {
@@ -445,9 +460,29 @@ function relationSection(
   const lines = ['', `### ${m.relationTitle}`, '']
 
   if (diagrams) {
+    // Exports by rank, but when they all sit in one file, trade the lowest one for the best export
+    // of another file so the drawing still relates two files.
+    const ranked = [...exports.keys()].sort(order)
+    const picked = ranked.slice(0, MAX_DIAGRAM_EXPORTS)
+    const linkedFiles = () =>
+      [...byFile.values()].filter((keys) => picked.some((k) => keys.has(k)))
+        .length
+    if (linkedFiles() < 2) {
+      const other = ranked.find(
+        (key) =>
+          !picked.includes(key) &&
+          [...byFile.values()].some(
+            (keys) => keys.has(key) && !picked.some((k) => keys.has(k)),
+          ),
+      )
+      if (other) {
+        if (picked.length >= MAX_DIAGRAM_EXPORTS) picked.pop()
+        picked.push(other)
+      }
+    }
     const shownExports = [...exports]
+      .filter(([key]) => picked.includes(key))
       .sort(([a], [b]) => order(a, b))
-      .slice(0, MAX_DIAGRAM_EXPORTS)
     const shownKeys = new Set(shownExports.map(([key]) => key))
     // Keep only links to drawn exports before choosing files, so no chosen file ends up unlinked.
     const linked = [...byFile]
@@ -585,6 +620,14 @@ function axes(p: PackageReport, m: Messages): string[] {
     issuesScope.push(m.osvScope(total, osv.detailed, osv.fromOnly.length))
   }
   issuesScope.push(...note(m.sources.osv, osv.status))
+  if (e.later?.status === 'ok' && e.later.checked.length > 0)
+    issuesScope.push(
+      m.laterScope(
+        e.later.checked.length,
+        e.later.total,
+        e.later.clean ? code(e.later.clean) : null,
+      ),
+    )
   if (e.upstream.issuesStatus === 'ok' || e.upstream.issuesStatus === 'partial')
     issuesScope.push(m.issuesScope(e.upstream.issues.length))
   issuesScope.push(...note(m.sources.issues, e.upstream.issuesStatus))
@@ -820,6 +863,17 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
 
   if (e.osv.both.length > 0)
     out.push(m.checkRemaining(e.osv.both.length, breakdown(e.osv.both, m)))
+  if (e.later?.status === 'failed') out.push(m.checkLaterFailed)
+  else if (e.later?.clean)
+    out.push(
+      m.checkLaterClean(
+        code(e.later.clean),
+        e.later.checked.length,
+        laterDeprecation(e.later),
+      ),
+    )
+  else if (e.later && e.later.checked.length > 0)
+    out.push(m.checkLaterNone(e.later.checked.length, e.later.total))
   if (e.registry.deprecated)
     out.push(
       m.checkDeprecated(escapeText(clip(e.registry.deprecated, MAX_ENTRY))),
@@ -879,7 +933,12 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     )
   }
   for (const diff of e.api.diffs) {
-    if (diff.changes.length === 0 && diff.status === 'bundled') continue
+    // Nothing to list: no changes, and either both sides have types or neither does.
+    if (
+      diff.changes.length === 0 &&
+      (diff.status === 'bundled' || diff.status === 'none')
+    )
+      continue
     const used = usedFor(e, diff.specifier) ?? new Set<string>()
     out.push(
       `- **${m.apiChanges}** (${code(diff.specifier)}, ${diff.condition}, ${diff.status})`,
@@ -938,6 +997,13 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       `- **${m.laterVersions(shown, e.registry.later.length)}**: ${e.registry.later
         .slice(0, MAX_LIST)
         .map((l) => code(l.version))
+        .join(', ')}`,
+    )
+  }
+  if (e.later && e.later.checked.length > 0) {
+    out.push(
+      `- **${m.laterTitle(e.later.checked.length, e.later.total)}**: ${e.later.checked
+        .map((c) => `${code(c.version)} ${c.count}`)
         .join(', ')}`,
     )
   }
@@ -1115,8 +1181,17 @@ function summaryBox(
       osv.fromOnly.length + osv.toOnly.length + osv.both.length > 0
         ? ` ${m.security(osv.fromOnly.length, osv.toOnly.length, osv.both.length)}`
         : ''
+    const found = p.evidence.later
+    const later = found?.clean
+      ? m.laterClean(
+          code(found.clean),
+          found.checked.length,
+          found.total,
+          laterDeprecation(found),
+        )
+      : ''
     lines.push(
-      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}`,
+      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}`,
     )
   }
   if (flagged.length > leads)

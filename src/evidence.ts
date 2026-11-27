@@ -5,12 +5,18 @@ import {type ApiDiff, diffApi} from './diff/api.ts'
 import {type FileDiff, diffFiles} from './diff/files.ts'
 import {type ManifestChange, diffManifest} from './diff/manifest.ts'
 import {type UpstreamResult, fetchUpstream} from './issues/github.ts'
-import {type OsvResult, queryOsv} from './issues/osv.ts'
+import {
+  type LaterOsv,
+  type OsvResult,
+  queryLater,
+  queryOsv,
+} from './issues/osv.ts'
 import {
   type NpmDeps,
   type RegistryEvidence,
   collectRegistry,
   extractPackage,
+  fetchVersionMeta,
   makeWorkdir,
 } from './registry.ts'
 import type {Bump, EvidenceStatus} from './types.ts'
@@ -25,6 +31,11 @@ export interface PackageEvidence {
   api: {status: EvidenceStatus; diffs: ApiDiff[]}
   usage: Usage
   osv: OsvResult
+  /**
+   * OSV lookups of later versions, made only when the target version still matches vulnerabilities
+   * and OSV is on.
+   */
+  later?: LaterOsv
   upstream: UpstreamResult
   warnings: string[]
 }
@@ -170,6 +181,27 @@ export async function collectEvidence(
     }
 
     const registry = await registryPromise
+    const osv = await osvPromise
+    let later: LaterOsv | undefined
+    if (
+      (osv.status === 'ok' || osv.status === 'partial') &&
+      osv.both.length + osv.toOnly.length > 0 &&
+      registry.later.length > 0
+    ) {
+      later = await queryLater(
+        name,
+        registry.later.map((l) => l.version),
+        ctx.fetchImpl,
+      )
+      // A version with no known vulnerability can still be deprecated, for example after a compromise.
+      if (later.clean) {
+        const meta = await fetchVersionMeta(name, later.clean, ctx.npm).catch(
+          () => null,
+        )
+        later.cleanChecked = meta !== null
+        if (meta?.deprecated) later.cleanDeprecated = meta.deprecated
+      }
+    }
     if (registry.status === 'failed') warnings.push('registry metadata failed')
     if (registry.repositoryChanged)
       warnings.push('repository URL differs between the two versions')
@@ -192,7 +224,8 @@ export async function collectEvidence(
       files,
       api,
       usage,
-      osv: await osvPromise,
+      osv,
+      ...(later ? {later} : {}),
       upstream,
       warnings,
     }

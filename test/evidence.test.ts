@@ -109,6 +109,62 @@ describe('collectEvidence', () => {
     expect(e.warnings.some((w) => w.startsWith('tarball failed'))).toBe(true)
   })
 
+  it('looks up later versions only when the target still matches vulnerabilities', async () => {
+    const npm = fakeNpm({
+      'fixture-api': {
+        tarballs,
+        versions: ['1.0.0', '2.0.0', '2.1.0', '2.2.0'],
+        meta: {'2.2.0': {deprecated: 'compromised, use 2.3.0'}},
+      },
+    })
+    const others = quietFetch()
+    const fetchImpl = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      if (String(input).endsWith('/querybatch')) {
+        const queries = JSON.parse(String(init?.body)).queries as {
+          version: string
+        }[]
+        return Response.json({
+          results: queries.map((q) => ({
+            vulns: q.version === '2.2.0' ? [] : [{id: 'GHSA-x'}],
+          })),
+        })
+      }
+      return others(input, init)
+    }) as typeof fetch
+    const e = await collectEvidence(bump, context({npm, fetchImpl}))
+    expect(e.osv.both.map((v) => v.id)).toEqual(['GHSA-x'])
+    expect(e.later).toEqual({
+      status: 'ok',
+      checked: [
+        {version: '2.1.0', count: 1},
+        {version: '2.2.0', count: 0},
+      ],
+      total: 2,
+      clean: '2.2.0',
+      cleanDeprecated: 'compromised, use 2.3.0',
+      cleanChecked: true,
+    })
+    const quiet = await collectEvidence(bump, context({npm}))
+    expect(quiet.later).toBeUndefined()
+    // When npm cannot say whether the candidate is deprecated, the report must not imply it is not.
+    const flaky = {
+      ...npm,
+      run: (async (cmd, args, opts) =>
+        args[0] === 'view' && args[1] === 'fixture-api@2.2.0'
+          ? {stdout: '', stderr: 'E503', code: 1}
+          : npm.run(cmd, args, opts)) as typeof npm.run,
+    }
+    const unknown = await collectEvidence(
+      bump,
+      context({npm: flaky, fetchImpl}),
+    )
+    expect(unknown.later).toMatchObject({clean: '2.2.0', cleanChecked: false})
+    expect(unknown.later?.cleanDeprecated).toBeUndefined()
+  })
+
   it('does not scan usage for transitive bumps', async () => {
     const e = await collectEvidence(
       {...bump, direct: false, importers: [], importNames: []},

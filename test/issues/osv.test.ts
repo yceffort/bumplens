@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 
-import {queryOsv} from '../../src/issues/osv.ts'
+import {MAX_LATER, queryLater, queryOsv} from '../../src/issues/osv.ts'
 
 type Route = (url: string, body: unknown) => {status?: number; json: unknown}
 
@@ -185,5 +185,106 @@ describe('queryOsv', () => {
     const result = await queryOsv('pkg', undefined, '1.0.0', impl)
     expect(result.status).toBe('partial')
     expect(result.toOnly.map((v) => v.id)).toEqual(['X'])
+  })
+})
+
+describe('queryLater', () => {
+  const counts: Record<string, number> = {
+    '1.1.0': 3,
+    '1.2.0': 1,
+    '1.3.0': 0,
+    '1.4.0': 0,
+  }
+
+  function batch() {
+    return fakeFetch((url, body) => {
+      const queries = (body as {queries: {version: string}[]}).queries
+      return {
+        json: {
+          results: queries.map((q) => ({
+            vulns: Array.from({length: counts[q.version] ?? 2}, (_, i) => ({
+              id: `V${i}`,
+            })),
+          })),
+        },
+      }
+    })
+  }
+
+  it('counts matches per later version and finds the lowest clean one', async () => {
+    const {fetch, calls} = batch()
+    const result = await queryLater(
+      'pkg',
+      ['1.1.0', '1.2.0', '1.3.0', '1.4.0'],
+      fetch,
+    )
+    expect(result).toEqual({
+      status: 'ok',
+      checked: [
+        {version: '1.1.0', count: 3},
+        {version: '1.2.0', count: 1},
+        {version: '1.3.0', count: 0},
+        {version: '1.4.0', count: 0},
+      ],
+      total: 4,
+      clean: '1.3.0',
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('looks up at most MAX_LATER versions and keeps the total', async () => {
+    const {fetch} = batch()
+    const later = Array.from({length: MAX_LATER + 5}, (_, i) => `1.${i + 10}.0`)
+    const result = await queryLater('pkg', later, fetch)
+    expect(result.checked).toHaveLength(MAX_LATER)
+    expect(result.total).toBe(MAX_LATER + 5)
+    expect(result.clean).toBeUndefined()
+  })
+
+  it('fails on malformed results and on paging that does not end', async () => {
+    for (const results of [
+      [false, {}],
+      [{vulns: 'x'}, {}],
+      [{vulns: [{}]}, {}],
+      [{next_page_token: 5}, {}],
+    ]) {
+      const {fetch} = fakeFetch(() => ({json: {results}}))
+      expect((await queryLater('pkg', ['1.1.0', '1.2.0'], fetch)).status).toBe(
+        'failed',
+      )
+    }
+    const repeat = fakeFetch(() => ({
+      json: {results: [{vulns: [{id: 'A'}], next_page_token: 'same'}]},
+    }))
+    expect((await queryLater('pkg', ['1.1.0'], repeat.fetch)).status).toBe(
+      'failed',
+    )
+    expect(repeat.calls.length).toBeLessThanOrEqual(2)
+    let page = 0
+    const endless = fakeFetch(() => ({
+      json: {results: [{next_page_token: `p${++page}`}]},
+    }))
+    expect((await queryLater('pkg', ['1.1.0'], endless.fetch)).status).toBe(
+      'failed',
+    )
+    expect(endless.calls.length).toBeLessThanOrEqual(11)
+  })
+
+  it('reads an empty result object as no match', async () => {
+    const {fetch} = fakeFetch(() => ({
+      json: {results: [{}, {vulns: [{id: 'A'}]}]},
+    }))
+    expect((await queryLater('pkg', ['1.1.0', '1.2.0'], fetch)).clean).toBe(
+      '1.1.0',
+    )
+  })
+
+  it('fails as a whole instead of reporting unchecked versions as clean', async () => {
+    const {fetch} = fakeFetch(() => ({json: {results: [{vulns: []}]}}))
+    expect(await queryLater('pkg', ['1.1.0', '1.2.0'], fetch)).toEqual({
+      status: 'failed',
+      checked: [],
+      total: 2,
+    })
   })
 })

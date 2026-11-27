@@ -6,7 +6,7 @@ bumplens reviews pull requests that change npm dependency versions. For every bu
 
 It is built for the moment a security advisory lands and you need to decide quickly whether the patched version is safe to merge. bumplens does not pick target versions; Renovate, Dependabot or a person does that.
 
-See [an example report](docs/example-report.en.md) for axios 1.11.0 to 1.12.0.
+See the example reports for [axios 1.11.0 to 1.12.0](docs/example-report.en.md) (a direct dependency with a type change, a new vulnerability and a suggested later version) and for [express 4.21.1 to 4.21.2](docs/example-report-express.en.md) (a transitive path-to-regexp update with its dependency path drawn).
 
 ## How it decides
 
@@ -14,7 +14,7 @@ bumplens collects facts with code first, then asks an LLM to interpret them.
 
 1. **Version changes**: reads `pnpm-lock.yaml` (lockfileVersion 9) or `package-lock.json` (lockfileVersion 2 and 3) at the base commit and at `HEAD`. Direct changes are matched per importer; transitive changes are matched through parent edges in the lockfile.
 2. **Diff**: downloads both versions with `npm pack`, compares `package.json` (dependencies, peers, engines, exports, install scripts), changed files, and the public type surface (`.d.ts` per `import` and `require` condition, including class and interface members and internal types the exports reference).
-3. **Known issues**: OSV vulnerabilities split into resolved, still present, and introduced; `deprecated` on the target version; later versions in the same major; upstream GitHub releases in range; upstream issues that mention the target version (shown as candidates).
+3. **Known issues**: OSV vulnerabilities split into resolved, still present, and introduced; `deprecated` on the target version; later versions in the same major; upstream GitHub releases in range; upstream issues that mention the target version (shown as candidates). When the target version still matches vulnerabilities, the later stable versions in the same major (up to 30) are looked up on OSV in one batch, and the lowest one with no match is suggested as a version to retarget to, with its deprecation if npm has one. It is not checked for compatibility; analyze it again after retargeting.
 4. **Impact**: scans your git-tracked JS and TS files for `import`, `export from`, `require()` and `import()` of the package, including members used on namespace and default bindings.
 5. **Verdict**: deterministic rules set a floor (a used export removed or a vulnerability introduced is `risky`; a used export changed, a type entry removed, a vulnerability still present, or a deprecated target is at least `review`; a failed tarball, file diff, API, usage or OSV step forbids `safe`). The final verdict is never below the floor. Without a floor the LLM verdict is used, and with neither the verdict is `unknown`.
 
