@@ -98,6 +98,102 @@ describe('floorFor', () => {
     ).toBe('review')
   })
 
+  it('needs review when an install script is added or changed, for transitive bumps too', () => {
+    const e = evidence({
+      manifest: [
+        {
+          field: 'scripts',
+          key: 'postinstall',
+          kind: 'added',
+          after: 'node setup.js',
+        },
+        {
+          field: 'scripts',
+          key: 'install',
+          kind: 'changed',
+          before: 'node-gyp rebuild',
+          after: 'node x.js',
+        },
+      ],
+    })
+    e.bump.direct = false
+    expect(floorFor(e)).toMatchObject({
+      floor: 'review',
+      reasons: [
+        {
+          code: 'install-script',
+          script: 'postinstall',
+          kind: 'added',
+          command: 'node setup.js',
+        },
+        {
+          code: 'install-script',
+          script: 'install',
+          kind: 'changed',
+          command: 'node x.js',
+        },
+      ],
+    })
+  })
+
+  it('leaves out install scripts removed and prepare, which a registry install does not run', () => {
+    const e = evidence({
+      manifest: [
+        {field: 'scripts', key: 'postinstall', kind: 'removed', before: 'x'},
+        {field: 'scripts', key: 'prepare', kind: 'added', after: 'tsc'},
+        // npm skips an empty script and drops one that is not a string.
+        {
+          field: 'scripts',
+          key: 'install',
+          kind: 'changed',
+          before: 'node x.js',
+          after: ' ',
+        },
+        {field: 'scripts', key: 'preinstall', kind: 'added', after: false},
+      ],
+    })
+    expect(floorFor(e).floor).toBeNull()
+  })
+
+  it('puts an install script ahead of a changed declaration', () => {
+    const e = evidence({
+      api: api([{name: 'run', kind: 'changed'}]),
+      manifest: [
+        {field: 'scripts', key: 'preinstall', kind: 'added', after: 'curl x'},
+      ],
+    })
+    expect(floorFor(e).reasons.map((r) => r.code)).toEqual([
+      'install-script',
+      'export-changed',
+    ])
+  })
+
+  it('needs review when the repository changed', () => {
+    expect(
+      floorFor(
+        evidence({
+          registry: {
+            status: 'ok',
+            repository: 'https://github.com/evil/p',
+            previousRepository: 'https://github.com/o/p',
+            repositoryChanged: true,
+            later: [],
+            versions: [],
+          },
+        }),
+      ),
+    ).toMatchObject({
+      floor: 'review',
+      reasons: [
+        {
+          code: 'repository-changed',
+          from: 'https://github.com/o/p',
+          to: 'https://github.com/evil/p',
+        },
+      ],
+    })
+  })
+
   it('blocks safe when core evidence failed', () => {
     expect(
       floorFor(

@@ -113,7 +113,7 @@ export interface Messages {
   reasonShort: (reason: FloorReason) => string
   axes: {diff: string; issues: string; code: string}
   axisHeaders: [string, string, string]
-  notUsedForVerdict: string
+  noInstallScript: string
   noReason: string
   transitiveCode: string
   filesScope: (changed: number, added: number, removed: number) => string
@@ -170,6 +170,14 @@ export interface Messages {
   checkIntroduced: (vuln: string) => string
   checkRemaining: (count: number, breakdown: string) => string
   checkDeprecated: (message: string) => string
+  checkInstallScript: (
+    script: string,
+    kind: 'added' | 'changed',
+    command: string,
+    /** The command's length when only its start is shown. */
+    length: number | null,
+  ) => string
+  checkRepository: (from: string | null, to: string | null) => string
   checkBlocked: (source: string) => string
   checkLlm: string
   laterClean: (
@@ -372,11 +380,19 @@ const ko: Messages = {
         return `남는 취약점 ${r.ids.length}건`
       case 'deprecated':
         return '대상 버전 deprecated'
+      case 'install-script':
+        return `\`${r.script}\` 스크립트 ${r.kind === 'added' ? '추가' : '변경'}`
+      case 'repository-changed':
+        return !r.to
+          ? 'repository 사라짐'
+          : r.from
+            ? 'repository 변경'
+            : 'repository 생김'
     }
   },
   axes: {diff: '📦 변경 내용', issues: '🛡️ 알려진 이슈', code: '🎯 우리 코드'},
   axisHeaders: ['축', '판정 근거', '수집한 범위'],
-  notUsedForVerdict: '판정에 직접 쓰지 않음 (LLM 해석 참고)',
+  noInstallScript: '설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고)',
   noReason: '없음',
   transitiveCode: '전이 의존성이라 사용처를 보지 않음',
   filesScope: (changed, added, removed) =>
@@ -425,6 +441,10 @@ const ko: Messages = {
     `이 버전에도 남는 취약점 ${count}개${breakdown ? ` (${breakdown})` : ''}는 이 변경으로 해소되지 않습니다.`,
   checkDeprecated: (message) =>
     `대상 버전이 deprecated입니다: ${message}. 다른 버전을 검토하세요.`,
+  checkInstallScript: (script, kind, command, length) =>
+    `설치할 때 실행되는 ${script} 스크립트가 ${kind === 'added' ? '추가됐습니다' : '바뀌었습니다'}: ${command}${length ? ` (전체 ${length.toLocaleString('ko-KR')}자 중 앞부분)` : ''}. 이 스크립트와 그것이 실행하는 파일을 확인하세요. pnpm 10 이상은 빌드를 허용한 패키지에서만 실행합니다.`,
+  checkRepository: (from, to) =>
+    `${!to ? `repository 항목이 사라졌습니다 (이전: ${from})` : from ? `repository가 바뀌었습니다: ${from} → ${to}` : `이전 버전에 없던 repository가 생겼습니다: ${to}`}. 패키지를 관리하는 쪽이 바뀌었는지 확인하세요.`,
   checkBlocked: (source) =>
     `${source} 수집이 실패했습니다. 다시 실행하거나 직접 확인하세요.`,
   checkLlm:
@@ -509,7 +529,7 @@ const ko: Messages = {
   guideTitle: '이 리포트 읽는 법',
   guide: [
     '**판정**: ✅ 안전은 수집한 근거에서 위험 신호를 찾지 못했다는 뜻이며 안전을 보증하지 않습니다. 🟡 검토 필요는 사람이 확인할 항목이 있다는 뜻, 🔴 위험은 그대로 올리면 문제가 될 근거가 있다는 뜻, ⚪ 판정 없음은 판정할 근거가 없다는 뜻입니다.',
-    '**판정 규칙**: 결정론적 규칙(쓰는 export의 제거나 선언 변경, 쓰는 경로의 타입 entry 사라짐, 새로 생기거나 남는 취약점, deprecated)이 하한을 정합니다. 최종 판정은 이 하한보다 낮아지지 않습니다. 하한이 없으면 LLM 판정을 쓰고, 둘 다 없으면 판정 없음입니다. 배포물, 파일 diff, API, 사용처, 취약점 조회 중 하나라도 실패하면 안전 판정을 줄 수 없습니다.',
+    '**판정 규칙**: 결정론적 규칙(쓰는 export의 제거나 선언 변경, 쓰는 경로의 타입 entry 사라짐, 새로 생기거나 남는 취약점, deprecated, 설치할 때 실행되는 스크립트의 추가나 변경, repository 변경)이 하한을 정합니다. 최종 판정은 이 하한보다 낮아지지 않습니다. 하한이 없으면 LLM 판정을 쓰고, 둘 다 없으면 판정 없음입니다. 배포물, 파일 diff, API, 사용처, 취약점 조회 중 하나라도 실패하면 안전 판정을 줄 수 없습니다.',
     '**근거 수집**: 수집됨은 조회가 성공했다는 뜻이지 문제가 없다는 뜻이 아닙니다. 일부만은 결과 일부가 빠졌다는 뜻입니다.',
     '**참조 지점**: git이 추적하는 JS, TS 파일에서 이 패키지를 가리키는 `import`, `export from`, `require()`, `import()` 문의 수입니다. 실제 실행 경로나 취약점 도달 가능성을 뜻하지 않습니다.',
     '**취약점**: OSV ID 단위로 셉니다. 해소는 이번 변경으로 벗어나는 것, 남음은 두 버전 모두 해당하는 것, 신규는 대상 버전에만 해당하는 것입니다.',
@@ -530,6 +550,14 @@ const ko: Messages = {
         return `여전히 남는 취약점: ${ids(r.ids)}`
       case 'deprecated':
         return `대상 버전이 deprecated: ${r.message}`
+      case 'install-script':
+        return `설치할 때 실행되는 \`${r.script}\` 스크립트 ${r.kind === 'added' ? '추가됨' : '변경됨'}`
+      case 'repository-changed':
+        return !r.to
+          ? `repository 사라짐 (이전: \`${r.from}\`)`
+          : r.from
+            ? `repository 변경: \`${r.from}\` → \`${r.to}\``
+            : `repository 생김: \`${r.to}\``
     }
   },
   blocked: (source) =>
@@ -691,6 +719,14 @@ const en: Messages = {
         return `${r.ids.length} remaining vulnerabilities`
       case 'deprecated':
         return 'target version deprecated'
+      case 'install-script':
+        return `\`${r.script}\` script ${r.kind}`
+      case 'repository-changed':
+        return !r.to
+          ? 'repository removed'
+          : r.from
+            ? 'repository changed'
+            : 'repository added'
     }
   },
   axes: {
@@ -699,8 +735,8 @@ const en: Messages = {
     code: '🎯 Our code',
   },
   axisHeaders: ['Area', 'Verdict signals', 'What was collected'],
-  notUsedForVerdict:
-    'not used for the verdict directly (see the LLM interpretation)',
+  noInstallScript:
+    'no install script added or changed (see the LLM interpretation for the rest)',
   noReason: 'none',
   transitiveCode: 'transitive, so usage is not scanned',
   filesScope: (changed, added, removed) =>
@@ -754,6 +790,10 @@ const en: Messages = {
     `${count} vulnerabilities${breakdown ? ` (${breakdown})` : ''} remain in this version; this change does not resolve them.`,
   checkDeprecated: (message) =>
     `The target version is deprecated: ${message}. Consider another version.`,
+  checkInstallScript: (script, kind, command, length) =>
+    `The ${script} script, which runs on install, was ${kind}: ${command}${length ? ` (the start of ${length.toLocaleString('en-US')} characters)` : ''}. Check it and the files it runs. pnpm 10 and later run it only for packages allowed to build.`,
+  checkRepository: (from, to) =>
+    `${!to ? `The repository was removed (it was ${from})` : from ? `The repository changed from ${from} to ${to}` : `A repository the previous version did not have was added: ${to}`}. Check whether the package changed hands.`,
   checkBlocked: (source) =>
     `Collecting ${source} failed. Rerun or check it by hand.`,
   checkLlm:
@@ -843,7 +883,7 @@ const en: Messages = {
   guideTitle: 'How to read this report',
   guide: [
     '**Verdict**: ✅ safe means no risk signal was found in the collected evidence; it is not a guarantee. 🟡 review means there are items a person should check, 🔴 risky means there is evidence the upgrade will cause problems as is, and ⚪ unknown means there was nothing to base a verdict on.',
-    '**Rules**: deterministic rules (a used export removed or redeclared, the type entry of a used path gone, new or remaining vulnerabilities, deprecation) set a floor. The final verdict is never below that floor. Without a floor the LLM verdict is used, and with neither the verdict is unknown. If the tarball, file diff, API, usage or vulnerability lookup fails, the verdict cannot be safe.',
+    '**Rules**: deterministic rules (a used export removed or redeclared, the type entry of a used path gone, new or remaining vulnerabilities, deprecation, an install script added or changed, a repository change) set a floor. The final verdict is never below that floor. Without a floor the LLM verdict is used, and with neither the verdict is unknown. If the tarball, file diff, API, usage or vulnerability lookup fails, the verdict cannot be safe.',
     '**Evidence collection**: collected means the lookup succeeded, not that nothing is wrong. Partial means some results are missing.',
     '**References**: the number of `import`, `export from`, `require()` and `import()` statements that point at this package in git-tracked JS and TS files. They do not mean the code runs or that a vulnerability is reachable.',
     '**Vulnerabilities**: counted by OSV id. Resolved ones affect only the old version, remaining ones affect both, and introduced ones affect only the target version.',
@@ -864,6 +904,14 @@ const en: Messages = {
         return `still affected by ${ids(r.ids)}`
       case 'deprecated':
         return `target version is deprecated: ${r.message}`
+      case 'install-script':
+        return `the \`${r.script}\` script, which runs on install, was ${r.kind}`
+      case 'repository-changed':
+        return !r.to
+          ? `the repository was removed (it was \`${r.from}\`)`
+          : r.from
+            ? `the repository changed from \`${r.from}\` to \`${r.to}\``
+            : `a repository was added: \`${r.to}\``
     }
   },
   blocked: (source) =>

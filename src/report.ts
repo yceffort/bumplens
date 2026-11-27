@@ -20,6 +20,7 @@ import type {Bump} from './types.ts'
 import type {UsageSite} from './usage.ts'
 import {
   type BlockedSource,
+  compactCommand,
   type FloorReason,
   usedFor,
   type Verdict,
@@ -35,6 +36,7 @@ const MAX_WHERE = 3
 const MAX_MEMBERS = 3
 const MAX_DECLARATION = 100
 const MAX_NAME = 100
+const MAX_COMMAND = 300
 const WORD_BACKTRACK = 20
 const MAX_DIAGRAM_FILES = 8
 const MAX_DIAGRAM_EXPORTS = 8
@@ -132,6 +134,18 @@ function code(value: string, table = false): string {
   return `\`${codeSafe(value, table)}\``
 }
 
+/**
+ * A code span that shows the value as written, backticks included: a longer fence around it, so
+ * a command substitution in an install script does not turn into quotes.
+ */
+function literalCode(value: string): string {
+  const runs = value.match(/`+/g) ?? []
+  if (runs.length === 0) return `\`${value}\``
+  const fence = '`'.repeat(Math.max(...runs.map((r) => r.length)) + 1)
+  // One space inside each fence, which GitHub drops, so a backtick at either end stays content.
+  return `${fence} ${value} ${fence}`
+}
+
 function html(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -177,6 +191,18 @@ function safeReason(reason: FloorReason): FloorReason {
       return {...reason, ids: reason.ids.map(escapeText)}
     case 'deprecated':
       return {...reason, message: escapeText(clip(reason.message, MAX_ENTRY))}
+    // The command goes only into the checks, where it is shown on its own.
+    case 'install-script':
+      return reason
+    // The URLs go only into the full reason, never into a table cell.
+    case 'repository-changed':
+      return {
+        ...reason,
+        ...(reason.from
+          ? {from: clip(codeSafe(reason.from, false), MAX_NAME)}
+          : {}),
+        ...(reason.to ? {to: clip(codeSafe(reason.to, false), MAX_NAME)} : {}),
+      }
   }
 }
 
@@ -664,7 +690,10 @@ function axes(p: PackageReport, m: Messages): string[] {
       diffScope.push(m.llmExcerpts(p.promptExcerpts, p.promptExcerptsCut ?? 0))
   }
   if (p.llm) diffScope.push(m.llmChangeCount(p.llm.changes.length))
-  const diffBlocked = blockedFor(['tarball', 'files', 'api'])
+  const diffSignals = [
+    ...reasonsFor(['install-script']),
+    ...blockedFor(['tarball', 'files', 'api']),
+  ]
 
   const osv = e.osv
   const issuesScope: string[] = []
@@ -748,13 +777,18 @@ function axes(p: PackageReport, m: Messages): string[] {
     '|---|---|---|',
     row(
       m.axes.diff,
-      diffBlocked.length > 0 ? diffBlocked : [m.notUsedForVerdict],
+      diffSignals.length > 0 ? diffSignals : [m.noInstallScript],
       diffScope,
     ),
     row(
       m.axes.issues,
       [
-        ...reasonsFor(['vuln-introduced', 'vuln-remaining', 'deprecated']),
+        ...reasonsFor([
+          'vuln-introduced',
+          'vuln-remaining',
+          'deprecated',
+          'repository-changed',
+        ]),
         ...blockedFor(['osv']),
       ],
       issuesScope,
@@ -871,9 +905,37 @@ function introduced(p: PackageReport, m: Messages): string[] {
   ]
 }
 
+/** An install script added or changed, a repository that moved: what to check for each. */
+function supplyChain(p: PackageReport, m: Messages): string[] {
+  return p.reasons.flatMap((r) => {
+    if (r.code === 'install-script') {
+      // Compacted before the cut, so padding cannot hide what follows it; a line break, which a
+      // code span would show as a space, is written `\n` as in package.json.
+      const command = compactCommand(r.command).replace(/\n/g, '\\n')
+      const length = Array.from(command).length
+      return [
+        m.checkInstallScript(
+          code(r.script),
+          r.kind,
+          literalCode(clip(command, MAX_COMMAND)),
+          length > MAX_COMMAND ? length : null,
+        ),
+      ]
+    }
+    if (r.code === 'repository-changed')
+      return [
+        m.checkRepository(
+          r.from ? code(clip(r.from, MAX_NAME)) : null,
+          r.to ? code(clip(r.to, MAX_NAME)) : null,
+        ),
+      ]
+    return []
+  })
+}
+
 /**
  * What the rules find that weighs on merging whatever the LLM says: new vulnerabilities, a
- * deprecated version, sources that failed.
+ * deprecated version, install scripts and a moved repository, sources that failed.
  */
 function alerts(p: PackageReport, m: Messages): string[] {
   return [
@@ -885,6 +947,7 @@ function alerts(p: PackageReport, m: Messages): string[] {
           ),
         ]
       : []),
+    ...supplyChain(p, m),
     ...p.safeBlocked.map((source) => m.checkBlocked(m.sources[source])),
   ]
 }
@@ -959,6 +1022,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     out.push(
       m.checkDeprecated(escapeText(clip(e.registry.deprecated, MAX_ENTRY))),
     )
+  out.push(...supplyChain(p, m))
   for (const source of p.safeBlocked)
     out.push(m.checkBlocked(m.sources[source]))
   if (leadOf(p)?.source === 'llm') out.push(m.checkLlm)

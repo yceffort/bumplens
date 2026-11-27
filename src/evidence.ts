@@ -220,8 +220,6 @@ export async function collectEvidence(
       }
     }
     if (registry.status === 'failed') warnings.push('registry metadata failed')
-    if (registry.repositoryChanged)
-      warnings.push('repository URL differs between the two versions')
     const upstream = ctx.github
       ? await fetchUpstream({
           ...(registry.repository ? {repository: registry.repository} : {}),

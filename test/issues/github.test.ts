@@ -47,6 +47,7 @@ describe('parseGithubRepo', () => {
     ['https://github.com/axios/axios', 'axios/axios'],
     ['github:axios/axios', 'axios/axios'],
     ['axios/axios', 'axios/axios'],
+    ['axios/axios.git', 'axios/axios'],
     ['git@github.com:axios/axios.git', 'axios/axios'],
     ['git+ssh://git@github.com/babel/babel.git#main', 'babel/babel'],
   ])('%s', (input, expected) => {

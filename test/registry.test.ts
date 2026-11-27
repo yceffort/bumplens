@@ -209,6 +209,7 @@ describe('collectRegistry', () => {
       status: 'ok',
       deprecated: 'use 1.1.1',
       repository: 'github:o/new',
+      previousRepository: 'github:o/old',
       repositoryChanged: true,
       toPublishedAt: '2026-11-20T00:00:00.000Z',
       ageDays: 7,
@@ -251,6 +252,64 @@ describe('collectRegistry', () => {
       (await collectRegistry('pkg', '1.0.0', '1.1.0', added.deps))
         .repositoryChanged,
     ).toBe(true)
+  })
+
+  it('does not count another way of writing the same repository as a change', async () => {
+    const pair = (before: string, after: string) =>
+      fakeNpm((args) => {
+        if (args[1] === 'pkg') return JSON.stringify(meta)
+        if (args[1] === 'pkg@1.1.0')
+          return JSON.stringify({version: '1.1.0', repository: {url: after}})
+        return JSON.stringify({version: '1.0.0', repository: before})
+      }).deps
+    const changed = async (before: string, after: string) => {
+      const evidence = await collectRegistry(
+        'pkg',
+        '1.0.0',
+        '1.1.0',
+        pair(before, after),
+      )
+      // Both versions read, so a false is a comparison and not a missing side.
+      expect([before, evidence.status]).toEqual([before, 'ok'])
+      return evidence.repositoryChanged
+    }
+    for (const [before, after] of [
+      ['github:O/r', 'git+https://github.com/o/r.git'],
+      ['o/r', 'git+ssh://git@github.com/o/r.git'],
+      [
+        'git@github.com:3rd-Eden/r.git',
+        'git+https://github.com/3rd-Eden/r.git',
+      ],
+      ['https://github.com/o/r/tree/main/packages/p', 'https://github.com/o/r'],
+      ['git@gitlab.com:g/r.git', 'https://gitlab.com/g/r'],
+      ['https://gitlab.com/g/r/-/tree/main/packages/p', 'gitlab:g/r'],
+      // npm's colon form of git+ssh, a port, a `#` part, a trailing slash, `.git` on a shorthand.
+      ['git+ssh://git@github.com:o/r.git', 'git+https://github.com/o/r.git'],
+      ['git+ssh://git@gitlab.com:g/sub/r.git', 'https://gitlab.com/g/sub/r'],
+      ['ssh://git@GITLAB.COM:22/g/r.git', 'https://gitlab.com/g/r'],
+      ['git@gitlab.com:123/r.git', 'https://gitlab.com/123/r'],
+      ['github:o/r#main', 'https://github.com/o/r'],
+      ['o/r#main', 'https://github.com/o/r'],
+      ['git@github.com:O/R.git/', 'https://github.com/o/r'],
+      ['o/r.git', 'https://github.com/o/r.git'],
+    ] as const)
+      expect([before, await changed(before, after)]).toEqual([before, false])
+    for (const [before, after] of [
+      ['github:o/r', 'https://github.com/evil/r'],
+      // The upstream lookup resolves the dots and reads attacker/r.
+      ['https://github.com/o/r', 'https://github.com/o/r/../../attacker/r'],
+      ['https://gitlab.com/g/r', 'https://gitlab.com/g/r/../../evil/r'],
+      ['https://github.com/o/r', 'git@github.com:o/r/../../attacker/r'],
+      // Another host may keep paths case-sensitive, read `-` as a directory, or omit the user.
+      ['https://git.example.org/Team/R.git', 'https://git.example.org/team/r'],
+      [
+        'https://git.example.org/t/-/one.git',
+        'https://git.example.org/t/-/two.git',
+      ],
+      ['git.example.org:g/r.git', 'evil.example.org:g/r.git'],
+      ['alice@git.example.org:r.git', 'bob@git.example.org:r.git'],
+    ] as const)
+      expect([after, await changed(before, after)]).toEqual([after, true])
   })
 
   it('finds the publish time of a v-prefixed target', async () => {

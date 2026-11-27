@@ -300,6 +300,51 @@ describe('buildPrompt', () => {
     expect(() => JSON.parse(small.user)).not.toThrow()
   })
 
+  it('caps the install script and repository a floor reason carries', () => {
+    const e = makeEvidence({
+      manifest: [
+        {
+          field: 'scripts',
+          key: 'postinstall',
+          kind: 'added',
+          after: 'x'.repeat(5_000),
+        },
+        {
+          field: 'scripts',
+          key: 'install',
+          kind: 'added',
+          after: `node a.js${' '.repeat(500)}&& node b.js`,
+        },
+        {
+          field: 'scripts',
+          key: 'preinstall',
+          kind: 'added',
+          after: 'node verify.js\n\n  \t\nnode install.js',
+        },
+      ],
+      registry: {
+        status: 'ok',
+        repository: `https://github.com/o/${'r'.repeat(5_000)}`,
+        previousRepository: 'https://github.com/o/p',
+        repositoryChanged: true,
+        later: [],
+        versions: [],
+      },
+    })
+    const {reasons} = JSON.parse(buildPrompt(e, 'en').user).deterministicFloor
+    expect(reasons).toMatchObject([
+      {code: 'install-script', command: `${'x'.repeat(300)}…`},
+      {code: 'install-script', command: 'node a.js && node b.js'},
+      // A line break separates commands, so it stays one.
+      {code: 'install-script', command: 'node verify.js\nnode install.js'},
+      {
+        code: 'repository-changed',
+        from: 'https://github.com/o/p',
+        to: `https://github.com/o/${'r'.repeat(279)}…`,
+      },
+    ])
+  })
+
   it('ignores id-like strings in package-controlled values', () => {
     const issues = Array.from({length: 10}, (_, i) => ({
       number: i,

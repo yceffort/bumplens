@@ -13,6 +13,13 @@ export type FloorReason =
   | {code: 'entry-removed'; specifier: string; condition: string}
   | {code: 'vuln-introduced' | 'vuln-remaining'; ids: string[]}
   | {code: 'deprecated'; message: string}
+  | {
+      code: 'install-script'
+      script: string
+      kind: 'added' | 'changed'
+      command: string
+    }
+  | {code: 'repository-changed'; from?: string; to?: string}
 
 export type BlockedSource = 'tarball' | 'files' | 'api' | 'usage' | 'osv'
 
@@ -20,6 +27,20 @@ export interface Floor {
   floor: Exclude<Verdict, 'safe' | 'unknown'> | null
   reasons: FloorReason[]
   safeBlocked: BlockedSource[]
+}
+
+/** Scripts that run when the package is installed from the registry; `prepare` does not. */
+const INSTALL_SCRIPTS = new Set(['preinstall', 'install', 'postinstall'])
+
+/**
+ * An install command with runs of spaces and tabs as one space and blank lines dropped, so padding
+ * cannot push the rest past a cut; line breaks stay, since they separate commands.
+ */
+export function compactCommand(command: string): string {
+  return command
+    .replace(/[^\S\r\n]+/g, ' ')
+    .replace(/\s*[\r\n]\s*/g, '\n')
+    .trim()
 }
 
 /**
@@ -50,6 +71,24 @@ export function floorFor(e: PackageEvidence): Floor {
       reasons.push(reason)
   }
 
+  // Install scripts run whether or not our code imports the package, transitive ones too. Raised
+  // first: the lead is the first review reason, and code run on install outweighs a declaration.
+  for (const change of e.manifest) {
+    if (
+      change.field !== 'scripts' ||
+      !INSTALL_SCRIPTS.has(change.key ?? '') ||
+      change.kind === 'removed'
+    )
+      continue
+    // npm runs a non-empty string; an empty one or another type turns the script off.
+    if (typeof change.after !== 'string' || change.after.trim() === '') continue
+    raise('review', {
+      code: 'install-script',
+      script: change.key!,
+      kind: change.kind,
+      command: compactCommand(change.after),
+    })
+  }
   // A failed scan still proves the usage it found; safe is blocked for it separately below.
   if (e.bump.direct && e.usage.status !== 'disabled') {
     for (const diff of e.api.diffs) {
@@ -80,6 +119,14 @@ export function floorFor(e: PackageEvidence): Floor {
     raise('review', {code: 'vuln-remaining', ids: e.osv.both.map((v) => v.id)})
   if (e.registry.deprecated)
     raise('review', {code: 'deprecated', message: e.registry.deprecated})
+  if (e.registry.repositoryChanged)
+    raise('review', {
+      code: 'repository-changed',
+      ...(e.registry.previousRepository
+        ? {from: e.registry.previousRepository}
+        : {}),
+      ...(e.registry.repository ? {to: e.registry.repository} : {}),
+    })
 
   const safeBlocked: BlockedSource[] = []
   if (e.tarball.status === 'failed') safeBlocked.push('tarball')
