@@ -49,13 +49,13 @@ export async function withRetry<T>(run: () => Promise<T>, times = 3): Promise<T>
 > [!WARNING]
 > **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 1개: 🟡 검토 필요 1. 분석하지 않은 변경 4개.
 >
-> - `axios` 1.16.0 → 1.21.1, 🟡 검토 필요: 사용 중인 `AxiosError` 선언 변경 외 3건 (결정론적 규칙). 보안 변화: 해소 20, 신규 0, 남음 0. 주요 변경: 헤더 기본값은 plain 객체만 인정, AxiosError cause 비열거화, NO\_PROXY CIDR 반영.
+> - `axios` 1.16.0 → 1.21.1, 🟡 검토 필요: 사용 중인 `AxiosError` 선언 변경 외 3건 (결정론적 규칙). 보안 변화: 해소 20, 신규 0, 남음 0. 주요 변경: 헤더 기본값은 일반 객체만 인정, 순환 `params` 거부, FormData 깊이 100 제한, `AxiosError` 제네릭 `P` 추가.
 >
 > 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
 
 | 패키지 | 버전 | 구분 | 주요 변경 | 판정 | 사유 | 근거 수집 |
 |---|---|---|---|---|---|---|
-| `axios` | 1.16.0 → 1.21.1 | 직접, minor | 헤더 기본값은 plain 객체만 인정, AxiosError cause 비열거화, NO\_PROXY CIDR 반영 | 🟡 검토 필요 | 쓰는 `AxiosError` 선언 변경 외 3건 | 모두 수집됨 |
+| `axios` | 1.16.0 → 1.21.1 | 직접, minor | 헤더 기본값은 일반 객체만 인정, 순환 `params` 거부, FormData 깊이 100 제한, `AxiosError` 제네릭 `P` 추가 | 🟡 검토 필요 | 쓰는 `AxiosError` 선언 변경 외 3건 | 모두 수집됨 |
 
 분석하지 않은 변경 4개:
 
@@ -63,33 +63,33 @@ export async function withRetry<T>(run: () => Promise<T>, times = 3): Promise<T>
 
 ### `axios` 1.16.0 → 1.21.1
 
-**판단**: 🟡 검토 필요. 배포 환경의 프록시 환경 변수가 바뀐 우회 규칙과 맞는지, 오류 로그 형식 변화가 수집에 문제없는지 확인하고 타입 검사가 통과하면 병합해도 됩니다.
+**판단**: 🟡 검토 필요. 타입 검사가 통과하고 `JSON.stringify(error)` 로그 출력이 기대와 같으면 그대로 병합해도 됩니다. 프록시를 거치는 배포라면 스테이징 요청으로 TLS 연결도 확인하십시오.
 
 #### 올리기 전에 확인할 것
 
-1. **배포 환경의 `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` 값 확인**: src/client.ts:3로 만든 인스턴스의 src/client.ts:7 요청은 Node에서 실행되면 HTTP 어댑터가 프록시 환경 변수를 따릅니다. `NO_PROXY`에 CIDR 항목이나 `0.0.0.0`이 있으면 이전에 프록시를 거치던 요청이 직접 연결로 바뀌고, CONNECT 터널에는 `https.globalAgent`의 TLS 옵션이 적용됩니다. 배포 설정의 환경 변수를 읽고, 프록시가 필요한 망이면 스테이징에서 실제 요청으로 확인하십시오. 근거: `src/client.ts:3`, `src/client.ts:7`, `lib/helpers/shouldBypassProxy.js:1-15` (일부만 봄), CHANGELOG.md 1.21.0, [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx)
-2. **오류 로그의 `JSON.stringify(error)` 출력 변화 확인**: src/client.ts:1 10행은 `AxiosError`를 `JSON.stringify`로 기록합니다. `cause`가 비열거 속성이 되고 `stack`에 `Caused by:`가 붙으면서 로그 내용과 길이가 달라질 수 있어, 이를 파싱하는 로그 수집이나 알림이 영향을 받을 수 있습니다. 실패하는 요청 하나로 두 버전의 출력을 비교하십시오. 11행의 `error.cause?.message`는 계속 읽힙니다. 근거: `src/client.ts:1`, [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0
-3. **새 타입 선언으로 `tsc --noEmit` 실행**: src/client.ts:1과 src/retry.ts:1는 `instanceof AxiosError`로 좁힌 뒤 `error.response.status`와 `error.cause`를 읽고, src/retry.ts:8는 `isCancel`을 호출합니다. 두 선언에 기본값 있는 제네릭 `P`가 추가되고 `response` 타입이 `AxiosResponse<T, D, {}, P>`로 바뀌었으므로, 프로젝트 타입 검사가 그대로 통과하는지 확인하십시오. 근거: `src/client.ts:1`, `src/retry.ts:1`, `src/retry.ts:8`, `axios: AxiosError changed`, `axios: isCancel changed`
+1. **`tsc --noEmit`으로 새 타입에서 컴파일되는지 확인**: src/client.ts:1, src/retry.ts:1는 `AxiosError`, `isCancel`, `axios.create`를 쓰고 src/client.ts:7는 `api.get` 반환값을 받습니다. 제네릭 `P`와 응답 기본값 마커 타입이 추가되어 응답 `data` 추론이나 `isCancel` 좁히기가 달라지면 컴파일 에러가 날 수 있습니다. 새 버전 설치 후 프로젝트 타입 검사(`tsc --noEmit` 등)를 실행해 확인하십시오. 근거: `src/client.ts:1`, `src/client.ts:7`, `src/retry.ts:1`, `src/retry.ts:8`, `axios: AxiosError changed`, `axios: isCancel changed`, `axios: default changed`, CHANGELOG.md 1.21.0
+2. **`JSON.stringify(error)` 로그 출력이 그대로인지 확인**: src/client.ts:1 10행은 `AxiosError`를 `JSON.stringify`로 로그에 남기고 11행은 `error.cause?.message`를 읽습니다. `cause`가 열거 불가가 되고 `stack`에 `Caused by:`가 붙어, 로그 수집이나 알림이 특정 필드를 파싱한다면 결과가 달라질 수 있습니다. 실패 요청을 내는 테스트에서 이전 버전과 출력을 비교하고 11행 메시지에 원인이 남는지 보십시오. 근거: `src/client.ts:1`, [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0
+3. **배포 환경의 프록시 변수와 `https.globalAgent` 설정 확인**: src/client.ts:3, src/client.ts:7는 `proxy`나 `httpsAgent`를 넘기지 않으므로 영향은 실행 환경에 달려 있습니다. 배포 환경이 프록시를 거쳐 HTTPS로 나간다면 CONNECT 터널이 이제 `https.globalAgent`의 TLS 옵션을 적용하므로, 그 옵션을 다른 곳에서 바꿨다면 핸드셰이크 결과가 달라질 수 있습니다. `HTTPS_PROXY`, `NO_PROXY` 등의 설정을 읽고 스테이징에서 요청 1건으로 확인하십시오. 근거: `src/client.ts:3`, `src/client.ts:7`, CHANGELOG.md 1.21.0, `package.json dependencies.https-proxy-agent`, `lib/helpers/shouldBypassProxy.js:1-15` (일부만 봄)
 
 #### 무엇이 바뀌었나
 
 - **⚠️ 깨질 수 있는 변경**
-  - 헤더 기본값: plain 객체와 호환 `AxiosHeaders`만 기본값으로 인정 _(보이는 사용처에는 해당 없음)_
-  - Node 프록시: `NO_PROXY` CIDR 반영, `0.0.0.0` 루프백, CONNECT TLS 적용
-  - `baseURL` 결합: 끝 슬래시를 개수와 관계없이 모두 제거 _(보이는 사용처에는 해당 없음)_
-  - `formDataToJSON`: 중첩 100단계 초과 시 오류 _(보이는 사용처에는 해당 없음)_
-- **동작 변경**
-  - `AxiosError#cause`: 비열거로 바뀌고 `stack`에 `Caused by:` 추가 _(우리 코드 해당: `src/client.ts:1`)_
+  - 헤더 기본값: 커스텀 클래스 인스턴스는 더 이상 기본값이 아님 _(보이는 사용처에는 해당 없음)_
   - `params`: 순환 참조가 있으면 `ERR_BAD_OPTION_VALUE`로 거부 _(보이는 사용처에는 해당 없음)_
-  - `buildFullPath`: `//` 없는 `http:`, `https:` URL 검사 추가
+  - `formDataToJSON`: 100단계 넘는 중첩은 `ERR_FORM_DATA_DEPTH_EXCEEDED` _(보이는 사용처에는 해당 없음)_
+- **동작 변경**
+  - `AxiosError`: `cause`는 열거 불가, `stack`에 `Caused by:` 추가 _(우리 코드 해당: `src/client.ts:1`)_
+  - 프록시 HTTPS CONNECT 터널: `httpsAgent`/`https.globalAgent` TLS 옵션 적용
+  - `buildFullPath`: `//` 없는 `http:`/`https:` URL 검사와 URL 마스킹 추가
 - **새 기능**
-  - 타입: `AxiosError`와 `isCancel`에 기본값 있는 제네릭 `P` 추가 _(우리 코드 해당: `src/client.ts:1`)_
-  - Node HTTP: zstd 응답 해제 추가, `Accept-Encoding` 광고는 옵션
-  - `response.duration`: 어댑터 실행 시간(ms) 필드 추가 _(보이는 사용처에는 해당 없음)_
+  - 타입: `AxiosError`, `isCancel`에 기본값 있는 제네릭 `P` 추가 _(우리 코드 해당: `src/client.ts:1`)_
+  - `transitional`: zstd 광고, UTF-8 Basic 인증 등 옵트인 옵션 추가
+  - 응답: `response.duration`(ms) 추가, `error.response`에도 포함 _(보이는 사용처에는 해당 없음)_
+  - `HttpStatusCode`: `ContentTooLarge`(413) 추가, `PayloadTooLarge` 폐기 예정 _(보이는 사용처에는 해당 없음)_
 - **버그 수정**
-  - fetch 어댑터: 암묵적 `cache: 'default'` 거부 런타임에서 요청 복구
+  - `baseURL` 결합: 끝 슬래시 3개 이상도 모두 제거 _(보이는 사용처에는 해당 없음)_
 - **내부 변경**
-  - 의존성: `https-proxy-agent` 추가, `follow-redirects`와 `form-data` 하한 상향
+  - 의존성: `follow-redirects` `^1.16.2`, `form-data` `^4.0.6`으로 하한 상향
 
 <details><summary><b>axios</b> 1.16.0 → 1.21.1: 🟡 검토 필요, 쓰는 <code>AxiosError</code> 선언 변경 외 3건</summary>
 
@@ -97,30 +97,30 @@ export async function withRetry<T>(run: () => Promise<T>, times = 3): Promise<T>
 
 #### ⚠️ 깨질 수 있는 변경
 
-- **헤더 기본값: plain 객체와 호환 `AxiosHeaders`만 기본값으로 인정**: 공통 또는 메서드별 헤더 기본값을 설정할 때 적용됩니다. 1.21.0부터 plain 객체, null 프로토타입 맵, 호환되는 `AxiosHeaders` 인스턴스만 기본값 묶음으로 인정하고 `Link` 같은 리터럴 헤더는 보존됩니다. 커스텀 클래스 인스턴스를 기본값으로 쓰던 코드는 plain 맵으로 바꿔야 합니다. 메서드 목록에 `options`, `purge`, `link`, `unlink`가 추가되어 `defaults.headers`의 메서드별 칸도 늘었습니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), `lib/defaults/index.js:172-176` (일부만 봄), `lib/core/methodList.js:1-17`, `src/client.ts:3`, `src/client.ts:7`
-- **Node 프록시: `NO_PROXY` CIDR 반영, `0.0.0.0` 루프백, CONNECT TLS 적용**: Node HTTP 어댑터가 설정이나 환경 변수의 프록시를 쓸 때 적용됩니다. 이전에는 CIDR 형식의 `NO_PROXY` 항목이 무시되어 내부 IP 대역도 프록시를 거쳤으나 이제 우회 대상으로 반영되고, 우회 판단에서 `0.0.0.0`도 루프백으로 보며 호스트 끝의 점을 제거하는 처리가 추가되었습니다. HTTPS CONNECT 터널은 명시한 `httpsAgent` 또는 `https.globalAgent`의 원본 TLS 옵션(사용자 CA 등)을 적용합니다. _(동작 변경)_ 근거: `lib/helpers/shouldBypassProxy.js:1-15` (일부만 봄), CHANGELOG.md 1.21.0, [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx), `src/client.ts:3`, `src/client.ts:7`
-- **`baseURL` 결합: 끝 슬래시를 개수와 관계없이 모두 제거**: `baseURL`과 상대 경로를 합칠 때 적용됩니다. 이전 정규식은 `baseURL` 끝의 슬래시를 최대 두 개까지만 지웠지만, 이제 끝의 슬래시를 전부 지운 뒤 `/` 하나로 잇습니다. 슬래시가 세 개 이상 붙은 `baseURL`에서만 결과 URL이 달라집니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: `lib/helpers/combineURLs.js:10-23`, `src/client.ts:3`
-- **`formDataToJSON`: 중첩 100단계 초과 시 오류**: `FormData`를 JSON 객체로 바꾸는 `formDataToJSON`에서 적용됩니다. 과도한 재귀로 서비스 거부가 가능했던 문제(GHSA-42h9-826w-cgv3)에 대응해, 이제 중첩이 100단계를 넘으면 `ERR_FORM_DATA_DEPTH_EXCEEDED` 코드의 `AxiosError`를 던집니다. 이 한도는 `toFormData`의 기본 중첩 한도와 같은 값입니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: `lib/helpers/formDataToJSON.js:2-18` (일부만 봄), `lib/helpers/toFormData.js:5-13` (일부만 봄), [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3), `src/client.ts:7`
+- **헤더 기본값: 커스텀 클래스 인스턴스는 더 이상 기본값이 아님**: 이전에는 `headers`의 `common`이나 메서드 키에 커스텀 클래스 인스턴스를 넣어도 기본값으로 처리됐습니다. 이제 일반 객체, null 프로토타입 맵, 호환 `AxiosHeaders` 인스턴스만 공통/메서드별 기본값으로 보고, `Link` 같은 실제 헤더는 그대로 보존합니다. 메서드별 기본값 키 목록도 `options`, `purge`, `link`, `unlink`가 추가된 `methodList`로 바뀌었습니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), `lib/defaults/index.js:172-176` (일부만 봄), `lib/core/methodList.js:1-17`, `src/client.ts:3`
+- **`params`: 순환 참조가 있으면 `ERR_BAD_OPTION_VALUE`로 거부**: `mergeConfig`가 새 `assertParamsAcyclic`을 가져와 설정 병합 단계에서 `params`의 순환 참조를 검사합니다. 노트에 따르면 순환 `params`는 이제 `ERR_BAD_OPTION_VALUE`로 거부됩니다. 검사가 직렬화기와 무관하게 병합 단계에서 돈다면 커스텀 `paramsSerializer`로 순환을 처리하던 코드도 해당되지만, 호출부는 잘린 diff에 보이지 않습니다. 같은 노트는 희소 배열이나 인덱스가 아닌 숫자 키의 폼 필드가 키 형태로 직렬화된다고 적고 있습니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: CHANGELOG.md 1.21.0, `lib/core/mergeConfig.js:3-12` (일부만 봄), `lib/core/assertParamsAcyclic.js:1-16` (일부만 봄), `src/client.ts:3`, `src/client.ts:7`
+- **`formDataToJSON`: 100단계 넘는 중첩은 `ERR_FORM_DATA_DEPTH_EXCEEDED`**: 이전에는 깊이 제한이 없었고, 이제 `formDataToJSON`은 필드 중첩이 100단계를 넘으면 `ERR_FORM_DATA_DEPTH_EXCEEDED` 코드의 `AxiosError`를 던집니다. 한도 상수 `DEFAULT_FORM_DATA_MAX_DEPTH`(100)는 `toFormData`에도 추가되어 양방향 변환이 대칭이 되도록 공유되지만, `toFormData` 쪽 적용 방식은 잘린 diff에 보이지 않습니다. _(동작 변경, 보이는 사용처에는 해당 없음)_ 근거: `lib/helpers/formDataToJSON.js:2-18` (일부만 봄), `lib/helpers/toFormData.js:5-13` (일부만 봄), [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3), `src/client.ts:7`
 
 #### 동작 변경
 
-- **`AxiosError#cause`: 비열거로 바뀌고 `stack`에 `Caused by:` 추가**: 릴리스 노트에 따르면 1.18.1부터 순환 참조 직렬화 문제를 막으려고 `cause`가 열거되지 않는 속성이 되었고, 1.21.0부터 감싼 오류의 스택이 `error.stack` 뒤에 `Caused by:`로 덧붙습니다. `error.cause?.message` 같은 읽기는 열거 여부와 무관하게 동작하지만, 직렬화 결과와 스택 문자열은 달라질 수 있습니다. 관련 diff는 일부만 보여 `toJSON` 변경 여부는 확인되지 않습니다. _(우리 코드 해당: `src/client.ts:1`)_ 근거: [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `lib/core/AxiosError.js:4-8` (일부만 봄), `src/client.ts:1`
-- **`params`: 순환 참조가 있으면 `ERR_BAD_OPTION_VALUE`로 거부**: `params`에 순환 참조가 있는 객체를 넘길 때 적용됩니다. 1.21.0부터 설정 병합 단계에서 `assertParamsAcyclic`로 순환을 검사해 `ERR_BAD_OPTION_VALUE`로 요청을 거부합니다. 이전 버전의 동작은 근거에 나와 있지 않습니다. _(보이는 사용처에는 해당 없음)_ 근거: CHANGELOG.md 1.21.0, `lib/core/mergeConfig.js:3-12` (일부만 봄), `lib/core/assertParamsAcyclic.js:1-16` (일부만 봄), `src/client.ts:3`, `src/client.ts:7`
-- **`buildFullPath`: `//` 없는 `http:`, `https:` URL 검사 추가**: 요청 URL을 만드는 `buildFullPath`에 `//`가 빠진 `http:`, `https:` 형태를 찾는 정규식, WHATWG 방식의 URL 전처리, `AxiosError`와 URL 속 비밀값을 가리는 `REDACTED` 가져오기가 추가되었습니다. 이런 URL을 오류로 처리하는 것으로 보이나 해당 hunk가 잘려 실제 동작은 확인되지 않습니다. 요청 경로나 `baseURL`이 이런 형태일 때만 해당합니다. 근거: `lib/core/buildFullPath.js:1-10` (일부만 봄), `lib/helpers/normalizeURLForProtocolCheck.js:1-22` (일부만 봄), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), `src/client.ts:7`
+- **`AxiosError`: `cause`는 열거 불가, `stack`에 `Caused by:` 추가**: 1.18.1 노트에 따르면 순환 참조를 막기 위해 `AxiosError#cause`가 열거 불가 속성이 되었습니다. 1.21.0 노트에 따르면 감싼 에러의 스택이 `error.stack` 끝에 `Caused by:` 아래로 덧붙습니다. `error.cause` 직접 접근은 그대로지만, 자체 키를 열거하는 직렬화나 `stack` 문자열을 파싱하는 로그는 결과가 달라질 수 있습니다. 노트와 diff가 잘려 있어 `toJSON` 출력의 구체적 변화는 확인되지 않습니다. _(우리 코드 해당: `src/client.ts:1`)_ 근거: [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `lib/core/AxiosError.js:4-8` (일부만 봄), `src/client.ts:1`
+- **프록시 HTTPS CONNECT 터널: `httpsAgent`/`https.globalAgent` TLS 옵션 적용**: 프록시를 거치는 HTTPS 요청의 CONNECT 터널이 이제 명시한 `httpsAgent`, 없으면 `https.globalAgent`의 현재 TLS 옵션(사용자 CA 등)을 적용합니다. 노트는 이전에는 이 설정이 터널에서 유지되지 않았음을 시사합니다. 함께 `https-proxy-agent` `^5.0.1` 의존성이 추가되었고, 프록시 우회 판정의 루프백 호스트에 `0.0.0.0`이 추가되었습니다. 기존 TLS 설정에 따라 결과가 달라질 수 있으나 증거로는 확정되지 않습니다. 근거: CHANGELOG.md 1.21.0, `package.json dependencies.https-proxy-agent`, `lib/helpers/shouldBypassProxy.js:1-15` (일부만 봄), `src/client.ts:3`
+- **`buildFullPath`: `//` 없는 `http:`/`https:` URL 검사와 URL 마스킹 추가**: `buildFullPath`가 `AxiosError`, `REDACTED`, WHATWG URL 전처리를 따르는 `normalizeURLForProtocolCheck`를 새로 가져오고, `http:`나 `https:` 뒤에 `//`가 없는 형태를 찾는 패턴을 정의합니다. 보이는 줄로는 `https:example.com` 같은 URL을 감지하고 비밀이 담길 수 있는 부분을 가린 URL을 에러에 넣는 것으로 보이나, hunk가 잘려 언제 에러를 던지는지는 확인되지 않습니다. 근거: `lib/core/buildFullPath.js:1-10` (일부만 봄), `lib/helpers/normalizeURLForProtocolCheck.js:1-22` (일부만 봄), `lib/core/AxiosError.js:4-8` (일부만 봄), `src/client.ts:7`
 
 #### 새 기능
 
-- **타입: `AxiosError`와 `isCancel`에 기본값 있는 제네릭 `P` 추가**: 이전 `AxiosError<T, D>`와 `isCancel<T>`가 `AxiosError<T, D, P>`, `isCancel<T, D, P>`로 바뀌고 `config`, `response` 타입에도 `P`가 전달됩니다(`response`는 `AxiosResponse<T, D, {}, P>`). 새 매개변수는 모두 `any` 기본값이라 제네릭을 직접 지정하지 않는 코드는 그대로 통과할 것으로 보입니다. ESM과 CommonJS 선언이 함께 바뀌었고 `TS2527` 수정도 포함됩니다. _(우리 코드가 쓰는 API, 우리 코드 해당: `src/client.ts:1`)_ 근거: `axios: AxiosError changed`, `axios: isCancel changed`, `axios: default changed`, CHANGELOG.md 1.21.0, `src/client.ts:1`, `src/retry.ts:1`, `src/retry.ts:8`
-- **Node HTTP: zstd 응답 해제 추가, `Accept-Encoding` 광고는 옵션**: 1.17.0 노트는 Node HTTP 어댑터에 zstd 해제를 추가했다고 밝히며, diff에는 `zlib.createZstdDecompress`가 있을 때만 켜지는 `isZstdSupported`와 `ACCEPT_ENCODING_WITH_ZSTD`가 보입니다. `transitional.advertiseZstdAcceptEncoding` 기본값이 `false`라 기본 `Accept-Encoding`에 `zstd`가 붙지 않는 것으로 보이나, 선택 로직은 잘린 부분에 있어 확인되지 않습니다. 근거: [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), `lib/defaults/transitional.js:6-11`, `lib/adapters/http.js:48-59` (일부만 봄)
-- **`response.duration`: 어댑터 실행 시간(ms) 필드 추가**: 1.21.0부터 응답과 `error.response`에 어댑터 실행 시간을 밀리초로 담은 `duration`이 붙습니다. 인터셉터와 변환은 제외하며 스트림 응답은 스트림을 받을 수 있는 시점에 측정을 멈추고, 기존 `duration` 값은 Axios가 덮어쓴다고 노트가 밝힙니다(문장이 잘림). 1.21.1에서 `performance.now()`를 우선 쓰도록 바꿔 Next.js 사전 렌더링 실패를 고쳤습니다. _(보이는 사용처에는 해당 없음)_ 근거: CHANGELOG.md 1.21.0, `lib/core/dispatchRequest.js:26-35` (일부만 봄), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), `src/client.ts:1`, `src/retry.ts:1`
+- **타입: `AxiosError`, `isCancel`에 기본값 있는 제네릭 `P` 추가**: 이전에는 `AxiosError<T, D>`와 `isCancel<T>`였고, 이제 `AxiosError<T, D, P = any>`, `isCancel<T, D, P>`이며 `config`, `response`, `from`의 타입에도 `P`가 전달됩니다. 새 매개변수는 모두 기본값이 있어 기존 표기는 그대로 컴파일될 것으로 보입니다. 다만 응답 기본값 마커 타입 `AxiosResponseDefault`가 공개되는 등 응답 제네릭 해석이 바뀌어, 제네릭 없이 쓴 응답 타입이 그대로인지는 증거만으로 확정할 수 없습니다. _(우리 코드가 쓰는 API, 우리 코드 해당: `src/client.ts:1`)_ 근거: `axios: AxiosError changed`, `axios: isCancel changed`, `axios: default changed`, CHANGELOG.md 1.21.0, `src/client.ts:1`, `src/retry.ts:1`, `src/retry.ts:8`
+- **`transitional`: zstd 광고, UTF-8 Basic 인증 등 옵트인 옵션 추가**: `transitional`에 `advertiseZstdAcceptEncoding: false`, `validateStatusUndefinedResolves: true`, `encodeBasicAuthUsername: false`(XHR, Fetch용)가 추가되었고 기본값은 기존 동작을 유지합니다. Node HTTP 어댑터는 zstd 해제기를 갖추고 `zstd`를 붙인 `Accept-Encoding`을 별도 상수로 둡니다. 옵션 없이 `Content-Encoding: zstd` 응답을 받을 때 해제되는지는 잘린 diff로 확인되지 않습니다. 근거: `lib/defaults/transitional.js:6-11`, `lib/adapters/http.js:48-59` (일부만 봄), CHANGELOG.md 1.21.0, [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), `src/client.ts:3`
+- **응답: `response.duration`(ms) 추가, `error.response`에도 포함**: 이전에는 없던 `response.duration`이 어댑터 실행 시간을 밀리초로 담고, `error.response`가 있으면 거기에도 붙습니다. 인터셉터와 변환은 측정에서 빠지고 스트림 응답은 스트림이 준비된 시점에 멈춥니다. 노트에 따르면 기존에 있던 `duration` 값은 axios가 덮어쓰며(문장이 잘림), 1.21.1은 `performance.now()`를 우선 써서 Next.js 프리렌더링 실패를 고쳤습니다. _(보이는 사용처에는 해당 없음)_ 근거: CHANGELOG.md 1.21.0, `lib/core/dispatchRequest.js:26-35` (일부만 봄), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), `src/client.ts:1`, `src/client.ts:7`, `src/retry.ts:1`
+- **`HttpStatusCode`: `ContentTooLarge`(413) 추가, `PayloadTooLarge` 폐기 예정**: `HttpStatusCode`에 `ContentTooLarge: 413`이 추가되고 같은 값의 `PayloadTooLarge`는 `@deprecated`로 표시되었으며 기존 이름은 남아 있습니다. 1.20.0 노트는 이를 Breaking Changes &amp; Deprecations 항목에 RFC 9110 별칭으로 적었지만 본문이 잘렸고, diff도 4개 hunk 중 1개만 보여 다른 별칭과 역방향 조회 결과의 변화는 확인되지 않습니다. _(보이는 사용처에는 해당 없음)_ 근거: `lib/helpers/HttpStatusCode.js:36-44` (일부만 봄), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), `src/client.ts:1`, `src/retry.ts:1`
 
 #### 버그 수정
 
-- **fetch 어댑터: 암묵적 `cache: 'default'` 거부 런타임에서 요청 복구**: fetch 어댑터를 쓰는 런타임에 해당합니다. 노트에 따르면 암묵적 `cache: 'default'`를 거부하는 Cloudflare Workers 같은 런타임에서 요청이 다시 동작하고, 호출자가 명시한 설정은 유지됩니다. 응답 크기 초과 오류는 런타임 래퍼가 원래 오류를 바꿔도 `ERR_BAD_RESPONSE`와 요청 컨텍스트를 유지합니다. 근거: CHANGELOG.md 1.21.0, `lib/adapters/fetch.js:15-27` (일부만 봄)
+- **`baseURL` 결합: 끝 슬래시 3개 이상도 모두 제거**: `combineURLs`는 이전에 `baseURL` 끝 슬래시를 최대 2개까지만 지웠고, 이제 끝 슬래시를 모두 지운 뒤 `/` 하나로 이어 붙입니다. `relativeURL` 앞 슬래시 제거는 같습니다. `baseURL`이 슬래시 3개 이상으로 끝날 때만 결과 URL이 달라집니다. _(보이는 사용처에는 해당 없음)_ 근거: `lib/helpers/combineURLs.js:10-23`, `src/client.ts:3`
 
 #### 내부 변경
 
-- **의존성: `https-proxy-agent` 추가, `follow-redirects`와 `form-data` 하한 상향**: `https-proxy-agent` `^5.0.1`이 새 런타임 의존성으로 추가되었고, `follow-redirects`는 `^1.16.0`에서 `^1.16.2`로, `form-data`는 `^4.0.5`에서 `^4.0.6`으로 하한이 올라갔습니다. 1.21.1 노트는 `follow-redirects` 상향이 공개된 CVE 수정 때문이라고 밝힙니다. 설치하는 모든 사용자에게 똑같이 적용됩니다. 근거: `package.json dependencies.follow-redirects`, `package.json dependencies.form-data`, `package.json dependencies.https-proxy-agent`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1)
+- **의존성: `follow-redirects` `^1.16.2`, `form-data` `^4.0.6`으로 하한 상향**: `follow-redirects`가 `^1.16.0`에서 `^1.16.2`로, `form-data`가 `^4.0.5`에서 `^4.0.6`으로 올랐습니다. 1.21.1 노트는 `follow-redirects` 상향이 공개된 CVE 수정 때문이라고 적고, 1.19.0 노트는 `form-data` 하한을 보안 이유로 올렸다고 적습니다. 모든 사용자에게 같게 적용됩니다. 근거: `package.json dependencies.follow-redirects`, `package.json dependencies.form-data`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0)
 
 <details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>
 
@@ -288,13 +288,13 @@ flowchart LR
 
 #### 알려진 이슈
 
-- [#​11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493): 확인되지 않은 후보 이슈입니다. 브라우저에서 fetch 어댑터를 쓰고 src/client.ts:3처럼 `withCredentials`를 지정하지 않으면 같은 출처 쿠키가 빠진다는 보고라, 그 환경에서 쿠키 인증에 의존한다면 영향이 있습니다.
+- [#​11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493): fetch 어댑터에서 기본값 `withCredentials: false`가 `credentials: 'omit'`으로 보내져 같은 출처 쿠키가 빠진다는 열린 후보입니다. 코드가 fetch 어댑터로 도는 런타임일 때만 의미가 있고, 확인된 결함은 아닙니다.
 
 #### 우리 코드 영향
 
-- `src/client.ts:1`: `JSON.stringify(error)` 결과에서 `cause` 노출 여부와 `stack` 내용이 달라질 수 있습니다. `error.cause?.message`는 열거 여부와 관계없이 읽히므로 계속 동작합니다.
-- `src/client.ts:3`: `baseURL`만 넘기므로 헤더 기본값, `params` 순환 검사, `baseURL` 슬래시 처리 변경은 해당하지 않습니다. 프록시 환경 변수가 있으면 이 인스턴스의 요청 경로가 바뀔 수 있습니다.
-- `src/retry.ts:1`: `isCancel`, `instanceof AxiosError`, `error.response.status` 비교는 근거상 런타임 변화가 없고 타입 선언에 제네릭만 늘었습니다.
+- `src/client.ts:1`: 10행 `JSON.stringify(error)` 출력은 `cause` 열거 불가와 `stack`의 `Caused by:` 추가로 달라질 수 있습니다. 11행 `error.cause?.message`는 속성 직접 접근이라 영향이 없을 것으로 보이며, `baseURL`이 슬래시로 끝나지 않아 URL 결합 변경은 해당하지 않습니다.
+- `src/client.ts:7`: `api.get(path)`의 반환 타입이 응답 제네릭 변경으로 달라지는지 타입 검사로 확인해야 합니다. `path`가 `http:`나 `https:`로 시작하는 값이라면 새 URL 검사의 영향을 받을 수 있으나 잘린 diff로는 확정할 수 없습니다.
+- `src/retry.ts:1`: `isCancel`은 이제 `CanceledError<T, D, P>`로 좁히는 타입 가드이고 `AxiosError`에 `P`가 추가되었지만 기본값이 있어 8, 9행은 그대로 컴파일될 것으로 보입니다. `error.response.status < 500` 비교에 영향을 주는 변경은 증거에 없습니다.
 
 </details>
 
@@ -310,4 +310,4 @@ flowchart LR
 
 </details>
 
-<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, 분석 2026-11-27 08:50 UTC</sub>
+<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, 분석 2026-11-27 10:27 UTC</sub>

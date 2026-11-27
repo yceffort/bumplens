@@ -49,13 +49,13 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 > [!WARNING]
 > **Some changes have items a person should review.** Analyzed 1: 🟡 review 1. 4 changes not analyzed.
 >
-> - `axios` 1.16.0 → 1.21.1, 🟡 review: the declaration of `AxiosError`, which we use, changed and 3 more (deterministic rule). Security change: 20 resolved, 0 introduced, 0 remaining. Main changes: Header defaults need plain maps, adds response.duration, cause non-enumerable.
+> - `axios` 1.16.0 → 1.21.1, 🟡 review: the declaration of `AxiosError`, which we use, changed and 3 more (deterministic rule). Security change: 20 resolved, 0 introduced, 0 remaining. Main changes: header defaults: plain maps only, FormData depth max 100, cause non-enumerable.
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
 | Package | Version | Type | Main changes | Verdict | Reason | Evidence |
 |---|---|---|---|---|---|---|
-| `axios` | 1.16.0 → 1.21.1 | direct, minor | Header defaults need plain maps, adds response.duration, cause non-enumerable | 🟡 review | used `AxiosError` changed and 3 more | all collected |
+| `axios` | 1.16.0 → 1.21.1 | direct, minor | header defaults: plain maps only, FormData depth max 100, cause non-enumerable | 🟡 review | used `AxiosError` changed and 3 more | all collected |
 
 4 changes not analyzed:
 
@@ -63,33 +63,33 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 
 ### `axios` 1.16.0 → 1.21.1
 
-**Verdict**: 🟡 review. Can go in once the typecheck passes and any proxy settings in the deployment are confirmed. The declared breaking changes do not touch the calls our code makes.
+**Verdict**: 🟡 review. It can go in once the project type check passes on 1.21.1 and, where proxy variables are set, a staging request through `api` still routes and verifies TLS.
 
 #### Before merging, check
 
-1. **Run the typecheck against the new `AxiosError` types**: src/client.ts:1 and src/retry.ts:1 narrow with `instanceof AxiosError` and read `error.response.status`, and src/retry.ts:8 calls `isCancel(error)`. Both declarations gained a `P` generic that defaults to `any`. A bad inference would surface as a compile error, not at runtime. Confirm with the project typecheck, for example `tsc --noEmit`. Evidence: `src/client.ts:1`, `src/retry.ts:1`, `src/retry.ts:8`, `axios: AxiosError changed`, `axios: isCancel changed`
-2. **Check proxy env vars where this service runs**: If the Node deployment sets proxy environment variables such as `NO_PROXY`, requests from src/client.ts:7 to the `baseURL` in src/client.ts:3 may route differently. CIDR entries are now honored, and HTTPS tunnels take TLS options from `https.globalAgent`. Read the deployment env and send one request in staging to confirm the route and the certificate checks. Evidence: `src/client.ts:7`, `src/client.ts:3`, [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx), `lib/helpers/shouldBypassProxy.js:1-15` (partly seen), CHANGELOG.md 1.21.0, `package.json dependencies.https-proxy-agent`
-3. **Check the `JSON.stringify(error)` log in src/client.ts:1**: src/client.ts:1 logs `JSON.stringify(error)` for an `AxiosError`. The notes state that `cause` is now non-enumerable and that wrapped stacks gain a `Caused by:` section, and the serialization excerpt is cut, so the logged JSON may change. Line 11 still reads `error.cause?.message`. Trigger a failing request in a test and compare the log output. Evidence: `src/client.ts:1`, [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `lib/core/AxiosError.js:4-8` (partly seen)
+1. **Type-check uses of the `api.get(path)` result**: In src/client.ts:7, `api.get(path)` has no type argument, so its response type now goes through the new default marker types (create, default, CHANGELOG.md 1.21.0). src/client.ts:1 and src/retry.ts:1 narrow to an `AxiosError` that has a new `P` parameter. The evidence does not show what untyped `data` resolves to, so reads that compiled on 1.16.0 may now fail. Run the project type check (for example `tsc --noEmit`) after installing 1.21.1. Evidence: `src/client.ts:7`, `src/client.ts:1`, `src/retry.ts:1`, `axios: create changed`, `axios: default changed`, CHANGELOG.md 1.21.0, `axios: AxiosError changed`
+2. **Check proxy env vars where `api` runs**: src/client.ts:3 creates `api` with only `baseURL`. If it runs in Node, any `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY` set in the deployment applies to it. CIDR `NO_PROXY` entries and `0.0.0.0` now bypass the proxy (lib/helpers/shouldBypassProxy.js, GHSA-44g4-m2mj-wpvx), and CONNECT tunnels now apply `https.globalAgent` TLS options (CHANGELOG.md 1.21.0). If any of these are set, send a staging request through `api` and confirm it routes and passes TLS as before. Evidence: `src/client.ts:3`, `lib/helpers/shouldBypassProxy.js:1-15` (partly seen), [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx), CHANGELOG.md 1.21.0
+3. **Compare the `JSON.stringify(error)` log in `load`**: src/client.ts:1 logs `JSON.stringify(error)` for each `AxiosError`. Since 1.18.1 `cause` is non-enumerable (v1.18.1), and since 1.21.0 wrapped stacks are appended under `Caused by:` (CHANGELOG.md 1.21.0), so the logged fields or stack text may change. The next line, `error.cause?.message`, still reads the property. Trigger a failed request on 1.21.1 and check any log parser or alert that reads this output. Evidence: `src/client.ts:1`, [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0
 
 #### What changed
 
 - **⚠️ May break existing code**
-  - header defaults: custom class instances no longer act as defaults _(not in the usage shown)_
-  - params and forms: circular `params` reject, sparse fields keyed _(not in the usage shown)_
-  - AxiosError: `cause` is non-enumerable, stacks add `Caused by:` _(applies to our code: `src/client.ts:1`)_
-  - with a proxy: CIDR `NO_PROXY` honored, tunnels use agent TLS options
+  - header defaults: custom class instances no longer count as defaults _(not in the usage shown)_
+  - `formDataToJSON`: fields nested over 100 levels now throw _(not in the usage shown)_
+  - `baseURL` joining: all trailing slashes now stripped, not just two _(not in the usage shown)_
 - **behavior change**
-  - buildFullPath: adds a check for `http:` URLs without `//`
+  - `AxiosError#cause`: now non-enumerable, stacks gain `Caused by:` _(applies to our code: `src/client.ts:1`, per the release notes)_
+  - `params`: circular objects now reject with `ERR_BAD_OPTION_VALUE` _(not in the usage shown)_
 - **new feature**
-  - types: `AxiosError` and `isCancel` gain a defaulted `P` generic _(applies to our code: `src/client.ts:1`)_
-  - responses: new `response.duration` in ms, also on `error.response` _(not in the usage shown)_
-  - Node HTTP: zstd decompression added, advertising is opt-in
+  - types: new `P` generic, response defaults go through a marker type _(applies to our code: `src/client.ts:7`)_
+  - Node `http` adapter: `zstd` responses can now be decompressed
+  - `HttpStatusCode` 413: `ContentTooLarge` added, old name deprecated _(not in the usage shown)_
+  - responses: new `duration` field timed around the adapter
 - **bug fix**
-  - fetch adapter: implicit `cache: 'default'` no longer breaks Workers
-  - with HTTP/2: no session reuse after GOAWAY, no exit-delaying timers _(not in the usage shown)_
-  - combineURLs: every trailing slash of `baseURL` is now stripped _(not in the usage shown)_
+  - `NO_PROXY`: CIDR ranges and `0.0.0.0` now bypass the proxy
+  - HTTPS through a proxy: tunnels now apply `httpsAgent` TLS options _(per the release notes)_
 - **internal change**
-  - dependencies: `follow-redirects` and `form-data` floors raised
+  - deps: `https-proxy-agent` added, `follow-redirects` floor raised
 
 <details><summary><b>axios</b> 1.16.0 → 1.21.1: 🟡 review, used <code>AxiosError</code> changed and 3 more</summary>
 
@@ -97,30 +97,30 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 
 #### ⚠️ May break existing code
 
-- **header defaults: custom class instances no longer act as defaults**: The notes state that only plain objects, null-prototype maps and compatible `AxiosHeaders` instances are now treated as common or method-specific header defaults. Custom class instances must be converted to plain maps, and literal headers such as `Link` are kept as headers. The per-method default list now comes from `methodList`, which adds `options`, `purge`, `link` and `unlink`. Applies only to code that sets header defaults. _(behavior change, not in the usage shown)_ Evidence: CHANGELOG.md 1.21.0, [v1.21.0](https://github.com/axios/axios/releases/tag/v1.21.0), `lib/defaults/index.js:172-176` (partly seen), `lib/core/methodList.js:1-17`, `src/client.ts:3`, `src/client.ts:7`, `src/retry.ts:8`
-- **params and forms: circular `params` reject, sparse fields keyed**: Circular `params` now reject with `ERR_BAD_OPTION_VALUE`, and `mergeConfig` imports a new `assertParamsAcyclic` walk over plain objects and arrays. The notes also state that sparse or non-index numeric form fields now serialize as keyed fields and that multipart uploads were aligned across adapters. New helpers build multipart bodies and escape CR, LF and double quotes in field names. Applies when requests pass `params` or form or multipart `data`. _(behavior change, not in the usage shown)_ Evidence: CHANGELOG.md 1.21.0, `lib/core/mergeConfig.js:3-12` (partly seen), `lib/core/assertParamsAcyclic.js:1-16` (partly seen), `lib/core/createMultipartBody.js:1-8` (partly seen), `lib/helpers/formDataToBlob.js:1-11` (partly seen), `src/client.ts:3`, `src/client.ts:7`
-- **AxiosError: `cause` is non-enumerable, stacks add `Caused by:`**: The 1.18.1 notes state that `AxiosError#cause` was made non-enumerable to prevent circular serialization. It no longer appears when an error is spread or its keys are enumerated, but `error.cause` still reads it. Since 1.21.0, wrapped error stacks are appended under `Caused by:` in `error.stack`. The `AxiosError.js` excerpt is cut and only shows `REDACTED` becoming an export, so the final `toJSON` output is not shown. _(behavior change, applies to our code: `src/client.ts:1`)_ Evidence: [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `lib/core/AxiosError.js:4-8` (partly seen), `src/client.ts:1`
-- **with a proxy: CIDR `NO_PROXY` honored, tunnels use agent TLS options**: Before, CIDR-form `NO_PROXY` entries were ignored. The 1.19.0 notes state that NO\_PROXY matching was fixed, and `shouldBypassProxy` now treats `0.0.0.0` as loopback and adds `domainToASCII` and trailing-dot trimming helpers, though their use is cut from the excerpt. HTTPS CONNECT tunnels now take origin TLS options from an explicit `httpsAgent` or `https.globalAgent`, and `https-proxy-agent` is a new dependency. Applies in Node when a proxy is configured. _(bug fix)_ Evidence: [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), `lib/helpers/shouldBypassProxy.js:1-15` (partly seen), CHANGELOG.md 1.21.0, `package.json dependencies.https-proxy-agent`, `src/client.ts:7`
+- **header defaults: custom class instances no longer count as defaults**: Before, header defaults under `common` or a method key could be custom class instances; the 1.21.0 notes list this change as breaking. Now only plain objects, null-prototype maps and compatible `AxiosHeaders` instances are treated as common or method-specific defaults, and others must be converted to plain maps. Method keys now come from `methodList`, which adds `options`, `purge`, `link` and `unlink`, and a literal header such as `Link` is preserved. _(behavior change, not in the usage shown)_ Evidence: CHANGELOG.md 1.21.0, `lib/defaults/index.js:172-176` (partly seen), `lib/core/methodList.js:1-17`, `src/client.ts:3`, `src/client.ts:7`
+- **`formDataToJSON`: fields nested over 100 levels now throw**: Before, `formDataToJSON` recursed with no depth limit, which GHSA-42h9-826w-cgv3 reports as a denial of service. Now a field nested deeper than 100 levels throws an `AxiosError` with `ERR_FORM_DATA_DEPTH_EXCEEDED`. This applies when axios converts `FormData` to JSON. `toFormData` defines the same default of 100, but the lines that enforce it there are not shown. _(behavior change, not in the usage shown)_ Evidence: `lib/helpers/formDataToJSON.js:2-18` (partly seen), `lib/helpers/toFormData.js:5-13` (partly seen), [GHSA-42h9-826w-cgv3](https://osv.dev/vulnerability/GHSA-42h9-826w-cgv3), `src/client.ts:3`, `src/client.ts:7`
+- **`baseURL` joining: all trailing slashes now stripped, not just two**: Before, joining `baseURL` with a relative URL removed at most two trailing slashes from `baseURL` (`/\/?\/$/`). Now every trailing `/` is removed, then one `/` and the relative part are appended, and the relative part still has its leading slashes stripped. This applies only when `baseURL` ends in three or more slashes. For example, `'///'` joined with `x` now gives `/x` instead of `//x`. _(behavior change, not in the usage shown)_ Evidence: `lib/helpers/combineURLs.js:10-23`, `src/client.ts:3`
 
 #### behavior change
 
-- **buildFullPath: adds a check for `http:` URLs without `//`**: `buildFullPath` now matches URLs that start with `http:` or `https:` (case-insensitive) but have no `//`, after preprocessing by a new `normalizeURLForProtocolCheck`. It also imports `AxiosError` and `REDACTED` to redact secret-bearing parts of URLs placed in error messages. What happens on a match is cut from the excerpt. Applies to request URLs and `baseURL` values in that malformed form. Evidence: `lib/core/buildFullPath.js:1-10` (partly seen), `lib/helpers/normalizeURLForProtocolCheck.js:1-22` (partly seen), [v1.18.0](https://github.com/axios/axios/releases/tag/v1.18.0), `src/client.ts:7`
+- **`AxiosError#cause`: now non-enumerable, stacks gain `Caused by:`**: The 1.18.1 notes state that `AxiosError#cause` was made non-enumerable to prevent circular references during serialization (the note is cut). It stays readable as `error.cause`, but it no longer appears in `Object.keys`, in spread copies, or in serializers that walk own enumerable properties. The 1.21.0 notes add that wrapped error stacks are appended to `error.stack` under `Caused by:`. Only the release notes support this. _(applies to our code: `src/client.ts:1`, per the release notes)_ Evidence: [v1.18.1](https://github.com/axios/axios/releases/tag/v1.18.1), CHANGELOG.md 1.21.0, `src/client.ts:1`
+- **`params`: circular objects now reject with `ERR_BAD_OPTION_VALUE`**: `mergeConfig` now imports `assertParamsAcyclic`, which walks plain objects and arrays, and the 1.21.0 notes state that circular parameters reject with `ERR_BAD_OPTION_VALUE`. This applies only when a `params` object references itself. The evidence does not show what such input did before, so it does not settle whether this replaces an earlier crash. _(not in the usage shown)_ Evidence: CHANGELOG.md 1.21.0, `lib/core/assertParamsAcyclic.js:1-16` (partly seen), `lib/core/mergeConfig.js:3-12` (partly seen), `src/client.ts:3`, `src/client.ts:7`
 
 #### new feature
 
-- **types: `AxiosError` and `isCancel` gain a defaulted `P` generic**: `AxiosError<T, D>` became `AxiosError<T, D, P>` in both the ESM and CommonJS declarations, with `config` and `response` typed through `P`. `isCancel<T>` became `isCancel<T, D, P>`, and all new parameters default to `any`. The notes also state that a response-default marker type was made public to fix `TS2527` on declaration emit. Applies at compile time, and existing annotations are expected to keep compiling. _(an API our code uses, applies to our code: `src/client.ts:1`)_ Evidence: `axios: AxiosError changed`, `axios: isCancel changed`, `axios: create changed`, `axios: default changed`, CHANGELOG.md 1.21.0, `src/client.ts:1`, `src/retry.ts:1`, `src/retry.ts:8`
-- **responses: new `response.duration` in ms, also on `error.response`**: Every response now carries `duration`: the adapter execution time in milliseconds, excluding interceptors and transforms. Axios overwrites any `duration` an adapter supplied. The clock prefers `performance.now()` with a `Date.now()` fallback, which the 1.21.1 notes say fixes a Next.js prerendering failure that the 1.21.0 timer caused. Reading the field is opt-in. _(not in the usage shown)_ Evidence: CHANGELOG.md 1.21.0, `lib/core/dispatchRequest.js:26-35` (partly seen), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), `src/client.ts:1`, `src/client.ts:7`
-- **Node HTTP: zstd decompression added, advertising is opt-in**: The 1.17.0 notes state that the Node HTTP adapter can now decompress zstd responses where `zlib.createZstdDecompress` exists. `zstd` is added to `Accept-Encoding` only through a separate constant, and `transitional.advertiseZstdAcceptEncoding` defaults to `false`, so the default header appears unchanged. The selection code is cut from the excerpt. Applies in Node when a server sends zstd-encoded bodies. Evidence: [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), `lib/adapters/http.js:48-59` (partly seen), `lib/defaults/transitional.js:6-11`
+- **types: new `P` generic, response defaults go through a marker type**: `AxiosError`, the `isCancel` guard and `InternalAxiosRequestConfig` gain a third type parameter `P` that defaults to `any`, and `AxiosError#response` becomes `AxiosResponse<T, D, {}, P>`. `create` and the default export keep their signatures but now reach new `AxiosResponseDefault` and `AxiosResponseResult` types. 1.21.0 makes the response default marker public to fix `TS2527`. The evidence does not show what `response.data` resolves to when no type argument is given. _(an API our code uses, applies to our code: `src/client.ts:7`)_ Evidence: `axios: AxiosError changed`, `axios: isCancel changed`, `axios: create changed`, `axios: default changed`, CHANGELOG.md 1.21.0, `src/client.ts:7`, `src/retry.ts:8`
+- **Node `http` adapter: `zstd` responses can now be decompressed**: The 1.17.0 notes add zstd decompression to the Node HTTP adapter. The diff adds `zstdOptions` and an `isZstdSupported` check on `zlib.createZstdDecompress`, so support depends on the Node version. It also defines a second `Accept-Encoding` value that includes `zstd`, and `transitional.advertiseZstdAcceptEncoding` defaults to `false`, but the code that chooses between the two values is not shown. This applies when a server sends `Content-Encoding: zstd`. Evidence: [v1.17.0](https://github.com/axios/axios/releases/tag/v1.17.0), `lib/adapters/http.js:48-59` (partly seen), `lib/defaults/transitional.js:6-11`
+- **`HttpStatusCode` 413: `ContentTooLarge` added, old name deprecated**: `HttpStatusCode` gains `ContentTooLarge` (413), and `PayloadTooLarge` stays but is marked `@deprecated`. The 1.20.0 notes list this under Breaking Changes and Deprecations (the note is cut). 3 of the 4 hunks are not shown, so the evidence does not show any further effect of the renaming. This applies to code that reads `HttpStatusCode` names or values. _(not in the usage shown)_ Evidence: `lib/helpers/HttpStatusCode.js:36-44` (partly seen), [v1.20.0](https://github.com/axios/axios/releases/tag/v1.20.0), `src/client.ts:1`, `src/retry.ts:1`
+- **responses: new `duration` field timed around the adapter**: Every response, and `error.response` when present, now carries `duration` in milliseconds. It measures adapter execution only, excluding interceptors and transforms, and streamed responses stop timing when the stream becomes available. The notes say axios replaces an existing `duration` value (the note is cut). 1.21.1 times with `performance.now()` and falls back to `Date.now()`, which fixed a Next.js prerendering failure. Evidence: CHANGELOG.md 1.21.0, `lib/core/dispatchRequest.js:26-35` (partly seen), [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), `src/client.ts:7`
 
 #### bug fix
 
-- **fetch adapter: implicit `cache: 'default'` no longer breaks Workers**: The notes state that requests work again in runtimes such as Cloudflare Workers that reject an implicit `cache: 'default'`, and that explicit caller settings are kept. The excerpt shows a new `DEFAULT_REQUEST_OPTIONS` table and byte-string header conversion, but the logic that uses them is cut. Response-size failures now keep `ERR_BAD_RESPONSE` and the request context when a runtime wraps the error. Applies only with the fetch adapter. Evidence: CHANGELOG.md 1.21.0, `lib/adapters/fetch.js:15-27` (partly seen)
-- **with HTTP/2: no session reuse after GOAWAY, no exit-delaying timers**: Session pooling moved into a new Node-only `Http2Sessions` helper. Sessions are no longer reused right after GOAWAY, and draining sessions no longer schedule idle timers that could delay process exit. The resolved advisories cover the HTTP/2 adapter bypassing configured DNS lookup and proxy controls, and an unhandled `error` event at session start. Applies only to requests that opt into HTTP/2 in the Node adapter. _(not in the usage shown)_ Evidence: CHANGELOG.md 1.21.0, `lib/helpers/Http2Sessions.js:1-12` (partly seen), [GHSA-3pq3-5fj3-cg6v](https://osv.dev/vulnerability/GHSA-3pq3-5fj3-cg6v), [GHSA-542g-h47m-68v8](https://osv.dev/vulnerability/GHSA-542g-h47m-68v8), `src/client.ts:3`, `src/client.ts:7`
-- **combineURLs: every trailing slash of `baseURL` is now stripped**: Before, joining removed at most two trailing slashes from `baseURL`, so a base ending in three or more slashes left a `//` before the path. Now all trailing slashes are removed before one `/` and the relative URL are appended. Applies only when `baseURL` ends in more than two slashes. _(not in the usage shown)_ Evidence: `lib/helpers/combineURLs.js:10-23`, `src/client.ts:3`
+- **`NO_PROXY`: CIDR ranges and `0.0.0.0` now bypass the proxy**: Before, CIDR-form `NO_PROXY` entries were ignored (GHSA-44g4-m2mj-wpvx), and only `localhost` counted as a loopback name. Now `0.0.0.0` is also loopback, a helper trims trailing dots from hosts, and `domainToASCII` is imported for IDN hosts. The 1.19.0 notes state that NO\_PROXY matching was fixed, and the CIDR matching itself is in hunks that are not shown. When proxy environment variables are set, requests matching these entries now go direct instead of through the proxy. Evidence: `lib/helpers/shouldBypassProxy.js:1-15` (partly seen), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0), [GHSA-44g4-m2mj-wpvx](https://osv.dev/vulnerability/GHSA-44g4-m2mj-wpvx), `src/client.ts:3`
+- **HTTPS through a proxy: tunnels now apply `httpsAgent` TLS options**: Before, HTTPS CONNECT tunnels did not carry the origin TLS options. Now they apply the options of an explicit `httpsAgent`, or of `https.globalAgent` when no agent is given, so process-wide custom CA settings reach proxied requests. This applies only to HTTPS requests sent through a proxy. Where `https.globalAgent` was configured, its settings now also govern proxied connections. _(per the release notes)_ Evidence: CHANGELOG.md 1.21.0, `src/client.ts:3`
 
 #### internal change
 
-- **dependencies: `follow-redirects` and `form-data` floors raised**: The `follow-redirects` range moves from `^1.16.0` to `^1.16.2`, which the 1.21.1 notes say fixes a published CVE. `form-data` moves from `^4.0.5` to `^4.0.6`, which the 1.19.0 notes describe as a raised security floor. Every install gets these the same way, and `https-proxy-agent` `^5.0.1` is newly added. Evidence: `package.json dependencies.follow-redirects`, `package.json dependencies.form-data`, `package.json dependencies.https-proxy-agent`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0)
+- **deps: `https-proxy-agent` added, `follow-redirects` floor raised**: `follow-redirects` moves from `^1.16.0` to `^1.16.2`, which the 1.21.1 notes say fixes a published CVE. `form-data` moves from `^4.0.5` to `^4.0.6`, which the 1.19.0 notes call a security floor. `https-proxy-agent` `^5.0.1` is a new runtime dependency. Every install resolves these, and the evidence does not show where `https-proxy-agent` is used. Evidence: `package.json dependencies.follow-redirects`, `package.json dependencies.form-data`, `package.json dependencies.https-proxy-agent`, [v1.21.1](https://github.com/axios/axios/releases/tag/v1.21.1), [v1.19.0](https://github.com/axios/axios/releases/tag/v1.19.0)
 
 <details><summary>Change evidence (changelog, release notes, changed files, package.json)</summary>
 
@@ -286,15 +286,13 @@ flowchart LR
 
 ### LLM interpretation
 
-#### Known issues
-
-- [#​11493 Fetch adapter sends credentials: 'omit' for withCredentials: false, dropping same-origin cookies](https://github.com/axios/axios/issues/11493): Unconfirmed candidate. It only matters if src/client.ts:7 runs in a browser through the fetch adapter and relies on same-origin cookies, since our calls leave `withCredentials` unset.
-
 #### Impact on our code
 
-- `src/client.ts:1`: Line 10 `JSON.stringify(error)` may log different content (non-enumerable `cause`, `Caused by:` stacks). Line 11 `error.cause?.message` still reads the property. The `baseURL` has no trailing slash, so the `combineURLs` change does not alter its URLs.
-- `src/client.ts:7`: In Node, proxy routing for `api.get(path)` may change if proxy env vars are set. A malformed absolute `path` such as `http:` without `//` may hit the new `buildFullPath` check.
-- `src/retry.ts:1`: `isCancel(error)` and the `instanceof AxiosError` check show no runtime change in the evidence. Only their type signatures gained defaulted generics.
+- `src/client.ts:1`: Logs `JSON.stringify(error)` and reads `error.cause?.message`. The non-enumerable `cause` and the `Caused by:` stacks may change the logged JSON, but the property read is unaffected.
+- `src/client.ts:7`: `api.get(path)` has no type argument, so it is now typed through the new default response types. A type check confirms that reads of `data` still compile.
+- `src/client.ts:3`: Passes only `baseURL`, with no trailing slash, headers or params, so the header defaults, `baseURL` joining and params changes do not reach it. Proxy environment changes may.
+- `src/retry.ts:1`: The `instanceof AxiosError` and `error.response.status` checks show no runtime change. `error.response` is now typed `AxiosResponse<T, D, {}, P>`.
+- `src/retry.ts:8`: No runtime change to `isCancel` is shown. Its guard type only gains the defaulted `D` and `P` parameters.
 
 </details>
 
@@ -310,4 +308,4 @@ flowchart LR
 
 </details>
 
-<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, analyzed 2026-11-27 08:50 UTC</sub>
+<sub>bumplens, model: claude, pnpm-lock.yaml, af33d16..371f231, analyzed 2026-11-27 10:16 UTC</sub>
