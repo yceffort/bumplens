@@ -357,11 +357,11 @@ node dist/cli.js analyze --base origin/main \
 node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 ```
 
-`analyze`는 `--base`의 lockfile과 체크아웃된 `HEAD`를 비교합니다. `pkg`는 lockfile 없이 패키지 하나를 분석합니다.
+`analyze`는 `HEAD`가 `--base`에서 갈라진 커밋(merge base, pull request와 같은 기준)의 lockfile과 체크아웃된 `HEAD`를 비교합니다. 그래서 나중에 `--base`에 들어온 bump는 나오지 않습니다. `pkg`는 lockfile 없이 패키지 하나를 분석합니다.
 
 | 옵션 | 기본값 | 설명 |
 |---|---|---|
-| `--base <ref>` | | 기준 커밋 (`analyze` 전용, 필수) |
+| `--base <ref>` | | 기준 브랜치나 커밋, `HEAD`와의 merge base부터 비교 (`analyze` 전용, 필수) |
 | `--lockfile <path>` | 자동 | `pnpm-lock.yaml`, 없으면 `package-lock.json` |
 | `--cwd <dir>` | `.` | 저장소 폴더 |
 | `--format md\|json` | `md` | 출력 형식 |
