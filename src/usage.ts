@@ -368,6 +368,12 @@ function scanFile(
     )
       markTargets(target.left)
   }
+  const assigns = (d: ts.Declaration) =>
+    ts.isBindingElement(d) ||
+    (ts.isVariableDeclaration(d) &&
+      (d.initializer !== undefined ||
+        ts.isForInStatement(d.parent.parent) ||
+        ts.isForOfStatement(d.parent.parent)))
   const findAssignments = (node: ts.Node) => {
     if (
       ts.isBinaryExpression(node) &&
@@ -387,15 +393,11 @@ function scanFile(
     )
       markTargets(node.initializer)
     else if (ts.isVariableDeclaration(node))
-      // `var` declares one variable however often it is written: `for (var app of others)` and a
-      // second `var app = other` assign the first one.
+      // `var` declares one variable however often it is written: `for (var app of others)`, a second
+      // `var app = other` or `var {app} = other` assign the first one; a bare `var app` does not.
       for (const id of identifiersIn(node.name)) {
         const symbol = checker.getSymbolAtLocation(id)
-        if (
-          symbol &&
-          (symbol.declarations ?? []).filter(ts.isVariableDeclaration).length >
-            1
-        )
+        if (symbol && (symbol.declarations ?? []).filter(assigns).length > 1)
           reassigned.add(symbol)
       }
     ts.forEachChild(node, findAssignments)

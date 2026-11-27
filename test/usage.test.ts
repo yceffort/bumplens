@@ -629,4 +629,33 @@ describe('scanUsage follows values that come from the package', () => {
     expect(usage.sites[0]?.calls).toHaveLength(30)
     expect(usage.sites[0]?.callsOmitted).toBe(11)
   })
+
+  it('takes a destructuring var redeclaration as an assignment, and a bare var redeclaration as none', async () => {
+    const dir2 = mkdtempSync(join(tmpdir(), 'bumplens-usage-var-'))
+    writeFileSync(
+      join(dir2, 'a.js'),
+      [
+        "import Fastify from 'fastify'",
+        'var {get} = Fastify',
+        'var get = other',
+        'get()',
+        'var app = Fastify()',
+        'var app',
+        "app.get('/kept')",
+        '',
+      ].join('\n'),
+    )
+    await runOk('git', ['init', '-q'], {cwd: dir2})
+    await runOk('git', ['add', '.'], {cwd: dir2})
+    const usage = await scanUsage({
+      cwd: dir2,
+      importNames: ['fastify'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites[0]?.calls?.map((c) => c.text)).toEqual([
+      'Fastify()',
+      "app.get('/kept')",
+    ])
+  })
 })
