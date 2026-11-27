@@ -81,13 +81,27 @@ export function escapeText(value: string): string {
   )
 }
 
-/** Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. */
-function prose(text: string, refs: EvidenceRef[]): string {
+/**
+ * Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. A
+ * balanced code span stays a code span: markdown, HTML and mentions are inert inside one. A pipe in
+ * it is escaped only in a table cell; anywhere else GitHub would show the backslash.
+ */
+function prose(text: string, refs: EvidenceRef[], table = false): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
-  return escapeText(text.trim()).replace(/\b[ACFILMRUV]\d+\b/g, (id) => {
-    const ref = byId.get(id)
-    return ref ? escapeText(ref.short) : id
-  })
+  return text
+    .trim()
+    .split(/(`[^`\n]+`)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? table
+          ? code(part.slice(1, -1))
+          : `\`${part.slice(1, -1).replace(/\s+/g, ' ').trim()}\``
+        : escapeText(part).replace(/\b[ACFILMRUV]\d+\b/g, (id) => {
+            const ref = byId.get(id)
+            return ref ? escapeText(ref.short) : id
+          }),
+    )
+    .join('')
 }
 
 /** Text that goes inside a code span: markdown is inert there, but backticks, newlines and pipes are not. */
@@ -1207,20 +1221,11 @@ function changesSection(
   compact: boolean,
   tight = false,
 ): string[] {
-  const head = ['', `### ${m.whatChanged(escapeText(versions(p.bump)))}`, '']
+  const head = ['', `### ${m.changeDetails(escapeText(versions(p.bump)))}`, '']
   const changes = p.llm?.changes ?? []
   const sources = (note: string) => [note, '', ...changeSources(p, m, compact)]
-  if (changes.length === 0)
-    return [
-      ...head,
-      ...sources(
-        p.llm
-          ? m.noLlmChanges
-          : p.llmError
-            ? m.llmChangesFailed
-            : m.llmChangesNone,
-      ),
-    ]
+  // Why there is no LLM list is said in the open list above; the details give the sources.
+  if (changes.length === 0) return [...head, ...changeSources(p, m, compact)]
   const refs = new Map(p.refs.map((r) => [r.id, r]))
   const item = (c: (typeof changes)[number]) => {
     const cited = c.refs
@@ -1245,12 +1250,9 @@ function changesSection(
       compact ? clip(c.summary, MAX_ENTRY) : c.summary,
       p.refs,
     )
-    return `- ${summary}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
+    return `- **${prose(c.title, p.refs)}**: ${summary}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
   }
-  const list = [
-    `**${m.headline}**: ${prose((p.llm as {headline: string}).headline, p.refs)}`,
-    '',
-  ]
+  const list: string[] = []
   const limit = compact ? MAX_CHANGES_COMPACT : changes.length
   let left = limit
   const group = (title: string, items: typeof changes) => {
@@ -1294,13 +1296,93 @@ function changesSection(
 }
 
 /** One line per package for the table: the LLM headline, else what the changelog or files say. */
-function changeHeadline(p: PackageReport, m: Messages): string {
+function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
+  // Whole: the prompt keeps it short, and a cut summary tells the reader nothing.
   if (p.llm && p.llm.changes.length > 0)
-    return clip(prose(p.llm.headline, p.refs), 120)
+    return prose(p.llm.headline, p.refs, table)
   const first = p.evidence.changelog.entries[0]
   if (first) return escapeText(clip(first.text, 100))
   const {files} = codeFiles(p)
   return files.length > 0 ? m.codeFilesChanged(files.length) : '-'
+}
+
+/**
+ * The change titles, grouped and not folded, above a package's details: what changed is readable
+ * without opening anything. Without LLM changes, the changelog entries in the range.
+ */
+function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
+  const head = [
+    `### ${m.whatChanged(code(p.bump.name), escapeText(versions(p.bump)))}`,
+    '',
+  ]
+  const limit = tight ? MAX_CHANGES_COMPACT : Number.POSITIVE_INFINITY
+  const changes = p.llm?.changes ?? []
+  if (changes.length === 0) {
+    const entries = p.evidence.changelog.entries
+    const {files} = codeFiles(p)
+    const note = p.llm
+      ? m.noLlmChanges
+      : p.llmError
+        ? m.llmChangesFailed
+        : m.llmChangesNone
+    const out = [
+      ...head,
+      note,
+      '',
+      ...entries
+        .slice(0, MAX_CHANGES_COMPACT)
+        .map((e) => `- ${escapeText(e.version)}: ${escapeText(e.text)}`),
+      ...(entries.length > MAX_CHANGES_COMPACT
+        ? [`- … +${entries.length - MAX_CHANGES_COMPACT}`]
+        : []),
+      ...(entries.length === 0 && files.length > 0
+        ? [`- ${m.codeFilesChanged(files.length)}`]
+        : []),
+    ]
+    while (out.at(-1) === '') out.pop()
+    return out
+  }
+  const refs = new Map(p.refs.map((r) => [r.id, r]))
+  const out = [...head]
+  let left = limit
+  const group = (title: string, items: typeof changes) => {
+    if (items.length === 0 || left <= 0) return
+    out.push(`**${title}**`, '')
+    for (const c of items.slice(0, left)) {
+      const ours = c.refs.some((id) => {
+        const r = refs.get(id)
+        return r?.kind === 'api' && r.used
+      })
+      out.push(`- ${prose(c.title, p.refs)}${ours ? ` _(${m.ourApi})_` : ''}`)
+    }
+    out.push('')
+    left -= items.length
+  }
+  group(
+    m.breakingTitle,
+    changes.filter((c) => c.breaking),
+  )
+  for (const kind of CHANGE_KINDS)
+    group(
+      m.changeKind[kind],
+      changes.filter((c) => !c.breaking && c.kind === kind),
+    )
+  if (changes.length > limit) out.push(`- … +${changes.length - limit}`)
+  while (out.at(-1) === '') out.pop()
+  return out
+}
+
+/** A package in the comment: its open change list, then its folded details. */
+function packageBlock(
+  p: PackageReport,
+  m: Messages,
+  opts: Parameters<typeof details>[2],
+): string {
+  return [
+    ...openChanges(p, m, opts.tight ?? false),
+    '',
+    details(p, m, opts),
+  ].join('\n')
 }
 
 function details(
@@ -1420,7 +1502,7 @@ function summaryBox(
           laterDeprecation(found),
         )
       : ''
-    const change = changeHeadline(p, m)
+    const change = changeHeadline(p, m, false)
     lines.push(
       `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}`,
     )
@@ -1463,7 +1545,7 @@ export function renderMarkdown(
   const rows = [
     ...packages.map((p) => {
       const lead = leadOf(p)
-      return `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${changeHeadline(p, m)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
+      return `| ${code(p.bump.name)} | ${versions(p.bump)} | ${kindCell(p.bump, m)} | ${changeHeadline(p, m, true)} | ${m.verdict[p.verdict]} | ${lead ? leadText(lead, m, true) : '-'} | ${evidenceCell(p, m)} |`
     }),
     ...report.listed.map(
       (b) =>
@@ -1525,9 +1607,9 @@ export function renderMarkdown(
   }
   const placed: {p: PackageReport; block: string}[] = []
   for (const p of packages) {
-    let block = details(p, m, {compact: true, ...shared})
+    let block = packageBlock(p, m, {compact: true, ...shared})
     if (used + block.length + 2 > budget)
-      block = details(p, m, {compact: true, tight: true, ...shared})
+      block = packageBlock(p, m, {compact: true, tight: true, ...shared})
     if (used + block.length + 2 > budget) continue
     used += block.length + 2
     placed.push({p, block})
@@ -1536,7 +1618,7 @@ export function renderMarkdown(
   if (used + readme.length + 2 > budget) readme = ''
   else used += readme.length + 2
   for (const item of placed) {
-    const full = details(item.p, m, {compact: false, ...shared})
+    const full = packageBlock(item.p, m, {compact: false, ...shared})
     const grow = full.length - item.block.length
     if (used + grow > budget) continue
     used += grow

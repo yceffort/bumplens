@@ -93,9 +93,45 @@ describe('parseLlmResponse', () => {
       })),
     }
     const {result} = parseLlmResponse(JSON.stringify(long), refs)
-    expect(result?.headline).toHaveLength(500)
+    expect(result?.headline).toHaveLength(200)
     expect(result?.headline.endsWith('…')).toBe(true)
     expect(result?.changes).toHaveLength(12)
+  })
+
+  it('keeps change titles, and falls back to the first sentence of the summary', () => {
+    const {result} = parseLlmResponse(
+      JSON.stringify({
+        ...valid,
+        changes: [
+          {
+            kind: 'fix',
+            breaking: false,
+            title: '  params: encoded  ',
+            summary: 's',
+            refs: ['F1'],
+          },
+          {
+            kind: 'fix',
+            breaking: false,
+            title: 't'.repeat(150),
+            summary: 's',
+            refs: ['F1'],
+          },
+          {
+            kind: 'fix',
+            breaking: false,
+            summary: 'First one. Second one.',
+            refs: ['F1'],
+          },
+        ],
+      }),
+      refs,
+    )
+    expect(result?.changes.map((c) => c.title)).toEqual([
+      'params: encoded',
+      `${'t'.repeat(99)}…`,
+      'First one.',
+    ])
   })
 
   it('keeps changes only with evidence that can establish a change', () => {
@@ -122,9 +158,27 @@ describe('parseLlmResponse', () => {
       refs,
     )
     expect(result?.changes).toEqual([
-      {kind: 'behavior', breaking: true, summary: 'x', refs: ['F1']},
-      {kind: 'behavior', breaking: false, summary: 'x', refs: ['R1', 'U1']},
-      {kind: 'behavior', breaking: false, summary: 'x', refs: ['F1']},
+      {
+        kind: 'behavior',
+        breaking: true,
+        title: 'x',
+        summary: 'x',
+        refs: ['F1'],
+      },
+      {
+        kind: 'behavior',
+        breaking: false,
+        title: 'x',
+        summary: 'x',
+        refs: ['R1', 'U1'],
+      },
+      {
+        kind: 'behavior',
+        breaking: false,
+        title: 'x',
+        summary: 'x',
+        refs: ['F1'],
+      },
     ])
     expect(unsupported).toBe(4)
     // F999, R2 (later release, alone), nope, R2 and I1 cited next to F1, and I9 in knownIssues.

@@ -44,7 +44,8 @@ export interface Messages {
   noChanges: string
   headers: [string, string, string, string, string, string, string]
   evidenceOk: string
-  whatChanged: (versions: string) => string
+  whatChanged: (name: string, versions: string) => string
+  changeDetails: (versions: string) => string
   changeKind: Record<ChangeKind, string>
   breakingTitle: string
   ourApi: string
@@ -205,7 +206,6 @@ export interface Messages {
   published: (days: number) => string
   dependents: string
   diffExcerpt: (chars: number, omitted: number, toLlm?: number) => string
-  headline: string
   summary: string
   knownIssues: string
   impact: string
@@ -229,7 +229,8 @@ const ko: Messages = {
   noChanges: '의존성 버전 변경이 없습니다.',
   headers: ['패키지', '버전', '구분', '주요 변경', '판정', '사유', '근거 수집'],
   evidenceOk: '모두 수집됨',
-  whatChanged: (versions) => `무엇이 바뀌었나 (${versions})`,
+  whatChanged: (name, versions) => `${name} ${versions}: 무엇이 바뀌었나`,
+  changeDetails: (versions) => `변경 상세 (${versions})`,
   changeKind: {
     behavior: '동작 변경',
     feature: '새 기능',
@@ -454,7 +455,6 @@ const ko: Messages = {
   dependents: '이 버전에 의존하는 패키지',
   diffExcerpt: (chars, omitted, toLlm) =>
     `diff 발췌 ${chars.toLocaleString('ko-KR')}자 수집, 생략 ${omitted}개 파일${toLlm === undefined ? '' : `, LLM에는 ${toLlm}개 파일 전달 (프롬프트 예산)`}`,
-  headline: '한 줄 요약',
   summary: '변경 요약',
   knownIssues: '알려진 이슈',
   impact: '우리 코드 영향',
@@ -518,7 +518,8 @@ const en: Messages = {
     'Evidence',
   ],
   evidenceOk: 'all collected',
-  whatChanged: (versions) => `What changed (${versions})`,
+  whatChanged: (name, versions) => `${name} ${versions}: what changed`,
+  changeDetails: (versions) => `Changes in detail (${versions})`,
   changeKind: {
     behavior: 'behavior change',
     feature: 'new feature',
@@ -767,7 +768,6 @@ const en: Messages = {
   dependents: 'Depended on by',
   diffExcerpt: (chars, omitted, toLlm) =>
     `diff excerpts ${chars.toLocaleString('en-US')} chars collected, ${n(omitted, 'file')} omitted${toLlm === undefined ? '' : `, ${n(toLlm, 'file')} given to the LLM (prompt budget)`}`,
-  headline: 'In one line',
   summary: 'Changes',
   knownIssues: 'Known issues',
   impact: 'Impact on our code',

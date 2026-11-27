@@ -110,6 +110,7 @@ describe('renderMarkdown', () => {
           {
             kind: 'behavior',
             breaking: false,
+            title: '<b>t</b> @team',
             summary: 'changed, see I1',
             refs: ['I1'],
           },
@@ -126,6 +127,8 @@ describe('renderMarkdown', () => {
     expect(md).toContain('`src/a.ts:3`: may break')
     expect(md).not.toContain('<img')
     expect(md).toContain('@​everyone')
+    expect(md).not.toContain('<b>t</b>')
+    expect(md).toContain('- &lt;b&gt;t&lt;/b&gt; @\u200bteam')
   })
 
   it('stays within the budget and reports omitted details and rows', () => {
@@ -173,6 +176,7 @@ describe('renderMarkdown', () => {
           {
             kind: 'behavior',
             breaking: false,
+            title: '[t](https://evil.example/t)',
             summary: '![img](https://evil.example/i.png)',
             refs: ['R1'],
           },
@@ -1529,28 +1533,53 @@ describe('what changed', () => {
         {
           kind: 'behavior',
           breaking: false,
+          title: 'fetch: FormData Content-Type',
           summary: 'fetch sets Content-Type for FormData',
           refs: ['F1', 'C1'],
         },
         {
           kind: 'fix',
           breaking: false,
+          title: 'data: URL size check',
           summary: 'data: URLs are size-checked',
           refs: ['C1', 'R1'],
         },
         {
           kind: 'behavior',
           breaking: true,
+          title: '`AxiosError.cause`: `unknown`',
           summary: 'AxiosError.cause is unknown',
           refs: ['A1'],
         },
       ]),
     })
     const md = renderMarkdown(report([p]))
-    const section = md.slice(md.indexOf('### 무엇이 바뀌었나 (1.0.0 → 1.1.0)'))
-    expect(section).toContain(
-      '**한 줄 요약**: FormData headers changed; data: URLs are size-checked',
+    // Open, above the details: the titles, grouped with breaking ones first, and no truncation.
+    const open = md.slice(
+      md.indexOf('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나'),
+      md.indexOf('<details><summary><b>axios</b>'),
     )
+    expect(open).toBe(
+      [
+        '### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나',
+        '',
+        '**⚠️ 깨질 수 있는 변경**',
+        '',
+        '- `AxiosError.cause`: `unknown` _(우리 코드가 쓰는 API)_',
+        '',
+        '**동작 변경**',
+        '',
+        '- fetch: FormData Content-Type',
+        '',
+        '**버그 수정**',
+        '',
+        '- data: URL size check',
+        '',
+        '',
+      ].join('\n'),
+    )
+    const section = md.slice(md.indexOf('### 변경 상세 (1.0.0 → 1.1.0)'))
+    expect(section).not.toContain('한 줄 요약')
     const order = [
       '#### ⚠️ 깨질 수 있는 변경',
       '#### 동작 변경',
@@ -1559,13 +1588,13 @@ describe('what changed', () => {
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     expect(section).toContain(
-      '- AxiosError.cause is unknown _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `axios: AxiosError changed`',
+      '- **`AxiosError.cause`: `unknown`**: AxiosError.cause is unknown _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `axios: AxiosError changed`',
     )
     expect(section).toContain(
-      '- fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js:10-80` (일부만 봄), CHANGELOG.md 1.12.0',
+      '- **fetch: FormData Content-Type**: fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js:10-80` (일부만 봄), CHANGELOG.md 1.12.0',
     )
     expect(section).toContain(
-      '- data: URLs are size-checked _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.12.0, [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)',
+      '- **data: URL size check**: data: URLs are size-checked _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.12.0, [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)',
     )
     expect(section).toContain(
       '<details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>',
@@ -1711,6 +1740,7 @@ describe('what changed', () => {
         Array.from({length: 8}, (_, i) => ({
           kind: 'fix' as const,
           breaking: false,
+          title: `title ${i}`,
           summary: `fix ${i}`,
           refs: ['C1'],
         })),
@@ -1720,9 +1750,11 @@ describe('what changed', () => {
     const md = renderMarkdown(report([p]), {budget: 4500})
     expect(md.length).toBeLessThanOrEqual(4500)
     expect(md).toContain('댓글 길이 예산 때문에')
-    expect(md).toContain('### 무엇이 바뀌었나')
-    expect(md).toContain('- fix 4')
-    expect(md).not.toContain('- fix 5')
+    // Every title stays open; the folded details keep the first five summaries.
+    expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
+    expect(md).toContain('- title 7\n')
+    expect(md).toContain('- **title 4**: fix 4')
+    expect(md).not.toContain('fix 5')
     expect(md).toContain('… +3')
   })
 
@@ -1733,6 +1765,7 @@ describe('what changed', () => {
         Array.from({length: 8}, (_, i) => ({
           kind: 'behavior' as const,
           breaking: false,
+          title: `title ${i}`,
           summary: `change ${i} ${'x'.repeat(600)}`,
           refs: ['F1', 'C1', 'R1', 'A1'],
         })),
@@ -1741,7 +1774,8 @@ describe('what changed', () => {
     p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(500))
     const md = renderMarkdown(report([p]), {budget: 4500})
     expect(md.length).toBeLessThanOrEqual(4500)
-    expect(md).toContain('### 무엇이 바뀌었나')
+    expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
+    expect(md).toContain('- title 0 _(우리 코드가 쓰는 API)_\n')
     expect(md).toContain(
       '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
     )
@@ -1771,6 +1805,7 @@ describe('what changed', () => {
         Array.from({length: 5}, (_, i) => ({
           kind: 'behavior' as const,
           breaking: false,
+          title: `title ${i}`,
           summary: `change ${i} ${'x'.repeat(180)}`,
           refs: ['F1', 'C1', 'R1'],
         })),
@@ -1792,12 +1827,42 @@ describe('what changed', () => {
   it('ends the folded change sources with a blank line so the area table renders', () => {
     const p = pkg('axios', 'review', {
       refs,
-      llm: llm([{kind: 'fix', breaking: false, summary: 's', refs: ['C1']}]),
+      llm: llm([
+        {kind: 'fix', breaking: false, title: 't', summary: 's', refs: ['C1']},
+      ]),
     })
     expect(renderMarkdown(report([p]))).toContain(
       '</details>\n\n| 축 | 판정 근거 | 수집한 범위 |',
     )
     const plain = renderMarkdown(report([pkg('p', 'safe')]))
     expect(plain).toMatch(/\n\n\| 축 \| 판정 근거 \| 수집한 범위 \|/)
+  })
+
+  it('keeps balanced code spans in LLM text as code, with markup and ids inside left alone', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: {
+        ...llm([
+          {
+            kind: 'fix',
+            breaking: false,
+            title: '`a|b` and `<img src=x>` keep F1, stray ` tick',
+            summary: 'uses `F1` and F1',
+            refs: ['C1'],
+          },
+        ]),
+        headline: `${'long headline '.repeat(10)}with \`x|y\``,
+      },
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '- `a|b` and `<img src=x>` keep lib/adapters/fetch.js, stray \\` tick',
+    )
+    expect(md).toContain(': uses `F1` and lib/adapters/fetch.js')
+    // The table and the box get the whole headline, code span and its pipe included.
+    expect(md).toContain(`| ${'long headline '.repeat(10)}with \`x\\|y\` |`)
+    expect(md).not.toMatch(/long headline[^|\n]*…/)
+    // The box is no table: its code span keeps the pipe as written.
+    expect(md).toContain('with `x|y`.')
   })
 })
