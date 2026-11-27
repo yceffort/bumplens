@@ -209,6 +209,44 @@ describe('hunkOrder', () => {
   })
 })
 
+describe('diffFiles small budgets and odd lines', () => {
+  it('leaves a file out rather than show a hunk header with none of its lines', async () => {
+    // git puts the enclosing function after `@@`: a long name makes a long hunk header.
+    const lines = [
+      `function ${'f'.repeat(60)}() {`,
+      '  a',
+      '  b',
+      '  c',
+      `  ${'x'.repeat(100)}`,
+      '}',
+    ]
+    const x = tree({'lib/a.js': `${lines.join('\n')}\n`})
+    const y = tree({
+      'lib/a.js': `${lines.map((l, i) => (i === 4 ? `${l}y` : l)).join('\n')}\n`,
+    })
+    const header = '--- a/lib/a.js\n+++ b/lib/a.js\n'.length
+    const diff = await diffFiles(x, y, {budgetChars: header + 120, hints: []})
+    expect(diff.excerpts).toEqual([])
+    expect(diff.omitted).toEqual(['lib/a.js'])
+  })
+
+  it('judges an import line with a long run of spaces quickly', () => {
+    const line = `+import dep${' '.repeat(4096)}from 'dep'; // comment`
+    const started = performance.now()
+    expect(hunkOrder([`@@ -1 +1 @@\n${line}`, '@@ -9 +9 @@\n+run()'])).toEqual([
+      0, 1,
+    ])
+    expect(performance.now() - started).toBeLessThan(200)
+    // The same statement with ordinary spacing still counts as an import.
+    expect(
+      hunkOrder([
+        `@@ -1 +1 @@\n+import   dep   from 'dep'`,
+        '@@ -9 +9 @@\n+run()',
+      ]),
+    ).toEqual([1, 0])
+  })
+})
+
 describe('categorize', () => {
   it('tells code from bundles, types, tests, docs and changelogs', () => {
     const cases: [string, string][] = [

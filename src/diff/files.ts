@@ -187,13 +187,21 @@ async function patchFor(
 // in a destructured require (`const {timeout = 1000} = require('./config')`).
 const IMPORT_LINE =
   /^\s*(?:import\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*(?:from\s+)?['"][^'"]+['"]|export\s+(?:type\s+)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s+['"][^'"]+['"]|\}\s*from\s+['"][^'"]+['"]|(?:const|let|var)\s+(?:[\w$]+|\{\s*[\w$]+(?:\s*:\s*[\w$]+)?(?:\s*,\s*[\w$]+(?:\s*:\s*[\w$]+)?)*\s*,?\s*\})\s*=\s*require\(\s*['"][^'"]+['"]\s*\))\s*;?\s*$/
+/** Longer than any import statement worth the name: tested as code, and never fed to the regex. */
+const MAX_IMPORT_LINE = 300
+
 function importOnly(hunk: string): boolean {
+  // Whitespace runs collapse first: the regex has neighbouring optional spaces, and a long run would
+  // make it try every way of splitting it.
   const changed = hunk
     .split('\n')
     .slice(1)
-    .filter((l) => /^[+-]/.test(l) && l.slice(1).trim() !== '')
+    .filter((l) => /^[+-]/.test(l))
+    .map((l) => l.slice(1).replace(/\s+/g, ' ').trim())
+    .filter((l) => l !== '')
   return (
-    changed.length > 0 && changed.every((l) => IMPORT_LINE.test(l.slice(1)))
+    changed.length > 0 &&
+    changed.every((l) => l.length <= MAX_IMPORT_LINE && IMPORT_LINE.test(l))
   )
 }
 
@@ -238,7 +246,7 @@ function fit(
   patch: string
   hunksShown: number
   truncated: boolean
-} {
+} | null {
   const order = hunkOrder(hunks)
   let size = header(path).length
   const picked: number[] = []
@@ -253,6 +261,8 @@ function fit(
       hunks[order[0] as number] as string,
       cap - header(path).length - 40,
     )
+    // A hunk header with none of its lines is no excerpt: the file is left out instead.
+    if (!/\n[ +-]/.test(kept)) return null
     return {
       patch: `${header(path)}${kept}… (hunk cut)\n`,
       hunksShown: 1,
@@ -334,6 +344,10 @@ export async function diffFiles(
     const hunks = await patchFor(change, dirA, dirB)
     if (hunks.length === 0) continue
     const first = fit(change.path, hunks, room)
+    if (!first) {
+      omitted.push(change.path)
+      continue
+    }
     const excerpt: Excerpt = {
       path: change.path,
       category: change.category,
@@ -355,7 +369,7 @@ export async function diffFiles(
     )
     if (room <= excerpt.patch.length) continue
     const more = fit(excerpt.path, all.get(excerpt) as string[], room)
-    if (more.patch.length <= excerpt.patch.length) continue
+    if (!more || more.patch.length <= excerpt.patch.length) continue
     used += more.patch.length - excerpt.patch.length
     excerpt.patch = more.patch
     excerpt.hunksShown = more.hunksShown
