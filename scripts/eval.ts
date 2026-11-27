@@ -7,7 +7,7 @@ import {parseArgs} from 'node:util'
 
 import type {PackageEvidence} from '../src/evidence.ts'
 import {parseLanguage} from '../src/i18n.ts'
-import {parseLlmResponse} from '../src/llm/parse.ts'
+import {type LlmResult, parseLlmResponse} from '../src/llm/parse.ts'
 import {buildPrompt} from '../src/llm/prompt.ts'
 import {selectProvider} from '../src/llm/provider.ts'
 import {type Expect, type RunScore, score, summarize} from './eval-score.ts'
@@ -42,7 +42,10 @@ const cases = readdirSync(root).filter(
     existsSync(join(root, name, 'expect.json')) &&
     (!values.case || name === values.case),
 )
-const report: Record<string, {runs: RunScore[]; failed: number}> = {}
+const report: Record<
+  string,
+  {runs: RunScore[]; failed: number; answers: LlmResult[]}
+> = {}
 const sections: string[] = []
 for (const name of cases) {
   const evidence = JSON.parse(
@@ -58,16 +61,20 @@ for (const name of cases) {
     ),
   )
   const scored: RunScore[] = []
+  const kept: LlmResult[] = []
   let failed = 0
   for (const text of answers) {
     const {result} = parseLlmResponse(text, refs, {
       usageComplete,
       evidence: user,
     })
-    if (result) scored.push(score(result, expect))
-    else failed++
+    if (result) {
+      scored.push(score(result, expect))
+      kept.push(result)
+    } else failed++
   }
-  report[name] = {runs: scored, failed}
+  // The answers go into --out, so a flagged item can be read: a model error or a loose pattern.
+  report[name] = {runs: scored, failed, answers: kept}
   sections.push(summarize(name, expect, scored, failed))
 }
 console.log(

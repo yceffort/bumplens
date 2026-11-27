@@ -936,4 +936,27 @@ describe('buildPrompt for what changed', () => {
     expect(run?.before).toMatch(/^export declare function run\(a+/)
     expect(run?.after).toMatch(/^export declare function run\(b+/)
   })
+
+  it('keeps six lines of each usage snippet when cutting snippets is enough', () => {
+    const base = evidence.usage.sites[0] as (typeof evidence.usage.sites)[0]
+    const e = makeEvidence({
+      usage: {
+        ...evidence.usage,
+        total: 30,
+        sites: Array.from({length: 30}, (_, s) => ({
+          ...base,
+          file: `src/f${s}.ts`,
+          snippet: Array.from(
+            {length: 8},
+            (_, i) => `${i + 1}: ${'x'.repeat(150)}`,
+          ),
+        })),
+      },
+    })
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      usage: {sites: {snippet: string[]}[]}
+    }
+    expect(data.usage.sites).toHaveLength(30)
+    expect(data.usage.sites.every((x) => x.snippet.length === 6)).toBe(true)
+  })
 })
