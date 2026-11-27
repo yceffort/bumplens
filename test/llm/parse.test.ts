@@ -225,4 +225,27 @@ describe('parseLlmResponse', () => {
     expect(answer('maybe', ['F1', 'U1'])).toBe('unknown')
     expect(answer(undefined, ['F1'])).toBe('unknown')
   })
+
+  it('turns no into unknown when the usage shown was not all of it', () => {
+    const answer = (usageComplete: boolean) =>
+      parseLlmResponse(
+        JSON.stringify({
+          ...valid,
+          changes: [
+            {
+              kind: 'fix',
+              breaking: false,
+              applies: 'no',
+              title: 't',
+              summary: 's',
+              refs: ['F1', 'U1'],
+            },
+          ],
+        }),
+        refs,
+        {usageComplete},
+      ).result?.changes[0]?.applies
+    expect(answer(true)).toBe('no')
+    expect(answer(false)).toBe('unknown')
+  })
 })

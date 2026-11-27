@@ -21,6 +21,8 @@ export interface UsageSite {
    * callback's `reply`), with the top-level keys of object arguments: what our code does with it.
    */
   calls?: UsageCall[]
+  /** Calls past `MAX_CALLS`, seen but not kept: the list is not all the site does. */
+  callsOmitted?: number
 }
 
 export interface UsageCall {
@@ -293,9 +295,10 @@ function scanFile(
         matches(arg.text)
       ) {
         const site = add(node, arg.text, isRequire ? 'require' : 'dynamic')
-        // `require('fastify')()` starts a chain at the call itself. A dynamic import is a Promise
-        // until awaited, and `then` on it is not package usage, so only require calls start one.
-        if (isRequire) requireCalls.set(node, site)
+        // `require('fastify')()` starts a chain at the call itself, and so does an awaited import.
+        // A dynamic import left unawaited is a Promise: `then` on it is not package usage.
+        if (isRequire || ts.isAwaitExpression(unwrap(node).parent))
+          requireCalls.set(node, site)
         bindRequireResult(node, site, isDynamic)
       }
     }
@@ -481,22 +484,11 @@ function scanFile(
     ts.isNewExpression(node) ||
     ts.isPropertyAccessExpression(node) ||
     ts.isElementAccessExpression(node)
-  // Remembered per node: every call of a long chain would otherwise walk it to its start again.
-  const roots = new Map<ts.Node, ts.Node>()
   /** The identifier, or package require call, a chain of calls, `new`, accesses and wrappers starts from. */
   const rootOf = (expr: ts.Node): ts.Node => {
-    const path: ts.Node[] = []
     let node = expr
-    while ((wrapper(node) || link(node)) && !requireCalls.has(node)) {
-      const known = roots.get(node)
-      if (known) {
-        node = known
-        break
-      }
-      path.push(node)
+    while ((wrapper(node) || link(node)) && !requireCalls.has(node))
       node = node.expression
-    }
-    for (const step of path) roots.set(step, node)
     return node
   }
   const typeSite = (type: ts.TypeNode | undefined): PendingSite | undefined => {
@@ -614,7 +606,10 @@ function scanFile(
     const site = tracked(rootOf(node.expression))
     if (!site) return
     const calls = (site.calls ??= [])
-    if (calls.length >= MAX_CALLS) return
+    if (calls.length >= MAX_CALLS) {
+      site.callsOmitted = (site.callsOmitted ?? 0) + 1
+      return
+    }
     const written = node.getText(source).replace(/\s+/g, ' ')
     // Enough keys to show, then no more looking: an object can have thousands.
     const options = new Set<string>()
@@ -743,6 +738,7 @@ export async function scanUsage(opts: {
       (name) => spec === name || spec.startsWith(`${name}/`),
     )
   const all: UsageSite[] = []
+  let failed = false
   for (const file of listed.stdout.split('\0')) {
     if (
       !SOURCE_EXTENSIONS.test(file) ||
@@ -757,16 +753,18 @@ export async function scanUsage(opts: {
       text = readFileSync(path, 'utf8')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
-      return result('failed', all)
+      // The other files still count: what they use can still raise the floor.
+      failed = true
+      continue
     }
     if (!opts.importNames.some((name) => text.includes(name))) continue
     try {
       all.push(...scanFile(file, text, matches))
     } catch {
       // A file nested too deep to walk (minified code, say) leaves the scan incomplete, not crashed.
-      return result('failed', all)
+      failed = true
     }
   }
   all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-  return result('ok', all)
+  return result(failed ? 'failed' : 'ok', all)
 }

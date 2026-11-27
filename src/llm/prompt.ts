@@ -95,7 +95,7 @@ Rules:
 - Put code identifiers, option names and literal values in backticks.
 - "breaking": true only when code using the package could stop working or behave differently without being changed.
 - "usage.sites[].calls" are calls our code makes on the package and on values that come from it (an instance it created, a callback's parameter), each with its own U id and line.
-- "applies": whether our code does what the change concerns: calls the changed function, passes the changed option, relies on the changed behavior. "yes" only when a cited usage call or site is exactly that; cite it. "no" when the usage evidence covers the calls the change concerns and none does it, including a new API our code does not call; cite the U ids you checked. "unknown" for changes every user gets the same way (a dependency range, an internal refactor) and whenever you are not sure: the scan can miss calls made through other files or wrappers.
+- "applies": whether our code does what the change concerns: calls the changed function, passes the changed option, relies on the changed behavior. "yes" only when a cited usage call or site is exactly that; cite it. "no" only when "usage.complete" is true, the usage evidence covers the calls the change concerns and none does it, including a new API our code does not call; cite the U ids you checked. With "usage.complete" false (a site's "callsOmitted", sites left out, a file the scan could not read), never "no". "unknown" for changes every user gets the same way (a dependency range, an internal refactor) and whenever you are not sure: the scan can miss calls made through other files or wrappers.
 - Diff excerpts can be cut ("truncated", "hunksShown" below "hunks"). Claim only what the shown lines support, and say so when it matters.
 - Changelog entries and release notes describe each version in the range; with several versions, a later one may undo an earlier change. Prefer the diff for the final state; when only notes support a change, say the notes state it.
 - Order "changes" by importance for code using the package, at most 12. Do not filter them by what our code uses; say in "impact" where our code is affected.
@@ -297,6 +297,8 @@ export function buildPrompt(
   /** Diff excerpts left in the prompt after shrinking to the budget, and how many of them are cut. */
   excerpts: number
   excerptsCut: number
+  /** Every usage site and call the scan found is in the prompt: only then can a change not apply. */
+  usageComplete: boolean
 } {
   const refs = new Map<string, EvidenceRef>()
   const counters = {I: 0, V: 0, R: 0, U: 0, A: 0, L: 0, F: 0, M: 0, C: 0}
@@ -444,6 +446,10 @@ export function buildPrompt(
       })),
     usage: {
       total: e.usage.total,
+      complete:
+        e.usage.status === 'ok' &&
+        e.usage.sites.length === e.usage.total &&
+        e.usage.sites.every((s) => !s.callsOmitted),
       sites: e.usage.sites.map((s) => ({
         id: ref('U', {
           kind: 'usage',
@@ -467,6 +473,7 @@ export function buildPrompt(
           text: c.text,
           ...(c.options.length > 0 ? {options: c.options} : {}),
         })),
+        ...(s.callsOmitted ? {callsOmitted: s.callsOmitted} : {}),
       })),
     },
     vulnerabilities: {
@@ -542,6 +549,17 @@ export function buildPrompt(
   // Shrink step by step so the JSON stays valid. What shows what changed (diff excerpts, changelog
   // entries, release notes in range) is kept longest: context goes first (issue bodies, later
   // releases, advisory lists), then detail on API changes we do not use.
+  // Calls left out say so, and the usage is then not all of it: a change cannot be ruled out.
+  const keepCalls = (
+    site: (typeof evidence.usage.sites)[number],
+    n: number,
+  ) => {
+    const cut = site.calls.length - n
+    if (cut <= 0) return
+    site.callsOmitted = (site.callsOmitted ?? 0) + cut
+    site.calls = site.calls.slice(0, n)
+    evidence.usage.complete = false
+  }
   const steps: (() => void)[] = [
     () => {
       for (const i of evidence.issueCandidates) i.body = truncate(i.body, 200)
@@ -585,14 +603,14 @@ export function buildPrompt(
     () => {
       for (const site of evidence.usage.sites) {
         site.snippet = site.snippet.slice(0, 3)
-        site.calls = site.calls.slice(0, 12)
+        keepCalls(site, 12)
       }
       for (const r of evidence.releases.later) r.body = ''
     },
     () => {
+      if (evidence.usage.sites.length > 10) evidence.usage.complete = false
       evidence.usage.sites = evidence.usage.sites.slice(0, 10)
-      for (const site of evidence.usage.sites)
-        site.calls = site.calls.slice(0, 6)
+      for (const site of evidence.usage.sites) keepCalls(site, 6)
       evidence.issueCandidates = evidence.issueCandidates
         .slice(0, 5)
         .map((i) => ({...i, body: ''}))
@@ -802,5 +820,6 @@ export function buildPrompt(
       payload === evidence
         ? evidence.diffExcerpts.filter((x) => x.truncated).length
         : 0,
+    usageComplete: payload === evidence && evidence.usage.complete,
   }
 }
