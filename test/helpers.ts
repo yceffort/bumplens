@@ -127,6 +127,7 @@ export function makeEvidence(
     registry: {status: 'ok', repositoryChanged: false, later: [], versions: []},
     tarball: {status: 'ok'},
     manifest: [],
+    changelog: {status: 'none', versions: [], entries: [], truncated: false},
     files: {status: 'ok', files: [], excerpts: [], omitted: []},
     api: {status: 'ok', diffs: []},
     usage: {
