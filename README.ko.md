@@ -10,7 +10,7 @@ bumplens는 npm 의존성 버전을 바꾸는 PR을 검토하는 도구입니다
 
 ## 사용 방법
 
-1. **PR에서 쓰기 (GitHub Action).** [GitHub Action](#github-action) 절의 workflow를 `.github/workflows/bumplens.yml`로 추가하고 LLM을 연결합니다([LLM 연동](#llm-연동) 참고). OpenAI 호환 엔드포인트라면 `llm-base-url`, `llm-model`과 키를 담은 `llm-api-key` secret을, 명령 실행이라면 `llm-command`를 줍니다. 그러면 `pnpm-lock.yaml`이나 `package-lock.json`에서 의존성 버전을 바꾸는 PR마다 댓글이 하나 달리고, push할 때마다 그 댓글이 갱신됩니다. 버전을 바꾸지 않는 PR에는 달리지 않습니다.
+1. **PR에서 쓰기 (GitHub Action).** [GitHub Action](#github-action) 절의 workflow를 `.github/workflows/bumplens.yml`로 추가하고 LLM을 연결합니다([LLM 연동](#llm-연동) 참고). OpenAI 호환 엔드포인트라면 `llm-base-url`, `llm-model`과 키를 담은 `llm-api-key` secret을, 명령 실행이라면 `llm-command`를 줍니다. 그러면 같은 저장소에서 올린 PR 중 `pnpm-lock.yaml`이나 `package-lock.json`의 의존성을 바꾸는 PR마다 댓글이 하나 달리고, push할 때마다 그 댓글이 갱신됩니다. 한번 달린 댓글은 변경을 되돌린 뒤에도 갱신됩니다. fork에서 온 PR은 secret을 받지 못해 건너뛰고, 의존성을 한 번도 바꾸지 않은 PR에는 댓글이 달리지 않습니다.
 2. **댓글 읽기.** 표에는 패키지마다 판정과 주요 변경 한 줄이 있고, 그 아래 펼쳐 둔 "무엇이 바뀌었나" 목록에 모든 변경이 깨질 수 있는 변경, 동작 변경, 새 기능, 버그 수정, 내부 변경으로 묶여 있습니다. 패키지별 접힌 상세에는 변경마다 이전 동작, 이후 동작, 적용 조건, 근거가 있고, 그다음 우리 코드에서 확인할 것이 있습니다. [댓글 읽는 법](#댓글-읽는-법)을 참고하세요.
 3. **내 컴퓨터에서 쓰기 (CLI).** 이 저장소를 clone합니다. `dist/`가 커밋되어 있어 따로 설치할 것은 없습니다. 내 프로젝트에서 base 브랜치와 lockfile을 비교하거나, lockfile 없이 패키지 하나를 볼 수 있습니다.
 
