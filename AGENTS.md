@@ -54,7 +54,7 @@ CI runs `pnpm check`, fails when `dist/` differs from a fresh `pnpm build`, then
 
 ## Verdicts (src/verdict.ts)
 
-- `floorFor()` sets a deterministic floor from the evidence (a used export removed or changed, the type entry of a used path removed, vulnerabilities introduced or remaining, deprecation). Install script changes and the target version's age in days go to the LLM and, within the comment's limits, into the comment, and a repository URL change is shown as a warning; none of them sets a floor. `combine()` lets the LLM raise the verdict above the floor, never lower it.
+- `floorFor()` sets a deterministic floor from the evidence (a used export removed or changed, the type entry of a used path removed, vulnerabilities introduced or remaining, deprecation). Install script changes and the target version's age in days go to the LLM, and a repository URL change becomes a warning; the comment shows them within its limits (a comment shortened for length leaves the warnings out), and none of them sets a floor. `combine()` lets the LLM raise the verdict above the floor, never lower it.
 - When collecting the tarball, the file diff, the API diff, the usage scan or OSV failed, the verdict cannot be safe: it becomes review. Keep both rules when changing either function.
 
 ## The comment (src/report.ts)
