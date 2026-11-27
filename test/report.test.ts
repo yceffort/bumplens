@@ -1583,7 +1583,7 @@ describe('what changed', () => {
         '- **동작 변경**',
         '  - fetch: FormData Content-Type',
         '- **버그 수정**',
-        '  - data: URL size check',
+        '  - data: URL size check _(릴리즈 노트 기준)_',
         '',
         '',
       ].join('\n'),
@@ -1763,7 +1763,7 @@ describe('what changed', () => {
     expect(md).toContain('댓글 길이 예산 때문에')
     // Every title stays open; the folded details keep the first five summaries.
     expect(md).toContain('### `axios` 1.0.0 → 1.1.0: 무엇이 바뀌었나')
-    expect(md).toContain('  - title 7\n')
+    expect(md).toContain('  - title 7 _(릴리즈 노트 기준)_\n')
     expect(md).toContain('- **title 4**: fix 4')
     expect(md).not.toContain('fix 5')
     expect(md).toContain('… +3')
@@ -1905,7 +1905,9 @@ describe('what changed', () => {
       },
     })
     const md = renderMarkdown(report([p]))
-    expect(md).toContain('  - `[x](https://evil.example)`\\` \\`\n')
+    expect(md).toContain(
+      '  - `[x](https://evil.example)`\\` \\` _(릴리즈 노트 기준)_\n',
+    )
     expect(md).toContain('| `<img src=x>`\\` \\` |')
     expect(md).not.toContain('```')
   })
@@ -2024,9 +2026,39 @@ describe('what changed', () => {
     expect(md).toContain(
       '  - QUERY: empty body allowed _(우리 코드가 쓰는 API, 보이는 사용처에는 해당 없음)_\n',
     )
-    expect(md).toContain('  - compile option\n')
+    expect(md).toContain('  - compile option _(릴리즈 노트 기준)_\n')
     expect(md).toContain(
       '- **trailers: no chunked on HTTP/2**: s _(우리 코드 해당: `src/server.ts:6`)_',
     )
+  })
+
+  it('marks in the open list a change only the notes back, and names the evidence never mentions', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm([
+        {
+          kind: 'feature',
+          breaking: false,
+          applies: 'unknown',
+          title: '`response.duration` added',
+          summary: 's',
+          refs: ['C1'],
+          unseen: ['duration'],
+        },
+        {
+          kind: 'fix',
+          breaking: false,
+          applies: 'unknown',
+          title: 'fetch: cache kept',
+          summary: 's',
+          refs: ['F1', 'C1'],
+        },
+      ]),
+    })
+    const md = renderMarkdown(report([p]))
+    const tags = '_(릴리즈 노트 기준, 근거에서 찾지 못한 이름: `duration`)_'
+    expect(md).toContain(`  - \`response.duration\` added ${tags}\n`)
+    expect(md).toContain('  - fetch: cache kept\n')
+    expect(md).toContain(`- **\`response.duration\` added**: s ${tags}`)
   })
 })

@@ -52,6 +52,7 @@ export interface Messages {
   appliesYes: (where: string) => string
   appliesNo: string
   notesOnly: string
+  unseenNames: (names: string) => string
   evidence: string
   noLlmChanges: string
   llmChangesFailed: string
@@ -244,6 +245,7 @@ const ko: Messages = {
   appliesYes: (where) => `우리 코드 해당${where ? `: ${where}` : ''}`,
   appliesNo: '보이는 사용처에는 해당 없음',
   notesOnly: '릴리즈 노트 기준',
+  unseenNames: (names) => `근거에서 찾지 못한 이름: ${names}`,
   evidence: '근거',
   noLlmChanges:
     'LLM 변경 요약 중 근거 검증을 통과한 항목이 없어, 수집한 변경 근거를 그대로 보여 줍니다. 변경이 없다는 뜻이 아닙니다.',
@@ -535,6 +537,7 @@ const en: Messages = {
   appliesYes: (where) => `applies to our code${where ? `: ${where}` : ''}`,
   appliesNo: 'not in the usage shown',
   notesOnly: 'per the release notes',
+  unseenNames: (names) => `names not in the evidence: ${names}`,
   evidence: 'Evidence',
   noLlmChanges:
     'No change in the LLM summary passed the evidence check, so the collected change evidence is shown as is. This does not mean nothing changed.',

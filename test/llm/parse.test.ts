@@ -248,4 +248,35 @@ describe('parseLlmResponse', () => {
     expect(answer(true)).toBe('no')
     expect(answer(false)).toBe('unknown')
   })
+
+  it('names code identifiers the evidence never mentions, as a warning', () => {
+    const evidence = JSON.stringify({
+      diffExcerpts: [
+        {id: 'F1', patch: '+  response.duration = Date.now() - start\n'},
+      ],
+      note: 'first line\ncreateInstance returns it',
+    })
+    const change = (title: string, summary: string, seen?: string) =>
+      parseLlmResponse(
+        JSON.stringify({
+          ...valid,
+          changes: [
+            {kind: 'feature', breaking: false, title, summary, refs: ['F1']},
+          ],
+        }),
+        refs,
+        {evidence: seen},
+      ).result?.changes[0]
+    expect(
+      change(
+        '`response.duration` added',
+        'set to `true` by `createInstance()`, and `inventedApi(x)`, `ab`, `otherMissing.duration`',
+        evidence,
+      )?.unseen,
+    ).toEqual(['inventedApi', 'otherMissing'])
+    expect(
+      change('`response.duration` added', 'plain', evidence),
+    ).not.toHaveProperty('unseen')
+    expect(change('`inventedApi`', 's')).not.toHaveProperty('unseen')
+  })
 })

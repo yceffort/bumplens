@@ -90,7 +90,7 @@ Rules:
 - Use only the evidence JSON you are given. Do not invent changes, versions, APIs or code locations.
 - Cite evidence only by its "id": F diff excerpt, A API change, M package.json change, C changelog entry, R release note inside the range, U usage site in our code, V vulnerability, I issue candidate, L later-version lookup. Never write URLs or file paths yourself.
 - "changes": describe each change as what it did before, what it does now, and when that applies (runtime, adapter, option, input). Every change must cite at least one F, A, M, C or R; U and V may be added but never alone.
-- Give each change a "title" of at most 60 characters: its subject and what changed about it (for example "params: [ and ] are now percent-encoded"). People read the titles first and the summary only when they need the detail.
+- Give each change a "title" of at most 70 characters, one complete short phrase: its subject, what changed about it, and the condition when the change applies only under one (an option, a runtime, an adapter, an input). For example "params: [ and ] are now percent-encoded", or "with \`strict\` on: unknown keys now throw". People read the titles first, as written, and the summary only when they need the detail.
 - Keep each change "summary" under 600 characters: two or three sentences, the condition included.
 - Put code identifiers, option names and literal values in backticks.
 - "breaking": true only when code using the package could stop working or behave differently without being changed.

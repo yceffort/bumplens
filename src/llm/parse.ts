@@ -15,6 +15,11 @@ export interface LlmChange {
   summary: string
   /** Evidence ids, every one known; at least one can establish the change (F, A, M, C, R in range). */
   refs: string[]
+  /**
+   * Names in the title's and summary's code spans that no text in the prompt has: a warning to
+   * check, never a proof that the rest is right. Absent when every name was found.
+   */
+  unseen?: string[]
 }
 
 export interface LlmResult {
@@ -29,7 +34,7 @@ export interface LlmResult {
 const MAX_TEXT = 500
 /** Change summaries carry before, after and when; the prompt asks for at most 600 characters. */
 const MAX_SUMMARY = 900
-/** Shown in the table and the open change list; the prompt asks for 80 and 60 characters. */
+/** Shown in the table and the open change list; the prompt asks for 80 and 70 characters. */
 const MAX_HEADLINE = 200
 const MAX_TITLE = 100
 const MAX_ITEMS = 10
@@ -40,6 +45,41 @@ const CHANGE_REFS = new Set<EvidenceRef['kind']>([
   'vuln',
 ])
 const VERDICTS = new Set(['safe', 'review', 'risky'])
+const NAME = /[A-Za-z_$][\w$]*/g
+/** Literals and names this short say nothing about whether the evidence backs a change. */
+const NOT_NAMES = new Set(['true', 'false', 'null', 'undefined'])
+const MAX_UNSEEN = 3
+
+/** Every name in the strings and keys of the prompt's evidence JSON, read as the LLM read it. */
+function evidenceNames(user: string): Set<string> {
+  const out = new Set<string>()
+  const walk = (value: unknown) => {
+    if (typeof value === 'string')
+      for (const name of value.match(NAME) ?? []) out.add(name)
+    else if (Array.isArray(value)) for (const v of value) walk(v)
+    else if (value && typeof value === 'object')
+      for (const [key, v] of Object.entries(value)) {
+        walk(key)
+        walk(v)
+      }
+  }
+  try {
+    walk(JSON.parse(user))
+  } catch {
+    walk(user)
+  }
+  return out
+}
+
+/** Names in code spans of `text` that are not in `seen`. */
+function unseenNames(text: string, seen: Set<string>): string[] {
+  const out = new Set<string>()
+  for (const [, span] of text.matchAll(/`([^`\n]+)`/g))
+    for (const name of (span as string).match(NAME) ?? [])
+      if (name.length >= 3 && !NOT_NAMES.has(name) && !seen.has(name))
+        out.add(name)
+  return [...out].slice(0, MAX_UNSEEN)
+}
 
 /** Returns the first balanced JSON object in `text`, ignoring braces inside strings. */
 function firstObject(text: string): string | null {
@@ -77,11 +117,22 @@ function titleOf(title: unknown, summary: string): string {
  * Changes with their evidence checked: unknown ids are dropped, and a change left without any id
  * that can establish a change (a usage site or an advisory alone cannot) is dropped as well.
  */
+function withUnseen<T extends {title: string; summary: string}>(
+  change: T,
+  seen: Set<string> | undefined,
+): T & {unseen?: string[]} {
+  const unseen = seen
+    ? unseenNames(`${change.title}\n${change.summary}`, seen)
+    : []
+  return unseen.length > 0 ? {...change, unseen} : change
+}
+
 function changesOf(
   value: unknown,
   refs: Map<string, EvidenceRef>,
   counter: {dropped: number; unsupported: number},
   usageComplete: boolean,
+  seen: Set<string> | undefined,
 ): LlmChange[] | null {
   if (!Array.isArray(value)) return null
   const out: LlmChange[] = []
@@ -130,9 +181,14 @@ function changesOf(
           known.some((id) => (refs.get(id) as EvidenceRef).kind === 'usage')
             ? applies
             : 'unknown',
-        title: titleOf(title, summary.trim()),
-        summary: clip(summary.trim(), MAX_SUMMARY),
-        refs: [...new Set(known)],
+        ...withUnseen(
+          {
+            title: titleOf(title, summary.trim()),
+            summary: clip(summary.trim(), MAX_SUMMARY),
+            refs: [...new Set(known)],
+          },
+          seen,
+        ),
       })
   }
   return out
@@ -158,11 +214,14 @@ function refNotes(
   return out
 }
 
-/** `usageComplete`: whether the prompt showed all the usage the scan found (`buildPrompt`). */
+/**
+ * `usageComplete`: whether the prompt showed all the usage the scan found (`buildPrompt`).
+ * `evidence`, the prompt's user text, lets each change name what of its code the prompt lacks.
+ */
 export function parseLlmResponse(
   text: string,
   refs: Map<string, EvidenceRef>,
-  opts: {usageComplete?: boolean} = {},
+  opts: {usageComplete?: boolean; evidence?: string} = {},
 ): {result: LlmResult | null; dropped: number; unsupported: number} {
   const counter = {dropped: 0, unsupported: 0}
   const raw = firstObject(text)
@@ -179,6 +238,7 @@ export function parseLlmResponse(
     refs,
     counter,
     opts.usageComplete ?? true,
+    opts.evidence === undefined ? undefined : evidenceNames(opts.evidence),
   )
   const knownIssues = refNotes(data.knownIssues ?? [], refs, counter)
   const impact = refNotes(data.impact ?? [], refs, counter)

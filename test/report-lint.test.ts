@@ -109,6 +109,7 @@ function withChanges(): Report {
         title: '`AxiosError.cause`: `unknown`',
         summary: 'before, after',
         refs: ['I1'],
+        unseen: ['inventedApi'],
       },
       {
         kind: 'fix',

@@ -1245,6 +1245,24 @@ function appliesTag(
   return m.appliesYes(site ? code(site.location ?? site.short) : '')
 }
 
+/** Tags every change carries, open list and details alike: what backs it and what it names. */
+function evidenceTags(
+  c: ChangeItem,
+  refs: Map<string, EvidenceRef>,
+  m: Messages,
+): string[] {
+  const backing = c.refs
+    .map((id) => refs.get(id))
+    .filter((r) => r !== undefined && CHANGE_EVIDENCE_KINDS.has(r.kind))
+  const notesOnly =
+    backing.length > 0 &&
+    backing.every((r) => r?.kind === 'changelog' || r?.kind === 'release')
+  return [
+    ...(notesOnly ? [m.notesOnly] : []),
+    ...(c.unseen?.length ? [m.unseenNames(c.unseen.map(code).join(', '))] : []),
+  ]
+}
+
 /** "What changed", first in every package's details, compact form included. */
 function changesSection(
   p: PackageReport,
@@ -1263,15 +1281,12 @@ function changesSection(
       .map((id) => refs.get(id))
       .filter((r) => r !== undefined)
     const ours = cited.some((r) => r.kind === 'api' && r.used)
-    const notesOnly = cited
-      .filter((r) => CHANGE_EVIDENCE_KINDS.has(r.kind))
-      .every((r) => r.kind === 'changelog' || r.kind === 'release')
     const applies = appliesTag(c, refs, m)
     const tags = [
       ...(c.breaking ? [m.changeKind[c.kind]] : []),
       ...(ours ? [m.ourApi] : []),
       ...(applies ? [applies] : []),
-      ...(notesOnly ? [m.notesOnly] : []),
+      ...evidenceTags(c, refs, m),
     ]
     // The same export changed under import and require reads the same; cite it once.
     const shown = [...new Set(cited.map((r) => citeRef(r, m)))].slice(
@@ -1393,6 +1408,7 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
       const tags = [
         ...(ours && c.applies !== 'yes' ? [m.ourApi] : []),
         ...(applies ? [applies] : []),
+        ...evidenceTags(c, refs, m),
       ]
       out.push(
         `  - ${prose(c.title, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}`,
