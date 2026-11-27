@@ -28,7 +28,6 @@ export interface LlmCheck {
   detail: string
   /** Known evidence ids, at least one. */
   refs: string[]
-  unseen?: string[]
 }
 
 export interface LlmResult {
@@ -65,12 +64,15 @@ const NAME = /[A-Za-z_$][\w$]*/g
 const NOT_NAMES = new Set(['true', 'false', 'null', 'undefined'])
 const MAX_UNSEEN = 3
 
-/** Every name in the strings and keys of the prompt's evidence JSON, read as the LLM read it. */
+/**
+ * Every name in the strings and keys of the prompt's evidence JSON, read as the LLM read it, in
+ * lower case: `Accept-Encoding` in a summary is the `accept-encoding` of a diff.
+ */
 function evidenceNames(user: string): Set<string> {
   const out = new Set<string>()
   const walk = (value: unknown) => {
     if (typeof value === 'string')
-      for (const name of value.match(NAME) ?? []) out.add(name)
+      for (const name of value.match(NAME) ?? []) out.add(name.toLowerCase())
     else if (Array.isArray(value)) for (const v of value) walk(v)
     else if (value && typeof value === 'object')
       for (const [key, v] of Object.entries(value)) {
@@ -91,7 +93,11 @@ function unseenNames(text: string, seen: Set<string>): string[] {
   const out = new Set<string>()
   for (const [, span] of text.matchAll(/`([^`\n]+)`/g))
     for (const name of (span as string).match(NAME) ?? [])
-      if (name.length >= 3 && !NOT_NAMES.has(name) && !seen.has(name))
+      if (
+        name.length >= 3 &&
+        !NOT_NAMES.has(name) &&
+        !seen.has(name.toLowerCase())
+      )
         out.add(name)
   return [...out].slice(0, MAX_UNSEEN)
 }
@@ -213,7 +219,6 @@ function checksOf(
   value: unknown,
   refs: Map<string, EvidenceRef>,
   counter: {dropped: number},
-  seen: Set<string> | undefined,
 ): LlmCheck[] | null {
   if (!Array.isArray(value)) return null
   const out: LlmCheck[] = []
@@ -228,17 +233,12 @@ function checksOf(
     counter.dropped += given.length - known.length
     // A check with nothing behind it is advice the evidence does not give.
     if (known.length === 0 || out.length >= MAX_CHECKS) continue
-    out.push(
-      withUnseen(
-        {
-          title: clip(title.trim(), MAX_TITLE),
-          detail: clip(detail.trim(), MAX_DETAIL),
-          refs: [...new Set(known)],
-        },
-        `${title}\n${detail}`,
-        seen,
-      ),
-    )
+    // No warning about names here: a check names the commands and files to confirm it with.
+    out.push({
+      title: clip(title.trim(), MAX_TITLE),
+      detail: clip(detail.trim(), MAX_DETAIL),
+      refs: [...new Set(known)],
+    })
   }
   return out
 }
@@ -291,7 +291,7 @@ export function parseLlmResponse(
     opts.usageComplete ?? true,
     seen,
   )
-  const checks = checksOf(data.checks ?? [], refs, counter, seen)
+  const checks = checksOf(data.checks ?? [], refs, counter)
   const knownIssues = refNotes(data.knownIssues ?? [], refs, counter)
   const impact = refNotes(data.impact ?? [], refs, counter)
   if (

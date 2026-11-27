@@ -1484,12 +1484,9 @@ function mergeChecks(
             .map((r) => citeRef(r, m)),
         ),
       ]
-      const warn = c.unseen?.length
-        ? ` _(${m.unseenNames(c.unseen.map(code).join(', '))})_`
-        : ''
       const basis =
         cited.length > 0 ? ` ${m.evidence}: ${cited.join(', ')}` : ''
-      return `${i + 1}. **${prose(c.title, p.refs)}**: ${prose(c.detail, p.refs)}${warn}${basis}`
+      return `${i + 1}. **${prose(c.title, p.refs)}**: ${prose(c.detail, p.refs)}${basis}`
     })
   if (tight && given.length > MAX_CHECKS_TIGHT)
     lines.push(`${MAX_CHECKS_TIGHT + 1}. … +${given.length - MAX_CHECKS_TIGHT}`)

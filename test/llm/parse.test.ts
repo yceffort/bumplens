@@ -254,7 +254,7 @@ describe('parseLlmResponse', () => {
       diffExcerpts: [
         {id: 'F1', patch: '+  response.duration = Date.now() - start\n'},
       ],
-      note: 'first line\ncreateInstance returns it',
+      note: 'first line\ncreateInstance returns it, sends accept-encoding',
     })
     const change = (title: string, summary: string, seen?: string) =>
       parseLlmResponse(
@@ -270,7 +270,7 @@ describe('parseLlmResponse', () => {
     expect(
       change(
         '`response.duration` added',
-        'set to `true` by `createInstance()`, and `inventedApi(x)`, `ab`, `otherMissing.duration`',
+        'set to `true` by `createInstance()` with `Accept-Encoding`, and `inventedApi(x)`, `ab`, `otherMissing.duration`',
         evidence,
       )?.unseen,
     ).toEqual(['inventedApi', 'otherMissing'])
@@ -280,7 +280,7 @@ describe('parseLlmResponse', () => {
     expect(change('`inventedApi`', 's')).not.toHaveProperty('unseen')
   })
 
-  it('keeps checks before merging that cite evidence, at most five, and names what the evidence lacks', () => {
+  it('keeps checks before merging that cite evidence, at most five, without warning about the commands they name', () => {
     const evidence = JSON.stringify({
       usage: [{id: 'U1', text: 'api.get(path)'}],
     })
@@ -306,7 +306,6 @@ describe('parseLlmResponse', () => {
       title: 'Check `api.get` paths',
       detail: 'U1 passes a runtime `path`; run `inventedCheck`.',
       refs: ['U1', 'F1'],
-      unseen: ['inventedCheck'],
     })
     expect(parsed.result?.checks.map((c) => c.title)).toEqual([
       'Check `api.get` paths',

@@ -107,7 +107,6 @@ function withChanges(): Report {
         title: 'Check `AxiosError.cause` reads',
         detail: 'where, what breaks, how to confirm',
         refs: ['I1'],
-        unseen: ['inventedApi'],
       },
       {title: 'Run `tsc`', detail: 'types changed', refs: ['I1']},
     ],
