@@ -1909,4 +1909,43 @@ describe('what changed', () => {
     // A cell ends at a pipe after an even run of backslashes: seven columns, eight such pipes.
     expect((row ?? '').match(/(?<!\\)(?:\\\\)*\|/g)).toHaveLength(8)
   })
+
+  it('escapes evidence labels together with the text around them, so they cannot complete a link', () => {
+    const p = pkg('axios', 'review', {
+      refs: [
+        ...refs,
+        {id: 'A9', kind: 'api', label: 'p: https changed', short: 'https'},
+      ],
+      llm: llm([
+        {
+          kind: 'fix',
+          breaking: false,
+          title: 'see A9://evil.example/x',
+          summary: 'A9://evil.example/y',
+          refs: ['A9'],
+        },
+      ]),
+    })
+    const md = renderMarkdown(report([p]))
+    expect(md).not.toContain('https://evil')
+    expect(md).toContain('  - see https:\u200b//evil.example/x')
+  })
+
+  it('breaks a www link after an underscore, which GitHub would link', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm([
+        {
+          kind: 'fix',
+          breaking: false,
+          title: 'a_www.evil.example',
+          summary: 's',
+          refs: ['C1'],
+        },
+      ]),
+    })
+    expect(renderMarkdown(report([p]))).toContain(
+      '  - a\\_www\u200b.evil.example',
+    )
+  })
 })

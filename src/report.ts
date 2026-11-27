@@ -76,7 +76,8 @@ export function escapeText(value: string): string {
       // Emphasis, code, tables and link brackets: links come only from evidence refs.
       .replace(/[*_`~|[\]]/g, (ch) => `\\${ch}`)
       .replace(/(https?|ftp):\/\//gi, '$1:\u200b//')
-      .replace(/\bwww\./gi, 'www\u200b.')
+      // Not \b: GitHub links `_www.` too, and `_` is a word character.
+      .replace(/(?<![a-z\d])www\./gi, 'www\u200b.')
       .replace(/\r?\n/g, ' ')
   )
 }
@@ -96,10 +97,11 @@ function prose(text: string, refs: EvidenceRef[], table = false): string {
       // A span of only spaces would become an empty pair of backticks, which joins the closing
       // backtick of the span before it and ends neither: it is escaped as text instead.
       if (i % 2 === 1 && inner) return table ? code(inner) : `\`${inner}\``
-      return escapeText(part).replace(/\b[ACFILMRUV]\d+\b/g, (id) => {
-        const ref = byId.get(id)
-        return ref ? escapeText(ref.short) : id
-      })
+      // Ids first, then the escaping over the result: a label must not complete a link with the
+      // text around it (an export named `https` cited as `A1://...`).
+      return escapeText(
+        part.replace(/\b[ACFILMRUV]\d+\b/g, (id) => byId.get(id)?.short ?? id),
+      )
     })
     .join('')
 }
