@@ -1,3 +1,7 @@
+import {mkdtempSync, readdirSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
 import {beforeAll, describe, expect, it} from 'vitest'
 
 import {analyzeBumps, type AnalyzeOptions} from '../src/analyze.ts'
@@ -114,6 +118,55 @@ describe('analyzeBumps', () => {
     )
     expect(report.packages[0]?.llmError).toMatch(/not valid JSON/)
     expect(report.packages[0]?.verdict).toBe('risky')
+  })
+
+  it('reuses the answer kept for the same prompt, and keeps only answers that parsed', async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'bumplens-cache-')), 'llm')
+    const first = provider(['not json', answer])
+    const kept = await analyzeBumps(input([bump]), {
+      ...options(first),
+      llmCache: dir,
+    })
+    expect(first.calls).toHaveLength(2)
+    expect(kept.packages[0]?.llmCached).toBeUndefined()
+    expect(readdirSync(dir)).toHaveLength(1)
+    const second = provider([])
+    const reused = await analyzeBumps(input([bump]), {
+      ...options(second),
+      llmCache: dir,
+    })
+    expect(second.calls).toEqual([])
+    expect(reused.packages[0]?.llmCached).toBe(true)
+    expect(reused.packages[0]?.llm).toEqual(kept.packages[0]?.llm)
+    // Another backend is another key, even under the same label.
+    const other = provider([answer])
+    await analyzeBumps(input([bump]), {
+      ...options({...other, id: 'fake-model --other'}),
+      llmCache: dir,
+    })
+    expect(other.calls).toHaveLength(1)
+    expect(readdirSync(dir)).toHaveLength(2)
+  })
+
+  it('asks again when the kept answer no longer parses, and keeps nothing for a failed one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-cache-'))
+    const failing = provider(['nope', 'still nope'])
+    await analyzeBumps(input([bump]), {...options(failing), llmCache: dir})
+    expect(readdirSync(dir)).toEqual([])
+    await analyzeBumps(input([bump]), {
+      ...options(provider([answer])),
+      llmCache: dir,
+    })
+    const [file] = readdirSync(dir)
+    writeFileSync(join(dir, file!), 'broken')
+    const again = provider([answer])
+    const report = await analyzeBumps(input([bump]), {
+      ...options(again),
+      llmCache: dir,
+    })
+    expect(again.calls).toHaveLength(1)
+    expect(report.packages[0]?.llmCached).toBeUndefined()
+    expect(report.packages[0]?.llm?.verdict).toBe('safe')
   })
 
   it('lists additions, removals and bumps over the limit without analyzing them', async () => {
