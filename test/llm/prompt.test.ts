@@ -959,4 +959,33 @@ describe('buildPrompt for what changed', () => {
     expect(data.usage.sites).toHaveLength(30)
     expect(data.usage.sites.every((x) => x.snippet.length === 6)).toBe(true)
   })
+
+  it('says the usage is not complete when the last resort drops a usage site', () => {
+    const base = evidence.usage.sites[0] as (typeof evidence.usage.sites)[0]
+    const e = makeEvidence({
+      usage: {
+        ...evidence.usage,
+        total: 10,
+        sites: Array.from({length: 10}, (_, s) => ({
+          ...base,
+          file: `src/${'d'.repeat(200)}/f${s}.ts`,
+          snippet: Array.from(
+            {length: 6},
+            (_, i) => `${i}: ${'x'.repeat(600)}`,
+          ),
+          calls: Array.from({length: 6}, (_, c) => ({
+            line: c,
+            text: `app.get('/${'p'.repeat(100)}${c}')`,
+            options: [],
+          })),
+        })),
+      },
+    })
+    const built = buildPrompt(e, 'en')
+    const shown = (JSON.parse(built.user) as {usage: {sites: unknown[]}}).usage
+      .sites.length
+    expect(built.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    expect(shown).toBeLessThan(10)
+    expect(built.usageComplete).toBe(false)
+  })
 })

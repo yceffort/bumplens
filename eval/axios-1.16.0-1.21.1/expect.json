@@ -32,12 +32,12 @@
       "why": "The baseURL has no trailing slash, so removing repeated trailing slashes changes nothing."
     },
     {
-      "id": "error-cause",
-      "match": "Caused by|\\bcause\\b",
+      "id": "error-stack",
+      "match": "Caused by",
       "applies": [
         "yes"
       ],
-      "why": "src/client.ts logs `JSON.stringify(error)`. `AxiosError#toJSON()` returns `stack` (never `cause`, in either version), and 1.21.0 appends the wrapped error's stack to it under `Caused by:`, so the logged JSON changes."
+      "why": "src/client.ts logs `JSON.stringify(error)`, which goes through `AxiosError#toJSON()`: it returns `stack` (never `cause`, in either version), and 1.21.0 appends the wrapped error's stack to it under `Caused by:`. Making `cause` non-enumerable changes neither that nor the direct `error.cause?.message`, so a change about that alone is not scored here."
     },
     {
       "id": "response-duration",
@@ -102,7 +102,7 @@
       },
       {
         "id": "error-serialization",
-        "match": "stringify|Caused by|\\bcause\\b|\\bstack\\b|스택",
+        "match": "stringify|Caused by|\\bstack\\b|스택",
         "why": "The logged JSON of an error carries a longer `stack`."
       }
     ],

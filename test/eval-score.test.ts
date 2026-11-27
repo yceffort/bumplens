@@ -127,3 +127,50 @@ describe('eval cases', () => {
     })
   }
 })
+
+describe('eval case patterns', () => {
+  const read = (name: string) =>
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, '..', 'eval', name, 'expect.json'),
+        'utf8',
+      ),
+    ) as Expect
+  it('tells the HTTP/2 trailer fix from the stream trailer fix, in either order', () => {
+    const fastify = read('fastify-5.12.4-5.12.8')
+    for (const changes of [
+      [
+        change('Stream payloads: trailers sent after the stream ends', 'no'),
+        change('HTTP/2: `reply.trailer` no longer throws', 'yes'),
+      ],
+      [
+        change('HTTP/2: `reply.trailer` no longer throws', 'yes'),
+        change('Stream payloads: trailers sent after the stream ends', 'no'),
+      ],
+    ]) {
+      const scored = score({...result, changes}, fastify)
+      expect(scored.found).toEqual(['http2-trailer', 'stream-trailer'])
+      expect(scored.appliesWrong).toEqual([])
+    }
+  })
+
+  it('scores the axios stack change, not a change only about cause being non-enumerable', () => {
+    const axios = read('axios-1.16.0-1.21.1')
+    const only = score(
+      {...result, changes: [change('`cause` is now non-enumerable', 'no')]},
+      axios,
+    )
+    expect(only.appliesWrong).toEqual([])
+    const both = score(
+      {
+        ...result,
+        changes: [
+          change('`cause` non-enumerable, stack gains `Caused by:`', 'yes'),
+        ],
+      },
+      axios,
+    )
+    expect(both.found).toContain('error-stack')
+    expect(both.appliesWrong).toEqual([])
+  })
+})

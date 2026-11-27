@@ -51,6 +51,12 @@ const cases = readdirSync(root).filter(
     existsSync(join(root, name, 'expect.json')) &&
     (!values.case || name === values.case),
 )
+if (cases.length === 0) {
+  console.error(
+    `No eval case${values.case ? ` named ${values.case}` : ''} in ${root}.`,
+  )
+  process.exit(1)
+}
 const report: Saved = {}
 const sections: string[] = []
 const errors: string[] = []
@@ -111,4 +117,8 @@ if (values.out)
   writeFileSync(values.out, `${JSON.stringify(report, null, 2)}\n`)
 for (const error of errors) console.error(`LLM call failed: ${error}`)
 // No scored run in a case means there is nothing to compare: fail, so a script never reads it as a pass.
-if (Object.values(report).some((r) => r.runs.length === 0)) process.exit(1)
+if (
+  Object.keys(report).length === 0 ||
+  Object.values(report).some((r) => r.runs.length === 0)
+)
+  process.exit(1)

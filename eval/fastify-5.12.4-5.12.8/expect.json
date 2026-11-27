@@ -3,11 +3,19 @@
   "changes": [
     {
       "id": "http2-trailer",
-      "match": "trailer|트레일러",
+      "match": "(HTTP/2|http2)[^\\n]{0,80}(trailer|트레일러)|(trailer|트레일러)[^\\n]{0,80}(HTTP/2|http2)",
       "applies": [
         "yes"
       ],
       "why": "An HTTP/2 server whose handler sets a trailer: the condition of GHSA-4mh8-r7rc-xpvc."
+    },
+    {
+      "id": "stream-trailer",
+      "match": "(stream|스트림)[^\\n]{0,80}(trailer|트레일러)|(trailer|트레일러)[^\\n]{0,80}(stream|스트림)",
+      "applies": [
+        "no"
+      ],
+      "why": "The handler returns an object, not a stream, so trailers sent after a stream ends do not concern it."
     },
     {
       "id": "property-names",

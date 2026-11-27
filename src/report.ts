@@ -1677,13 +1677,14 @@ function listedSection(
   packages: PackageReport[],
   m: Messages,
   reportPath: string,
+  room: number,
 ): string[] {
   if (listed.length === 0) return []
   const label = (b: Bump) =>
     `${code(b.name)} ${escapeText(b.to ?? b.from ?? '')}`
-  const names = (items: Bump[]) =>
-    items.slice(0, MAX_LIST).map(label).join(', ') +
-    (items.length > MAX_LIST ? m.more(items.length - MAX_LIST) : '')
+  const names = (items: Bump[], cap = MAX_LIST) =>
+    items.slice(0, cap).map(label).join(', ') +
+    (items.length > cap ? m.more(items.length - cap) : '')
   const lines: string[] = []
   const placed = new Set<Bump>()
   for (const p of packages) {
@@ -1716,7 +1717,10 @@ function listedSection(
       lines.push(
         `- ${added ? m.listedAddedBy(pkgLabel) : m.listedRemovedBy(pkgLabel)}: ${[
           ...(own.length > 0 ? [names(own)] : []),
-          ...(deeper.length > 0 ? [m.listedBelow(names(deeper))] : []),
+          // Ten names a line in all, its own first.
+          ...(deeper.length > 0
+            ? [m.listedBelow(names(deeper, Math.max(MAX_LIST - own.length, 1)))]
+            : []),
         ].join(', ')}`,
       )
     }
@@ -1756,14 +1760,23 @@ function listedSection(
       : names(items)
     lines.push(`- ${title}: ${shown}`)
   }
-  // Bounded like the table: a lockfile rewrite can add hundreds of packages.
-  const shown = lines.slice(0, MAX_LIST)
-  if (lines.length > MAX_LIST)
+  // Bounded in lines and characters: a lockfile rewrite can add hundreds of packages with long names.
+  const shown: string[] = []
+  let size = 0
+  for (const line of lines.slice(0, MAX_LIST)) {
+    if (size + line.length + 1 > room) break
+    shown.push(line)
+    size += line.length + 1
+  }
+  if (shown.length < lines.length)
     shown.push(
-      `- ${m.listedMore(lines.length - MAX_LIST, escapeText(reportPath))}`,
+      `- ${m.listedMore(lines.length - shown.length, escapeText(reportPath))}`,
     )
   return [m.listedTitle(listed.length), '', ...shown]
 }
+
+/** The most the list of changes not analyzed takes: the table and the packages come first. */
+const LISTED_CHARS = 4_000
 
 function guide(m: Messages): string {
   return [
@@ -1815,7 +1828,13 @@ export function renderMarkdown(
           .join(', ')}`
       : ''
   const hint = ['>', `> ${m.guideHint}`]
-  const notAnalyzed = listedSection(report.listed, packages, m, reportPath)
+  const notAnalyzed = listedSection(
+    report.listed,
+    packages,
+    m,
+    reportPath,
+    Math.min(LISTED_CHARS, Math.floor(budget / 10)),
+  )
   const fixed =
     [...header, ...tableHead, ...hint, ...notAnalyzed].join('\n').length +
     footer.length +

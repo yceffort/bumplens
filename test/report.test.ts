@@ -2352,5 +2352,31 @@ describe('what changed', () => {
     )
     expect(flood.length).toBeLessThanOrEqual(60_000)
     expect(flood).toContain('| `q0` |')
+
+    // Ten groups with long names, each with its own and deeper dependencies, under a small budget.
+    const ten = Array.from({length: 10}, (_, i) => pkg(`r${i}`, 'review'))
+    const long = (i: number, j: number, deep: boolean) =>
+      bump(`${'n'.repeat(200)}-${i}-${j}`, {
+        to: `1.0.0-${'rc'.repeat(40)}`,
+        paths: [
+          deep
+            ? [
+                '.',
+                `r${i}@1.1.0`,
+                'mid@1.0.0',
+                `${'n'.repeat(200)}-${i}-${j}@1.0.0`,
+              ]
+            : ['.', `r${i}@1.1.0`, `${'n'.repeat(200)}-${i}-${j}@1.0.0`],
+        ],
+      })
+    const heavy = report(ten, {
+      listed: ten.flatMap((_, i) =>
+        Array.from({length: 20}, (_, j) => long(i, j, j >= 10)),
+      ),
+    })
+    expect(renderMarkdown(heavy, {budget: 8000}).length).toBeLessThanOrEqual(
+      8000,
+    )
+    expect(renderMarkdown(heavy).length).toBeLessThanOrEqual(60_000)
   })
 })

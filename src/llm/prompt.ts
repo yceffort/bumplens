@@ -725,6 +725,8 @@ export function buildPrompt(
       evidence.changelog.truncated = true
     if (longest === evidence.releases.inRange)
       evidence.releases.inRangeOmitted++
+    // A site left out may be the one a change applies to.
+    if (longest === evidence.usage.sites) evidence.usage.complete = false
   }
   // Lists are empty but a single long string (a deprecation message, say) can still be too big.
   if (size() > PROMPT_BUDGET) {
