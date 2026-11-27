@@ -1255,7 +1255,7 @@ function changesSection(
   let left = limit
   const group = (title: string, items: typeof changes) => {
     if (items.length === 0 || left <= 0) return
-    list.push(`**${title}**`, '', ...items.slice(0, left).map(item), '')
+    list.push(`#### ${title}`, '', ...items.slice(0, left).map(item), '')
     left -= items.length
   }
   group(

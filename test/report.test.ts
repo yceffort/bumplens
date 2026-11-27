@@ -1552,9 +1552,9 @@ describe('what changed', () => {
       '**한 줄 요약**: FormData headers changed; data: URLs are size-checked',
     )
     const order = [
-      '**⚠️ 깨질 수 있는 변경**',
-      '**동작 변경**',
-      '**버그 수정**',
+      '#### ⚠️ 깨질 수 있는 변경',
+      '#### 동작 변경',
+      '#### 버그 수정',
     ].map((t) => section.indexOf(t))
     expect(order.every((i) => i >= 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
