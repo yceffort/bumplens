@@ -22,6 +22,10 @@ export interface Expect {
   changes: ChangeSpec[]
   /** Claims about changes that are false whatever the wording. */
   forbidden: PatternSpec[]
+  /**
+   * Checks it should ask for, matched on title and detail, and checks it should not ask for, matched
+   * on the title alone: a detail may name a thing only to say it does not apply.
+   */
   checks: {expected: PatternSpec[]; forbidden: PatternSpec[]}
 }
 
@@ -85,7 +89,7 @@ export function score(result: LlmResult, expect: Expect): RunScore {
       : out.checksMissed
     ).push(spec.id)
   for (const spec of expect.checks.forbidden)
-    if (checkText.some((t) => pattern(spec.match).test(t)))
+    if (result.checks.some((c) => pattern(spec.match).test(c.title)))
       out.checksForbidden.push(spec.id)
   return out
 }

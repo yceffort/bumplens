@@ -51,6 +51,8 @@ const result: LlmResult = {
   checks: [
     {title: 'Test the trailer', detail: 'd', refs: ['U1']},
     {title: 'Look for propertyNames', detail: 'd', refs: ['U1']},
+    // Named in a detail only to say it does not apply: not a check for it.
+    {title: 'Send requests', detail: 'no propertyNames here', refs: ['U1']},
   ],
   knownIssues: [],
   impact: [],
@@ -72,7 +74,7 @@ describe('eval score', () => {
       checksForbidden: ['names'],
       changes: 4,
       breaking: 1,
-      checks: 2,
+      checks: 3,
     })
   })
 
@@ -89,7 +91,7 @@ describe('eval score', () => {
         '- breaking wrong: query=true ×1',
         '- forbidden claims: removed ×1',
         '- checks expected: 2/4; missed: tsc ×2; forbidden: names ×2',
-        '- per run: changes 1 to 4, breaking 0 to 1, checks 2',
+        '- per run: changes 1 to 4, breaking 0 to 1, checks 3',
       ].join('\n'),
     )
   })
