@@ -180,11 +180,31 @@ async function patchFor(
   return hunks
 }
 
+/** Only import, require and re-export lines change: the hunk says what a file uses, not what it does. */
+const IMPORT_LINE =
+  /^\s*(?:import\s+[\w{*'"$]|export\s+(?:\*|\{[^}]*\})\s*from\s|\}\s*from\s+['"]|(?:const|let|var)\s+[\w${}\s,:]+=\s*require\(\s*['"][^'"]+['"]\s*\)[;,]?\s*$)/
+function importOnly(hunk: string): boolean {
+  const changed = hunk
+    .split('\n')
+    .slice(1)
+    .filter((l) => /^[+-]/.test(l) && l.slice(1).trim() !== '')
+  return (
+    changed.length > 0 && changed.every((l) => IMPORT_LINE.test(l.slice(1)))
+  )
+}
+
+/** Hunk indexes in the order they get room: hunks that change code first, import-only ones last. */
+export function hunkOrder(hunks: string[]): number[] {
+  const indexes = hunks.map((_, i) => i)
+  const imports = indexes.filter((i) => importOnly(hunks[i] as string))
+  return [...indexes.filter((i) => !imports.includes(i)), ...imports]
+}
+
 const header = (path: string) => `--- a/${path}\n+++ b/${path}\n`
 
 /**
- * Whole hunks while they fit `cap`; when even the first hunk does not, its leading lines, marked as
- * cut, so a partial hunk is never shown as if it were complete.
+ * Whole hunks while they fit `cap`, code before imports, shown in file order; when even the first
+ * does not fit, its leading lines, marked as cut, so a partial hunk is never shown as if complete.
  */
 function fit(
   path: string,
@@ -195,28 +215,38 @@ function fit(
   hunksShown: number
   truncated: boolean
 } {
-  let patch = header(path)
-  let shown = 0
-  for (const hunk of hunks) {
-    if (patch.length + hunk.length + 1 > cap) break
-    patch += `${hunk}\n`
-    shown++
+  const order = hunkOrder(hunks)
+  let size = header(path).length
+  const picked: number[] = []
+  for (const i of order) {
+    const hunk = hunks[i] as string
+    if (size + hunk.length + 1 > cap) break
+    size += hunk.length + 1
+    picked.push(i)
   }
-  if (shown === 0 && hunks.length > 0) {
-    const room = cap - patch.length - 40
-    const lines = (hunks[0] as string).split('\n')
+  if (picked.length === 0 && hunks.length > 0) {
+    const room = cap - header(path).length - 40
+    const lines = (hunks[order[0] as number] as string).split('\n')
     let kept = ''
     for (const line of lines) {
       if (kept.length + line.length + 1 > room) break
       kept += `${line}\n`
     }
     return {
-      patch: `${patch}${kept}… (hunk cut)\n`,
+      patch: `${header(path)}${kept}… (hunk cut)\n`,
       hunksShown: 1,
       truncated: true,
     }
   }
-  return {patch, hunksShown: shown, truncated: shown < hunks.length}
+  const patch = `${header(path)}${picked
+    .sort((a, b) => a - b)
+    .map((i) => `${hunks[i]}\n`)
+    .join('')}`
+  return {
+    patch,
+    hunksShown: picked.length,
+    truncated: picked.length < hunks.length,
+  }
 }
 
 export async function diffFiles(
