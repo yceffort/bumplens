@@ -298,6 +298,35 @@ describe('scanUsage follows values that come from the package', () => {
       "app.get('/2', (named) satisfies any)",
       '',
     ].join('\n'),
+    'src/required.ts': [
+      "const app = require('fastify')()",
+      "app.get('/', (request, reply) => {",
+      "  reply.trailer('a', 'b')",
+      '})',
+      '',
+    ].join('\n'),
+    'src/round3.ts': [
+      "import Fastify from 'fastify'",
+      'let a = Fastify();',
+      '(a as any) = other',
+      'a.viaAs()',
+      'let b = Fastify();',
+      'b! = other',
+      'b.viaNonNull()',
+      'var c = Fastify()',
+      'for (var c of others) c.viaVarLoop()',
+      'var d = Fastify()',
+      'var d = other',
+      'd.viaRedeclare()',
+      'const make = Fastify<any>',
+      'const server = make()',
+      "server.get('/', handler<string>)",
+      'function handler<T>(request: T, reply) {',
+      '  reply.viaInstantiation()',
+      '}',
+      'server.route(({handler(request, reply) { reply.viaSatisfies() }}) satisfies any)',
+      '',
+    ].join('\n'),
     'src/many.ts': [
       "import Fastify from 'fastify'",
       `Fastify({${Array.from({length: 20_000}, (_, i) => `k${i}: ${i}`).join(', ')}})`,
@@ -493,5 +522,57 @@ describe('scanUsage follows values that come from the package', () => {
       allImporters: ['.'],
     })
     expect(usage.sites[0]?.calls).toEqual([])
+  })
+
+  it('follows the instance a required factory returns', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/required.ts')!
+    expect(site.calls?.map((c) => c.text.split('(')[0])).toEqual([
+      'require',
+      'app.get',
+      'reply.trailer',
+    ])
+  })
+
+  it('does not follow names destructured from a binding assigned again, though their members still count', async () => {
+    const dir2 = mkdtempSync(join(tmpdir(), 'bumplens-usage-alias-'))
+    writeFileSync(
+      join(dir2, 'a.cjs'),
+      [
+        "let client = require('fastify')",
+        'client = other',
+        'const {...alias} = client',
+        'alias.foreignOnly()',
+        'const {get} = client',
+        'get()',
+        '',
+      ].join('\n'),
+    )
+    await runOk('git', ['init', '-q'], {cwd: dir2})
+    await runOk('git', ['add', '.'], {cwd: dir2})
+    const usage = await scanUsage({
+      cwd: dir2,
+      importNames: ['fastify'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.sites[0]?.calls).toEqual([])
+    expect(usage.sites[0]?.members).toContain('foreignOnly')
+  })
+
+  it('sees assignments through type wrappers and var redeclarations, and follows through instantiation expressions and wrapped options', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/round3.ts')!
+    expect(site.calls?.map((c) => c.text.split('(')[0])).toEqual([
+      'Fastify',
+      'Fastify',
+      'Fastify',
+      'Fastify',
+      'make',
+      'server.get',
+      'reply.viaInstantiation',
+      'server.route',
+      'reply.viaSatisfies',
+    ])
   })
 })

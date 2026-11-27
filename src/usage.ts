@@ -227,6 +227,7 @@ function scanFile(
     }
   }
 
+  const requireCalls = new Map<ts.Node, PendingSite>()
   const visit = (node: ts.Node) => {
     if (
       ts.isImportDeclaration(node) &&
@@ -291,11 +292,11 @@ function scanFile(
         (isRequire || isDynamic) &&
         matches(arg.text)
       ) {
-        bindRequireResult(
-          node,
-          add(node, arg.text, isRequire ? 'require' : 'dynamic'),
-          isDynamic,
-        )
+        const site = add(node, arg.text, isRequire ? 'require' : 'dynamic')
+        // `require('fastify')()` starts a chain at the call itself. A dynamic import is a Promise
+        // until awaited, and `then` on it is not package usage, so only require calls start one.
+        if (isRequire) requireCalls.set(node, site)
+        bindRequireResult(node, site, isDynamic)
       }
     }
     ts.forEachChild(node, visit)
@@ -320,108 +321,32 @@ function scanFile(
     for (const id of site.owners) register(owner, id, site)
     for (const id of site.bindings) register(binding, id, site)
   }
+  // Calls can start at a binding or, as in `require('fastify')()`, at a require call itself.
+  const rooted = binding.size > 0 || requireCalls.size > 0
   const siteOf = (node: ts.Expression) => {
     if (!ts.isIdentifier(node)) return undefined
     const symbol = checker.getSymbolAtLocation(node)
     return symbol && owner.get(symbol)
   }
-  // Phase 1: destructuring of an owner (`const {a, ...rest} = p`) creates more owners. Register
-  // them all before collecting, so a reference that appears earlier in the file still counts.
-  const destructured = new Set<ts.Node>()
-  for (let changed = owner.size > 0; changed;) {
-    changed = false
-    const visitDeclarations = (node: ts.Node) => {
-      if (
-        ts.isVariableDeclaration(node) &&
-        node.initializer &&
-        ts.isObjectBindingPattern(node.name) &&
-        !destructured.has(node)
-      ) {
-        const site = siteOf(node.initializer)
-        if (site) {
-          destructured.add(node)
-          changed = true
-          for (const rest of destructure(node.name, site))
-            register(owner, rest, site)
-          for (const element of node.name.elements) {
-            for (const id of identifiersIn(element.name))
-              register(binding, id, site)
-          }
-        }
-      }
-      ts.forEachChild(node, visitDeclarations)
-    }
-    visitDeclarations(source)
-  }
-
-  // Phase 1b: values that come from the package. A variable set from a call, `new` or member access on
-  // a binding (`const app = Fastify()`, `const api = axios.create()`), the parameters of a callback
-  // passed to such a call (`app.get('/', (request, reply) => …)`), and parameters or variables typed
-  // with a type from the package (`(app: FastifyInstance) => …`, a function assigned to
-  // `const plugin: FastifyPluginAsync`) are followed, so calls on them are seen. Their member names
-  // are not package exports and never count as used names.
-  const derived = new Map<ts.Symbol, PendingSite>()
-  // A binding assigned again (`client = other`) may hold anything by the time it is called: calls on
-  // it are not followed. Its member names still count as used, the cautious side for the floor.
-  const tracked = (node: ts.Node): PendingSite | undefined => {
-    if (!ts.isIdentifier(node)) return undefined
-    const symbol = checker.getSymbolAtLocation(node)
-    return symbol && !reassigned.has(symbol)
-      ? (binding.get(symbol) ?? owner.get(symbol) ?? derived.get(symbol))
-      : undefined
-  }
-  const wrapper = (
-    node: ts.Node,
-  ): node is
-    | ts.AwaitExpression
-    | ts.ParenthesizedExpression
-    | ts.NonNullExpression
-    | ts.AsExpression
-    | ts.SatisfiesExpression
-    | ts.TypeAssertion =>
-    ts.isAwaitExpression(node) ||
+  /** The value under wrappers that keep it: parentheses, type assertions, `satisfies`, `!`, `f<T>`. */
+  const unwrapValue = (node: ts.Node): ts.Node =>
     ts.isParenthesizedExpression(node) ||
-    ts.isNonNullExpression(node) ||
     ts.isAsExpression(node) ||
     ts.isSatisfiesExpression(node) ||
-    ts.isTypeAssertionExpression(node)
-  const link = (
-    node: ts.Node,
-  ): node is
-    | ts.CallExpression
-    | ts.NewExpression
-    | ts.PropertyAccessExpression
-    | ts.ElementAccessExpression =>
-    ts.isCallExpression(node) ||
-    ts.isNewExpression(node) ||
-    ts.isPropertyAccessExpression(node) ||
-    ts.isElementAccessExpression(node)
-  // Remembered per node: every call of a long chain would otherwise walk it to its start again.
-  const roots = new Map<ts.Node, ts.Node>()
-  /** The identifier a chain of calls, `new`, member accesses and wrappers starts from. */
-  const rootOf = (expr: ts.Node): ts.Node => {
-    const path: ts.Node[] = []
-    let node = expr
-    while (wrapper(node) || link(node)) {
-      const known = roots.get(node)
-      if (known) {
-        node = known
-        break
-      }
-      path.push(node)
-      node = node.expression
-    }
-    for (const step of path) roots.set(step, node)
-    return node
-  }
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isExpressionWithTypeArguments(node)
+      ? unwrapValue(node.expression)
+      : node
   // A variable assigned again later may hold anything: it is not followed.
   const reassigned = new Set<ts.Symbol>()
   const markTargets = (target: ts.Node): void => {
     if (ts.isIdentifier(target)) {
       const symbol = checker.getSymbolAtLocation(target)
       if (symbol) reassigned.add(symbol)
-    } else if (ts.isParenthesizedExpression(target))
-      markTargets(target.expression)
+    } else if (unwrapValue(target) !== target)
+      // `(app as any) = other` and `app! = other` assign app.
+      markTargets(unwrapValue(target))
     else if (ts.isArrayLiteralExpression(target)) {
       for (const element of target.elements)
         markTargets(ts.isSpreadElement(element) ? element.expression : element)
@@ -458,9 +383,122 @@ function scanFile(
       !ts.isVariableDeclarationList(node.initializer)
     )
       markTargets(node.initializer)
+    else if (ts.isVariableDeclaration(node))
+      // `var` declares one variable however often it is written: `for (var app of others)` and a
+      // second `var app = other` assign the first one.
+      for (const id of identifiersIn(node.name)) {
+        const symbol = checker.getSymbolAtLocation(id)
+        if (
+          symbol &&
+          (symbol.declarations ?? []).filter(ts.isVariableDeclaration).length >
+            1
+        )
+          reassigned.add(symbol)
+      }
     ts.forEachChild(node, findAssignments)
   }
-  if (binding.size > 0) findAssignments(source)
+  if (rooted) findAssignments(source)
+  // Phase 1: destructuring of an owner (`const {a, ...rest} = p`) creates more owners. Register
+  // them all before collecting, so a reference that appears earlier in the file still counts.
+  const destructured = new Set<ts.Node>()
+  for (let changed = owner.size > 0; changed;) {
+    changed = false
+    const visitDeclarations = (node: ts.Node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        node.initializer &&
+        ts.isObjectBindingPattern(node.name) &&
+        !destructured.has(node)
+      ) {
+        const site = siteOf(node.initializer)
+        if (site) {
+          destructured.add(node)
+          changed = true
+          for (const rest of destructure(node.name, site))
+            register(owner, rest, site)
+          for (const element of node.name.elements) {
+            for (const id of identifiersIn(element.name))
+              register(binding, id, site)
+          }
+          // Taken from a binding assigned again, they hold whatever it held: calls on them are not
+          // followed either, while their member names still count.
+          const from = checker.getSymbolAtLocation(node.initializer)
+          if (from && reassigned.has(from))
+            for (const id of identifiersIn(node.name)) {
+              const symbol = checker.getSymbolAtLocation(id)
+              if (symbol) reassigned.add(symbol)
+            }
+        }
+      }
+      ts.forEachChild(node, visitDeclarations)
+    }
+    visitDeclarations(source)
+  }
+
+  // Phase 1b: values that come from the package. A variable set from a call, `new` or member access on
+  // a binding (`const app = Fastify()`, `const api = axios.create()`), the parameters of a callback
+  // passed to such a call (`app.get('/', (request, reply) => …)`), and parameters or variables typed
+  // with a type from the package (`(app: FastifyInstance) => …`, a function assigned to
+  // `const plugin: FastifyPluginAsync`) are followed, so calls on them are seen. Their member names
+  // are not package exports and never count as used names.
+  const derived = new Map<ts.Symbol, PendingSite>()
+  // A binding assigned again (`client = other`) may hold anything by the time it is called: calls on
+  // it are not followed. Its member names still count as used, the cautious side for the floor.
+  const tracked = (node: ts.Node): PendingSite | undefined => {
+    const required = requireCalls.get(node)
+    if (required) return required
+    if (!ts.isIdentifier(node)) return undefined
+    const symbol = checker.getSymbolAtLocation(node)
+    return symbol && !reassigned.has(symbol)
+      ? (binding.get(symbol) ?? owner.get(symbol) ?? derived.get(symbol))
+      : undefined
+  }
+  const wrapper = (
+    node: ts.Node,
+  ): node is
+    | ts.AwaitExpression
+    | ts.ParenthesizedExpression
+    | ts.NonNullExpression
+    | ts.AsExpression
+    | ts.SatisfiesExpression
+    | ts.TypeAssertion
+    | ts.ExpressionWithTypeArguments =>
+    ts.isAwaitExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isExpressionWithTypeArguments(node)
+  const link = (
+    node: ts.Node,
+  ): node is
+    | ts.CallExpression
+    | ts.NewExpression
+    | ts.PropertyAccessExpression
+    | ts.ElementAccessExpression =>
+    ts.isCallExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isPropertyAccessExpression(node) ||
+    ts.isElementAccessExpression(node)
+  // Remembered per node: every call of a long chain would otherwise walk it to its start again.
+  const roots = new Map<ts.Node, ts.Node>()
+  /** The identifier, or package require call, a chain of calls, `new`, accesses and wrappers starts from. */
+  const rootOf = (expr: ts.Node): ts.Node => {
+    const path: ts.Node[] = []
+    let node = expr
+    while ((wrapper(node) || link(node)) && !requireCalls.has(node)) {
+      const known = roots.get(node)
+      if (known) {
+        node = known
+        break
+      }
+      path.push(node)
+      node = node.expression
+    }
+    for (const step of path) roots.set(step, node)
+    return node
+  }
   const typeSite = (type: ts.TypeNode | undefined): PendingSite | undefined => {
     if (!type || !ts.isTypeReferenceNode(type)) return undefined
     let name: ts.EntityName = type.typeName
@@ -483,14 +521,6 @@ function scanFile(
     return true
   }
   /** The function a callback argument is: written inline, or named and declared in this file. */
-  const unwrapValue = (node: ts.Node): ts.Node =>
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isSatisfiesExpression(node) ||
-    ts.isTypeAssertionExpression(node) ||
-    ts.isNonNullExpression(node)
-      ? unwrapValue(node.expression)
-      : node
   const functionOf = (
     written: ts.Node,
   ): ts.SignatureDeclaration | undefined => {
@@ -526,7 +556,7 @@ function scanFile(
       for (const id of identifiersIn(p.name)) added = follow(id, site) || added
     return added
   }
-  for (let round = 0; round < DERIVE_ROUNDS && binding.size > 0; round++) {
+  for (let round = 0; round < DERIVE_ROUNDS && rooted; round++) {
     let changed = false
     const visitValues = (node: ts.Node) => {
       if (ts.isVariableDeclaration(node)) {
@@ -549,8 +579,9 @@ function scanFile(
           for (const arg of node.arguments ?? []) {
             changed = followParams(arg, site) || changed
             // Route options and the like: `{handler: (request, reply) => …}`, one level deep.
-            if (ts.isObjectLiteralExpression(arg))
-              for (const prop of arg.properties) {
+            const options = unwrapValue(arg)
+            if (ts.isObjectLiteralExpression(options))
+              for (const prop of options.properties) {
                 if (ts.isPropertyAssignment(prop))
                   changed = followParams(prop.initializer, site) || changed
                 else if (
@@ -588,8 +619,9 @@ function scanFile(
     // Enough keys to show, then no more looking: an object can have thousands.
     const options = new Set<string>()
     for (const arg of node.arguments ?? []) {
-      if (!ts.isObjectLiteralExpression(arg)) continue
-      for (const prop of arg.properties) {
+      const value = unwrapValue(arg)
+      if (!ts.isObjectLiteralExpression(value)) continue
+      for (const prop of value.properties) {
         if (options.size >= MAX_OPTIONS) break
         const name = prop.name
         if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)))
@@ -605,7 +637,7 @@ function scanFile(
       options: [...options],
     })
   }
-  if (binding.size > 0) {
+  if (rooted) {
     const collect = (node: ts.Node) => {
       if (ts.isIdentifier(node) && !declared.has(node)) {
         // In `{create}` the identifier resolves to the property; the value is the import binding.
