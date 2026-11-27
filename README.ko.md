@@ -423,6 +423,7 @@ jobs:
 - 전이 의존성의 의존 경로는 lockfile의 `name@version` 단위로 계산합니다. 같은 버전이 여러 위치에 따로 설치되어 하위 의존성이 다르면(npm의 중첩 설치, pnpm의 peer 조합) 실제로는 없는 경로가 보일 수 있습니다.
 - pnpm named registry 패키지(`foo@work:1.0.0`)는 "건너뜀"으로 표시합니다. npm CLI를 그 registry로 안전하게 향하게 할 방법이 없기 때문입니다.
 - 타입을 함께 배포하지 않는 패키지는 API diff가 없고, LLM은 파일 diff에 기댑니다.
+- 사용처는 git이 추적하는 `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx` 파일의 import, re-export, `require()`, `import()`에서만 찾습니다. `.vue`, `.svelte`, `.astro` 파일에서만 쓰거나, 설정에 문자열로 적거나(플러그인, preset), `package.json` scripts에서 명령으로 실행하는 패키지는 사용처가 없다고 나오고, 사용처가 필요한 규칙도 적용되지 않습니다.
 - 이슈 검색 결과는 후보입니다. 버전이 언급됐다고 그 버전의 결함이라는 뜻은 아닙니다.
 - 댓글은 60,000자, 표는 100행까지입니다. GitHub 댓글 한도는 65,536자이고, 사내 GHES의 한도는 확인하지 못했습니다.
 
