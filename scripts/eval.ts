@@ -1,0 +1,81 @@
+// Runs the LLM on fixed evidence several times and scores each answer against eval/*/expect.json.
+// It calls a real model, so it is not part of `pnpm check`:
+//   BUMPLENS_LLM_COMMAND="claude -p --tools ''" pnpm eval --runs 3 --language en
+import {existsSync, readdirSync, readFileSync, writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {parseArgs} from 'node:util'
+
+import type {PackageEvidence} from '../src/evidence.ts'
+import {parseLanguage} from '../src/i18n.ts'
+import {parseLlmResponse} from '../src/llm/parse.ts'
+import {buildPrompt} from '../src/llm/prompt.ts'
+import {selectProvider} from '../src/llm/provider.ts'
+import {type Expect, type RunScore, score, summarize} from './eval-score.ts'
+
+const {values} = parseArgs({
+  options: {
+    runs: {type: 'string', default: '3'},
+    case: {type: 'string'},
+    language: {type: 'string', default: 'en'},
+    out: {type: 'string'},
+  },
+})
+const runs = Number(values.runs)
+const language = parseLanguage(values.language as string)
+const env = process.env
+const provider = selectProvider({
+  ...(env.BUMPLENS_LLM_COMMAND ? {command: env.BUMPLENS_LLM_COMMAND} : {}),
+  ...(env.BUMPLENS_LLM_BASE_URL ? {baseUrl: env.BUMPLENS_LLM_BASE_URL} : {}),
+  ...(env.BUMPLENS_LLM_MODEL ? {model: env.BUMPLENS_LLM_MODEL} : {}),
+  ...(env.BUMPLENS_LLM_API_KEY ? {apiKey: env.BUMPLENS_LLM_API_KEY} : {}),
+})
+if (!provider) {
+  console.error(
+    'Set BUMPLENS_LLM_COMMAND, or BUMPLENS_LLM_BASE_URL and BUMPLENS_LLM_MODEL.',
+  )
+  process.exit(1)
+}
+
+const root = join(import.meta.dirname, '..', 'eval')
+const cases = readdirSync(root).filter(
+  (name) =>
+    existsSync(join(root, name, 'expect.json')) &&
+    (!values.case || name === values.case),
+)
+const report: Record<string, {runs: RunScore[]; failed: number}> = {}
+const sections: string[] = []
+for (const name of cases) {
+  const evidence = JSON.parse(
+    readFileSync(join(root, name, 'evidence.json'), 'utf8'),
+  ) as PackageEvidence
+  const expect = JSON.parse(
+    readFileSync(join(root, name, 'expect.json'), 'utf8'),
+  ) as Expect
+  const {system, user, refs, usageComplete} = buildPrompt(evidence, language)
+  const answers = await Promise.all(
+    Array.from({length: runs}, () =>
+      provider.complete(system, user).catch(() => ''),
+    ),
+  )
+  const scored: RunScore[] = []
+  let failed = 0
+  for (const text of answers) {
+    const {result} = parseLlmResponse(text, refs, {
+      usageComplete,
+      evidence: user,
+    })
+    if (result) scored.push(score(result, expect))
+    else failed++
+  }
+  report[name] = {runs: scored, failed}
+  sections.push(summarize(name, expect, scored, failed))
+}
+console.log(
+  [
+    `## bumplens eval (${provider.label}, ${language}, ${runs} runs)`,
+    '',
+    ...sections,
+  ].join('\n\n'),
+)
+if (values.out)
+  writeFileSync(values.out, `${JSON.stringify(report, null, 2)}\n`)

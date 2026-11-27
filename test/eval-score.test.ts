@@ -1,0 +1,127 @@
+import {readdirSync, readFileSync} from 'node:fs'
+import {join} from 'node:path'
+
+import {describe, expect, it} from 'vitest'
+
+import {type Expect, score, summarize} from '../scripts/eval-score.ts'
+import type {PackageEvidence} from '../src/evidence.ts'
+import type {LlmResult} from '../src/llm/parse.ts'
+import {buildPrompt, PROMPT_BUDGET} from '../src/llm/prompt.ts'
+
+const spec: Expect = {
+  about: 'a',
+  changes: [
+    {id: 'trailer', match: 'trailer', applies: ['yes']},
+    {id: 'query', match: 'QUERY', applies: ['no'], breaking: false},
+    {id: 'range', match: 'find-my-way', applies: []},
+    {id: 'gone', match: 'nothing like this'},
+  ],
+  forbidden: [{id: 'removed', match: 'removed'}],
+  checks: {
+    expected: [
+      {id: 'test', match: 'trailer'},
+      {id: 'tsc', match: 'tsc'},
+    ],
+    forbidden: [{id: 'names', match: 'propertyNames'}],
+  },
+}
+
+const change = (
+  title: string,
+  applies: 'yes' | 'no' | 'unknown',
+  breaking = false,
+) => ({
+  kind: 'fix' as const,
+  breaking,
+  applies,
+  title,
+  summary: 's',
+  refs: ['F1'],
+})
+
+const result: LlmResult = {
+  verdict: 'review',
+  headline: 'h',
+  changes: [
+    change('HTTP/2 trailer fixed', 'yes'),
+    change('QUERY bodies allowed', 'yes', true),
+    change('find-my-way range raised', 'unknown'),
+    change('`listen` removed', 'unknown'),
+  ],
+  checks: [
+    {title: 'Test the trailer', detail: 'd', refs: ['U1']},
+    {title: 'Look for propertyNames', detail: 'd', refs: ['U1']},
+  ],
+  knownIssues: [],
+  impact: [],
+  recommendation: 'r',
+}
+
+describe('eval score', () => {
+  it('counts what was explained, wrong applies and breaking, forbidden claims and checks', () => {
+    expect(score(result, spec)).toEqual({
+      found: ['trailer', 'query', 'range'],
+      missed: ['gone'],
+      // Unknown is never wrong: the range change counts as not decided.
+      decided: 2,
+      appliesWrong: [{id: 'query', got: 'yes'}],
+      breakingWrong: [{id: 'query', got: true}],
+      forbidden: ['removed'],
+      checksFound: ['test'],
+      checksMissed: ['tsc'],
+      checksForbidden: ['names'],
+      changes: 4,
+      breaking: 1,
+      checks: 2,
+    })
+  })
+
+  it('summarizes runs, the spread between them included', () => {
+    const one = score(result, spec)
+    const two = score({...result, changes: result.changes.slice(0, 1)}, spec)
+    expect(summarize('case', spec, [one, two], 1)).toBe(
+      [
+        '### case',
+        '',
+        '- runs: 2 scored, 1 without a valid answer',
+        '- changes explained: 4/8; missed: gone ×2, query ×1, range ×1',
+        '- applies decided: 3, wrong: 1 (query=yes ×1)',
+        '- breaking wrong: query=true ×1',
+        '- forbidden claims: removed ×1',
+        '- checks expected: 2/4; missed: tsc ×2; forbidden: names ×2',
+        '- per run: changes 1 to 4, breaking 0 to 1, checks 2',
+      ].join('\n'),
+    )
+  })
+})
+
+describe('eval cases', () => {
+  const root = join(import.meta.dirname, '..', 'eval')
+  for (const name of readdirSync(root)) {
+    it(`${name}: expectations are grounded in its evidence and fit the prompt`, () => {
+      const evidence = JSON.parse(
+        readFileSync(join(root, name, 'evidence.json'), 'utf8'),
+      ) as PackageEvidence
+      const cases = JSON.parse(
+        readFileSync(join(root, name, 'expect.json'), 'utf8'),
+      ) as Expect
+      const ids = [
+        ...cases.changes,
+        ...cases.forbidden,
+        ...cases.checks.expected,
+        ...cases.checks.forbidden,
+      ].map((s) => s.id)
+      expect(new Set(cases.changes.map((s) => s.id)).size).toBe(
+        cases.changes.length,
+      )
+      expect(ids.every((id) => id.length > 0)).toBe(true)
+      // An expected change must be in what bumplens collected, or the case tests the model's memory.
+      const text = JSON.stringify(evidence)
+      for (const s of cases.changes)
+        expect(new RegExp(s.match, 'i').test(text), s.id).toBe(true)
+      expect(buildPrompt(evidence, 'en').user.length).toBeLessThanOrEqual(
+        PROMPT_BUDGET,
+      )
+    })
+  }
+})

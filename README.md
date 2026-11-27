@@ -440,7 +440,10 @@ pnpm check   # typecheck, oxlint, oxfmt, rust-markdownlint, vitest
 pnpm build   # dist/cli.js and dist/action.js
 pnpm smoke   # runs dist/cli.js without node_modules against the npm registry
 BUMPLENS_E2E=1 pnpm test   # also runs the axios end-to-end test
+BUMPLENS_LLM_COMMAND="claude -p --tools ''" pnpm eval --runs 3 --language en
 ```
+
+`pnpm eval` measures how well the LLM explains a bump, so prompt or model changes can be compared. Each case in `eval/` holds the evidence of a real run (`evidence.json`) and what a right answer has (`expect.json`): the changes it should explain with the right `applies` for the demo code, claims that are false, and the checks it should and should not ask for. The same prompt runs several times and each answer is scored: changes explained, applies decided and wrong (unknown is never wrong), wrong breaking flags, forbidden claims, checks found, and the spread of the counts between runs. `pnpm check` verifies that every expected change appears in its case's evidence, so a case never tests the model's memory. The expectations come from the release notes and the demo code, not from earlier answers.
 
 Releases: merge a pull request that bumps `version` in `package.json`. The release workflow tags `v<version>`, creates a GitHub release with generated notes, and moves the `v<major>` and `v<major>.<minor>` tags.
 
