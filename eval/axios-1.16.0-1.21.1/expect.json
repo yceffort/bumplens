@@ -3,7 +3,7 @@
   "changes": [
     {
       "id": "header-defaults",
-      "match": "(header|헤더)[^\\n]{0,40}(default|기본값)|(default|기본값)[^\\n]{0,20}(header|헤더)",
+      "match": "(header|헤더)\\s?(defaults?|기본값)|defaults\\.headers",
       "applies": [
         "no"
       ],

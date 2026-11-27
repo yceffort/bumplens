@@ -56,7 +56,13 @@ export function run(
             }
             child.stdout.destroy()
             child.stderr.destroy()
-            finish({...output(), code: -1})
+            const {stdout: out, stderr: err} = output()
+            finish({
+              stdout: out,
+              // First, as a caller may keep only the start of stderr.
+              stderr: `timed out after ${opts.timeoutMs} ms${err ? `\n${err}` : ''}`,
+              code: -1,
+            })
           }, opts.timeoutMs)
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
