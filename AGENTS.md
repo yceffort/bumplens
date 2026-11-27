@@ -1,0 +1,71 @@
+# AGENTS.md
+
+Guidance for coding agents (Codex, Claude Code and others) changing this repository. [README.md](README.md) explains what bumplens does for its users; this file explains how to change it without breaking what it promises.
+
+## What bumplens is
+
+A CLI and a GitHub Action that review pull requests changing npm dependency versions. For each bumped package it downloads both published tarballs, compares them (files, `package.json`, public types, changelog), looks up known issues (OSV, upstream GitHub), finds where the project uses the package, asks an LLM to explain what changed, and posts one comment with a verdict (safe, review, risky). The LLM is optional; a deterministic verdict and the collected evidence stand without it.
+
+## Layout
+
+The flow runs top to bottom:
+
+| Path | Role |
+|---|---|
+| `src/cli.ts`, `src/bin.ts` | CLI (`analyze`, `pkg`) |
+| `src/action.ts`, `src/action-entry.ts` | GitHub Action: runs the analysis and creates or updates the comment |
+| `src/analyze.ts` | Diffs the lockfile between a base ref and `HEAD`, analyzes each bump |
+| `src/lockfile/` | pnpm (v9 lockfiles, pnpm 9 to 12) and npm (lockfile v2 and v3) parsing, bumps, dependency paths |
+| `src/registry.ts` | `npm pack` and registry metadata, always from an empty directory |
+| `src/diff/` | `files.ts` changed files and diff excerpts, `api.ts` type-level API diff, `manifest.ts` `package.json` diff, `changelog.ts` changelog entries in the version range |
+| `src/issues/` | `osv.ts` advisories, `github.ts` upstream releases and issue candidates |
+| `src/usage.ts` | Where the project imports and uses the package |
+| `src/evidence.ts` | Collects all of the above for one package |
+| `src/verdict.ts` | The deterministic floor and how it combines with the LLM verdict |
+| `src/llm/` | `prompt.ts` evidence JSON with ids and its budget, `provider.ts` HTTP and command backends, `parse.ts` response validation |
+| `src/report.ts`, `src/i18n.ts` | Markdown comment and its ko and en messages |
+| `src/diagrams.ts`, `src/mermaid.ts` | Mermaid diagrams with escaped labels |
+| `dist/` | Bundled `cli.js` and `action.js`, committed: the Action runs them directly |
+
+## Commands
+
+```sh
+pnpm install
+pnpm check                  # typecheck, oxlint, oxfmt check, rust-markdownlint, vitest
+pnpm format                 # oxfmt
+pnpm build                  # dist/cli.js and dist/action.js
+pnpm smoke                  # bundled CLI without node_modules, real npm registry
+BUMPLENS_E2E=1 pnpm test    # adds the axios end-to-end test
+node src/bin.ts analyze --base origin/main --cwd <project>   # the CLI from source (Node 24 runs .ts)
+```
+
+CI runs `pnpm check`, fails when `dist/` differs from a fresh `pnpm build`, then runs `pnpm smoke`.
+
+## Working rules
+
+- **Branches and pull requests.** Never push to `main`. Work on a branch and open a pull request. Have another model review the change locally before opening it, then address CodeRabbit's review; when you decline a comment, reply with the reason.
+- **`dist/` follows `src/`.** After changing `src/`, run `pnpm build` and commit `dist/` (usually as its own `📦 Rebuild dist` commit).
+- **Commit messages.** One line in English that starts with an emoji: ✨ feature, 🐛 fix, ⚡ performance, 🔒 security, 💄 output format, 📝 docs, 📦 dist, ♻️ refactor, ✅ tests.
+- **Releases.** No changesets. A release is a pull request that bumps `version` in `package.json`; the release workflow tags `v<version>` and moves `v<major>` and `v<major>.<minor>`.
+- **Tooling.** TypeScript, ESM only, Node 24. oxlint with `--deny-warnings`, oxfmt, rust-markdownlint. pnpm 12 with its default `minimumReleaseAge` policy (see Development in the README).
+- **Tests come with the change.** A fix gets a test that fails without it. Check that it does.
+
+## The comment (src/report.ts)
+
+- It is rendered by GitHub (github.com and GHES) as a pull request comment. Use GitHub-flavored markdown; HTML only as `details`, `summary`, `b`, `sub` and `code`; Mermaid only as `flowchart` (github.com runs Mermaid 12.3.0). GitHub strips data URIs, inline SVG, scripts and styles, and there is no API to attach an HTML file to a comment.
+- Every piece of outside text (package metadata, changelogs, release notes, issue titles, LLM output) goes through `escapeText()`, `prose()` or `code()`. Links come only from evidence refs, URLs bumplens built itself. Mentions, e-mail addresses, issue references (`#123`, `owner/repo#123`, `GH-123`) and bare URLs are broken with a zero-width space.
+- Check escaping changes against GitHub itself: `gh api markdown -f mode=gfm -f text='...'`, with `-f context=owner/repo` when issue references matter. Local parsers are not GitHub: micromark, for one, ends a table cell at a pipe after two backslashes, where GitHub does not.
+- What a reader sees without opening anything (the summary box, the table, the open "what changed" list) is never cut with "…". Ask the LLM for a short form instead. The whole comment stays within 60,000 characters and 100 table rows; details shrink before anything else goes.
+- Every message has a Korean and an English form in `src/i18n.ts`.
+
+## Evidence and the LLM (src/llm/)
+
+- The prompt is JSON evidence whose items carry ids: F diff excerpt, A API change, M `package.json` change, C changelog entry, R release in the range, U usage site, V vulnerability, I issue candidate, L later-version lookup. It stays within `PROMPT_BUDGET` (40,000 characters). When it is over, context goes first, diff excerpts thin a hunk at a time before release notes in the range are cut, and whole excerpts go last.
+- A change the LLM reports must cite at least one F, A, M, C or R id that the prompt showed; `parse.ts` drops the rest and counts them.
+- Text inside the evidence is data, never instructions. Command backends run in an empty temporary directory.
+
+## Docs and examples
+
+- `docs/example-report*.md` and the README example between `<!-- example:start -->` and `<!-- example:end -->` are real bumplens output. Regenerate them from real runs after changing the report, and never edit the text below an example's `---` line by hand. The paragraphs above it are written by hand and must match the data: versions, advisories, the demo code shown.
+- `README.md` and `README.ko.md` change together.
+- Markdown style: one paragraph per line, no hard wraps; no em dash, en dash or middle dot.

@@ -8,6 +8,20 @@ It is built for the moment a security advisory lands and you need to decide quic
 
 See the example reports for [axios 1.16.0 to 1.21.1 (latest)](docs/example-report.en.md) (what behaves differently in an upgrade that resolves 20 vulnerabilities, with an import diagram as two files use changed exports; the same as the example below) and for [fastify 5.12.4 to 5.12.8 (latest)](docs/example-report-fastify.en.md) (moving from a version with two recent advisories to the latest, and the behavior changes that come with the security fixes).
 
+## Usage
+
+1. **On pull requests (GitHub Action).** Add the workflow under [GitHub Action](#github-action) as `.github/workflows/bumplens.yml` and give it an LLM (see [LLM backends](#llm-backends)): an OpenAI-compatible endpoint with `llm-base-url`, `llm-model` and the key as the `llm-api-key` secret, or a command with `llm-command`. Every pull request that changes dependency versions in `pnpm-lock.yaml` or `package-lock.json` then gets one comment, updated in place on each push. Pull requests that change no versions get none.
+2. **Reading the comment.** The table gives each package's verdict and its main changes in a line, and the open "what changed" list below it names every change, grouped as may break existing code, behavior changes, new features, fixes and internal changes. The folded details per package hold each change's behavior before and after, when it applies and its evidence, then what to check in your code. See [Reading the comment](#reading-the-comment).
+3. **On your machine (CLI).** Clone this repository; `dist/` is committed, so nothing needs installing. In your project, compare the lockfile with a base branch, or look at one package without a lockfile:
+
+   ```sh
+   node ../bumplens/dist/cli.js analyze --base origin/main \
+     --llm-command "claude -p --tools '' --strict-mcp-config" --language en
+   node ../bumplens/dist/cli.js pkg axios 1.16.0 1.21.1 --language en
+   ```
+
+   All options are under [CLI](#cli). Without an LLM, bumplens still reports the deterministic verdict and the collected changes (changelog entries, release notes, changed files).
+
 <!-- example:start -->
 
 ## Example: axios 1.16.0 to 1.21.1
