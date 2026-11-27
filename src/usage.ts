@@ -368,24 +368,89 @@ function scanFile(
       ? (binding.get(symbol) ?? owner.get(symbol) ?? derived.get(symbol))
       : undefined
   }
+  const wrapper = (
+    node: ts.Node,
+  ): node is
+    | ts.AwaitExpression
+    | ts.ParenthesizedExpression
+    | ts.NonNullExpression
+    | ts.AsExpression
+    | ts.SatisfiesExpression
+    | ts.TypeAssertion =>
+    ts.isAwaitExpression(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  const link = (
+    node: ts.Node,
+  ): node is
+    | ts.CallExpression
+    | ts.NewExpression
+    | ts.PropertyAccessExpression
+    | ts.ElementAccessExpression =>
+    ts.isCallExpression(node) ||
+    ts.isNewExpression(node) ||
+    ts.isPropertyAccessExpression(node) ||
+    ts.isElementAccessExpression(node)
+  // Remembered per node: every call of a long chain would otherwise walk it to its start again.
+  const roots = new Map<ts.Node, ts.Node>()
   /** The identifier a chain of calls, `new`, member accesses and wrappers starts from. */
   const rootOf = (expr: ts.Node): ts.Node => {
+    const path: ts.Node[] = []
     let node = expr
-    while (
-      ts.isAwaitExpression(node) ||
-      ts.isParenthesizedExpression(node) ||
-      ts.isNonNullExpression(node) ||
-      ts.isAsExpression(node) ||
-      ts.isSatisfiesExpression(node) ||
-      ts.isTypeAssertionExpression(node) ||
-      ts.isCallExpression(node) ||
-      ts.isNewExpression(node) ||
-      ts.isPropertyAccessExpression(node) ||
-      ts.isElementAccessExpression(node)
-    )
+    while (wrapper(node) || link(node)) {
+      const known = roots.get(node)
+      if (known) {
+        node = known
+        break
+      }
+      path.push(node)
       node = node.expression
+    }
+    for (const step of path) roots.set(step, node)
     return node
   }
+  // A variable assigned again later may hold anything: it is not followed.
+  const reassigned = new Set<ts.Symbol>()
+  const markTargets = (target: ts.Node): void => {
+    if (ts.isIdentifier(target)) {
+      const symbol = checker.getSymbolAtLocation(target)
+      if (symbol) reassigned.add(symbol)
+    } else if (ts.isParenthesizedExpression(target))
+      markTargets(target.expression)
+    else if (ts.isArrayLiteralExpression(target)) {
+      for (const element of target.elements)
+        markTargets(ts.isSpreadElement(element) ? element.expression : element)
+    } else if (ts.isObjectLiteralExpression(target)) {
+      for (const prop of target.properties) {
+        if (ts.isShorthandPropertyAssignment(prop)) markTargets(prop.name)
+        else if (ts.isPropertyAssignment(prop)) markTargets(prop.initializer)
+        else if (ts.isSpreadAssignment(prop)) markTargets(prop.expression)
+      }
+    } else if (
+      ts.isBinaryExpression(target) &&
+      target.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    )
+      markTargets(target.left)
+  }
+  const findAssignments = (node: ts.Node) => {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    )
+      markTargets(node.left)
+    else if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken ||
+        node.operator === ts.SyntaxKind.MinusMinusToken)
+    )
+      markTargets(node.operand)
+    ts.forEachChild(node, findAssignments)
+  }
+  if (binding.size > 0) findAssignments(source)
   const typeSite = (type: ts.TypeNode | undefined): PendingSite | undefined => {
     if (!type || !ts.isTypeReferenceNode(type)) return undefined
     let name: ts.EntityName = type.typeName
@@ -399,20 +464,43 @@ function scanFile(
       derived.size >= MAX_DERIVED ||
       derived.has(symbol) ||
       binding.has(symbol) ||
-      owner.has(symbol)
+      owner.has(symbol) ||
+      reassigned.has(symbol)
     )
       return false
     derived.set(symbol, site)
     declared.add(id)
     return true
   }
-  const followParams = (fn: ts.Node, site: PendingSite): boolean => {
+  /** The function a callback argument is: written inline, or named and declared in this file. */
+  const functionOf = (node: ts.Node): ts.SignatureDeclaration | undefined => {
     if (
-      !ts.isArrowFunction(fn) &&
-      !ts.isFunctionExpression(fn) &&
-      !ts.isMethodDeclaration(fn)
+      ts.isArrowFunction(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isMethodDeclaration(node) ||
+      ts.isFunctionDeclaration(node)
     )
-      return false
+      return node
+    const symbol = ts.isShorthandPropertyAssignment(node)
+      ? checker.getShorthandAssignmentValueSymbol(node)
+      : ts.isIdentifier(node)
+        ? checker.getSymbolAtLocation(node)
+        : undefined
+    const declaration = symbol?.valueDeclaration
+    if (!symbol || !declaration || reassigned.has(symbol)) return undefined
+    if (ts.isFunctionDeclaration(declaration)) return declaration
+    if (
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer &&
+      (ts.isArrowFunction(declaration.initializer) ||
+        ts.isFunctionExpression(declaration.initializer))
+    )
+      return declaration.initializer
+    return undefined
+  }
+  const followParams = (node: ts.Node, site: PendingSite): boolean => {
+    const fn = functionOf(node)
+    if (!fn) return false
     let added = false
     for (const p of fn.parameters)
       for (const id of identifiersIn(p.name)) added = follow(id, site) || added
@@ -445,7 +533,10 @@ function scanFile(
               for (const prop of arg.properties) {
                 if (ts.isPropertyAssignment(prop))
                   changed = followParams(prop.initializer, site) || changed
-                else if (ts.isMethodDeclaration(prop))
+                else if (
+                  ts.isMethodDeclaration(prop) ||
+                  ts.isShorthandPropertyAssignment(prop)
+                )
                   changed = followParams(prop, site) || changed
               }
           }
@@ -460,15 +551,15 @@ function scanFile(
   // Phase 2: collect member accesses, calls and the lines where bindings are referenced.
   const usedLines = new Map<PendingSite, Set<number>>()
   const recordCall = (node: ts.CallExpression | ts.NewExpression) => {
-    // A chain is recorded once, as its outermost call: `api.get(url).then(…)`.
-    const parent = node.parent
-    if (
-      ts.isPropertyAccessExpression(parent) &&
-      parent.expression === node &&
-      ts.isCallExpression(parent.parent) &&
-      parent.parent.expression === parent
-    )
-      return
+    // A chain is recorded once, as its outermost call: `api.get(url).then(…)`, `make()['get']()`,
+    // `(make()).get()`.
+    for (let step: ts.Node = node; ;) {
+      const parent = step.parent
+      if (!(wrapper(parent) || link(parent)) || parent.expression !== step)
+        break
+      if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) return
+      step = parent
+    }
     const site = tracked(rootOf(node.expression))
     if (!site) return
     const calls = (site.calls ??= [])
@@ -619,7 +710,12 @@ export async function scanUsage(opts: {
       return result('failed', all)
     }
     if (!opts.importNames.some((name) => text.includes(name))) continue
-    all.push(...scanFile(file, text, matches))
+    try {
+      all.push(...scanFile(file, text, matches))
+    } catch {
+      // A file nested too deep to walk (minified code, say) leaves the scan incomplete, not crashed.
+      return result('failed', all)
+    }
   }
   all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
   return result('ok', all)

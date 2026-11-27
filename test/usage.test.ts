@@ -266,6 +266,38 @@ describe('scanUsage follows values that come from the package', () => {
       '}',
       '',
     ].join('\n'),
+    'src/reassign.ts': [
+      "import Fastify from 'fastify'",
+      'let app = Fastify()',
+      'app = makeOther()',
+      'app.notFromPackage()',
+      '',
+    ].join('\n'),
+    'src/chain.ts': [
+      "import Fastify from 'fastify'",
+      "Fastify()['get']('/a');",
+      "(Fastify()).get('/b');",
+      '',
+    ].join('\n'),
+    'src/named.ts': [
+      "import Fastify from 'fastify'",
+      'const app = Fastify()',
+      'async function handler(request, reply) {',
+      "  reply.trailer('a', () => 'b')",
+      '}',
+      'const onSend = async (request, reply) => {',
+      "  reply.header('x', 'y')",
+      '}',
+      "app.get('/', handler)",
+      "app.route({method: 'GET', url: '/r', handler, onSend})",
+      '',
+    ].join('\n'),
+    'src/long.ts': [
+      "import Fastify from 'fastify'",
+      'Fastify()',
+      `unrelated${'.next()'.repeat(800)}`,
+      '',
+    ].join('\n'),
     'src/client.ts': [
       "import axios from 'axios'",
       '',
@@ -330,5 +362,58 @@ describe('scanUsage follows values that come from the package', () => {
     ])
     expect(client.calls?.[0]?.options).toEqual(['baseURL', 'timeout'])
     expect(usage.usedNames).toEqual(['create', 'default'])
+  })
+
+  it('stops following a variable that is assigned again', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/reassign.ts')!
+    expect(site.calls?.map((c) => c.text)).toEqual(['Fastify()'])
+  })
+
+  it('records a chain once, through brackets and parentheses', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/chain.ts')!
+    expect(site.calls?.map((c) => c.text)).toEqual([
+      "Fastify()['get']('/a')",
+      "(Fastify()).get('/b')",
+    ])
+  })
+
+  it('follows callbacks passed by name, shorthand route options included', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/named.ts')!
+    expect(site.calls?.map((c) => c.text.split('(')[0])).toEqual([
+      'Fastify',
+      'reply.trailer',
+      'reply.header',
+      'app.get',
+      'app.route',
+    ])
+  })
+
+  it('scans a very long unrelated chain quickly', async () => {
+    const started = performance.now()
+    const usage = await scan('fastify')
+    expect(
+      usage.sites.find((s) => s.file === 'src/long.ts')?.calls,
+    ).toHaveLength(1)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it('reports a file too deep to walk as a failed scan instead of crashing', async () => {
+    const deep = mkdtempSync(join(tmpdir(), 'bumplens-usage-deep-'))
+    writeFileSync(
+      join(deep, 'a.ts'),
+      `import Fastify from 'fastify'\nFastify()\nunrelated${'.next()'.repeat(20_000)}\n`,
+    )
+    await runOk('git', ['init', '-q'], {cwd: deep})
+    await runOk('git', ['add', '.'], {cwd: deep})
+    const usage = await scanUsage({
+      cwd: deep,
+      importNames: ['fastify'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    expect(usage.status).toBe('failed')
   })
 })
