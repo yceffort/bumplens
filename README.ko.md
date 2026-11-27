@@ -417,13 +417,13 @@ jobs:
 
 댓글은 실행할 때마다 같은 댓글을 고칩니다. bot이 쓴 댓글 중 `<!-- bumplens -->`로 시작하는 것만 고치고, 실행 도중 PR head가 바뀌면 게시하지 않습니다.
 
-**LLM 답 재사용.** 실행할 때마다 PR을 다시 분석하고, LLM은 같은 근거에도 다르게 답할 수 있습니다. 그래서 분석이 읽는 것이 하나도 바뀌지 않은 push에서도 판정과 확인 항목이 바뀔 수 있습니다. `llm-cache`를 주면 해석에 성공한 답을 모델과 프롬프트의 해시로 저장해 두고, 같은 프롬프트가 다시 오면 그 답을 씁니다. 프롬프트를 바꾸는 것은 모두 새로 묻게 합니다. lockfile, 그 패키지를 쓰는 코드, 새로 나온 취약점이나 upstream 이슈, 대상 버전이 배포된 뒤 지난 일수(그래서 적어도 하루에 한 번)가 그렇습니다. 실행 사이에 폴더를 남기려면 bumplens 단계 앞에 `actions/cache`를 둡니다.
+**LLM 답 재사용.** 실행할 때마다 PR을 다시 분석하고, LLM은 같은 근거에도 다르게 답할 수 있습니다. 그래서 분석이 읽는 것이 하나도 바뀌지 않은 push에서도 판정과 확인 항목이 바뀔 수 있습니다. `llm-cache`를 주면 해석에 성공한 답을 backend(endpoint와 model, 또는 적힌 그대로의 명령)와 프롬프트의 해시로 저장해 두고, 같은 프롬프트가 다시 오면 그 답을 씁니다. 실제로 보내는 프롬프트를 바꾸는 것은 모두 새로 묻게 합니다. bump, 그 패키지를 쓰는 코드, 새로 나온 취약점이나 upstream 이슈, registry가 배포 시각을 주는 경우 대상 버전이 배포된 뒤 지난 일수가 그렇습니다. 프롬프트 예산 때문에 빠진 내용은 해당하지 않고, 만료 시간은 없습니다. 모델을 환경 변수나 설정 파일에서 고르는 명령은 그것만 바꾸면 key가 그대로이므로, 모델을 명령에 적거나 다른 폴더를 쓰세요. 캐시는 거기에 쓸 수 있는 작업만큼만 믿을 수 있습니다. PR의 코드를 실행하는 작업과 같이 쓰지 마세요. 실행 사이에 폴더를 남기려면 bumplens 단계 앞에 `actions/cache`를 둡니다.
 
 ```yaml
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/bumplens-cache
-          key: bumplens-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          key: bumplens-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: bumplens-${{ github.event.pull_request.number }}-
       - uses: yceffort/bumplens@v0
         with:
