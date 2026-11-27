@@ -334,7 +334,7 @@ jobs:
 
 ## 개발
 
-pnpm 12(`packageManager`)를 씁니다. pnpm 12의 기본 정책대로 배포된 지 하루가 안 된 버전은 lockfile에 넣지 않고, esbuild의 설치 스크립트는 실행하지 않습니다(`pnpm-workspace.yaml`의 `allowBuilds`).
+pnpm 12(`packageManager`)를 쓰고 기본 정책을 그대로 둡니다. 버전 범위에서 고를 때는 배포된 지 하루가 지난 버전을 고릅니다. 하루가 안 된 버전을 정확히 지정하면 pnpm이 `pnpm-workspace.yaml`의 `minimumReleaseAgeExclude`에 예외로 적고 받아들이므로, 그런 변경은 리뷰에서 확인하세요. 이미 있는 lockfile을 설치할 때(`--frozen-lockfile`, CI)는 예외에 없는 하루 미만 버전을 거부합니다. esbuild의 설치 스크립트는 실행하지 않습니다(`allowBuilds`).
 
 ```sh
 pnpm install
