@@ -138,6 +138,7 @@ describe('parseLlmResponse', () => {
     const change = (refs: string[], extra = {}) => ({
       kind: 'behavior',
       breaking: false,
+      applies: 'unknown',
       summary: 'x',
       refs,
       ...extra,
@@ -161,6 +162,7 @@ describe('parseLlmResponse', () => {
       {
         kind: 'behavior',
         breaking: true,
+        applies: 'unknown',
         title: 'x',
         summary: 'x',
         refs: ['F1'],
@@ -168,6 +170,7 @@ describe('parseLlmResponse', () => {
       {
         kind: 'behavior',
         breaking: false,
+        applies: 'unknown',
         title: 'x',
         summary: 'x',
         refs: ['R1', 'U1'],
@@ -175,6 +178,7 @@ describe('parseLlmResponse', () => {
       {
         kind: 'behavior',
         breaking: false,
+        applies: 'unknown',
         title: 'x',
         summary: 'x',
         refs: ['F1'],
@@ -195,5 +199,30 @@ describe('parseLlmResponse', () => {
         refs,
       ).result,
     ).toBeNull()
+  })
+
+  it('keeps yes or no about our code only with a cited usage site', () => {
+    const answer = (applies: unknown, cited: string[]) =>
+      parseLlmResponse(
+        JSON.stringify({
+          ...valid,
+          changes: [
+            {
+              kind: 'fix',
+              breaking: false,
+              applies,
+              title: 't',
+              summary: 's',
+              refs: cited,
+            },
+          ],
+        }),
+        refs,
+      ).result?.changes[0]?.applies
+    expect(answer('yes', ['F1', 'U1'])).toBe('yes')
+    expect(answer('no', ['F1', 'U1'])).toBe('no')
+    expect(answer('yes', ['F1'])).toBe('unknown')
+    expect(answer('maybe', ['F1', 'U1'])).toBe('unknown')
+    expect(answer(undefined, ['F1'])).toBe('unknown')
   })
 })

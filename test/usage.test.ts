@@ -239,3 +239,96 @@ describe('scanUsage', () => {
     }
   })
 })
+
+describe('scanUsage follows values that come from the package', () => {
+  const sources: Record<string, string> = {
+    'src/server.ts': [
+      "import Fastify from 'fastify'",
+      '',
+      'const app = Fastify({logger: true, http2: true})',
+      '',
+      "app.get('/items/:id', {schema: {}}, async (request, reply) => {",
+      "  reply.trailer('server-timing', async () => 'db;dur=12')",
+      '  return {id: request.params}',
+      '})',
+      '',
+      'await app.listen({port: 3000})',
+      '',
+    ].join('\n'),
+    'src/plugin.ts': [
+      "import type {FastifyPluginAsync} from 'fastify'",
+      '',
+      'export const plugin: FastifyPluginAsync = async (instance) => {',
+      "  instance.decorateRequest('user', null)",
+      "  instance.addHook('onRequest', async (request, reply) => {",
+      '    reply.code(401)',
+      '  })',
+      '}',
+      '',
+    ].join('\n'),
+    'src/client.ts': [
+      "import axios from 'axios'",
+      '',
+      "const api = axios.create({baseURL: '/api', timeout: 1000})",
+      'api.interceptors.response.use((res) => res.data)',
+      '',
+      'function unrelated(api: {get(): void}) {',
+      '  api.get()',
+      '}',
+      '',
+    ].join('\n'),
+  }
+  let dir: string
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'bumplens-usage-calls-'))
+    for (const [path, content] of Object.entries(sources)) {
+      mkdirSync(dirname(join(dir, path)), {recursive: true})
+      writeFileSync(join(dir, path), content)
+    }
+    await runOk('git', ['init', '-q'], {cwd: dir})
+    await runOk('git', ['add', '.'], {cwd: dir})
+  })
+  const scan = (name: string) =>
+    scanUsage({
+      cwd: dir,
+      importNames: [name],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+
+  it('records calls on a created instance and on the parameters of callbacks passed to it', async () => {
+    const usage = await scan('fastify')
+    const server = usage.sites.find((s) => s.file === 'src/server.ts')!
+    expect(
+      server.calls?.map((c) => [c.line, c.text.split('(')[0], c.options]),
+    ).toEqual([
+      [3, 'Fastify', ['logger', 'http2']],
+      [5, 'app.get', ['schema']],
+      [6, 'reply.trailer', []],
+      [10, 'app.listen', ['port']],
+    ])
+  })
+
+  it('follows a parameter typed by a variable whose type comes from the package', async () => {
+    const usage = await scan('fastify')
+    const plugin = usage.sites.find((s) => s.file === 'src/plugin.ts')!
+    expect(plugin.calls?.map((c) => c.text.split('(')[0])).toEqual([
+      'instance.decorateRequest',
+      'instance.addHook',
+      'reply.code',
+    ])
+    // Methods of an instance are not exports of the package.
+    expect(usage.usedNames).toEqual(['FastifyPluginAsync', 'default'])
+  })
+
+  it('leaves a parameter that only shares the name alone', async () => {
+    const usage = await scan('axios')
+    const client = usage.sites.find((s) => s.file === 'src/client.ts')!
+    expect(client.calls?.map((c) => [c.line, c.text.split('(')[0]])).toEqual([
+      [3, 'axios.create'],
+      [4, 'api.interceptors.response.use'],
+    ])
+    expect(client.calls?.[0]?.options).toEqual(['baseURL', 'timeout'])
+    expect(usage.usedNames).toEqual(['create', 'default'])
+  })
+})

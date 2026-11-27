@@ -16,6 +16,19 @@ export interface UsageSite {
   /** Members accessed on a namespace, default or `require()` binding. */
   members: string[]
   snippet: string[]
+  /**
+   * Calls on the package's bindings and on values that come from them (`app` from `Fastify()`, a
+   * callback's `reply`), with the top-level keys of object arguments: what our code does with it.
+   */
+  calls?: UsageCall[]
+}
+
+export interface UsageCall {
+  line: number
+  /** The call as written, whitespace collapsed, at most `CALL_TEXT` characters. */
+  text: string
+  /** Keys of object literal arguments (`{logger, http2}`), at most `MAX_OPTIONS`. */
+  options: string[]
 }
 
 export interface Usage {
@@ -31,6 +44,12 @@ export interface Usage {
 }
 
 export const MAX_SITES = 30
+const MAX_CALLS = 30
+const CALL_TEXT = 120
+const MAX_OPTIONS = 12
+/** Values followed per file, and rounds of following: a value from a value from a binding, and so on. */
+const MAX_DERIVED = 64
+const DERIVE_ROUNDS = 4
 /** Lines where a binding appears, plus the lines right after it for context. */
 const MAX_SNIPPET_LINES = 12
 const SNIPPET_CONTEXT = 2
@@ -129,6 +148,7 @@ function scanFile(
       imported: [],
       members: [],
       snippet: [],
+      calls: [],
       owners: [],
       bindings: [],
     }
@@ -334,8 +354,148 @@ function scanFile(
     visitDeclarations(source)
   }
 
+  // Phase 1b: values that come from the package. A variable set from a call, `new` or member access on
+  // a binding (`const app = Fastify()`, `const api = axios.create()`), the parameters of a callback
+  // passed to such a call (`app.get('/', (request, reply) => …)`), and parameters or variables typed
+  // with a type from the package (`(app: FastifyInstance) => …`, a function assigned to
+  // `const plugin: FastifyPluginAsync`) are followed, so calls on them are seen. Their member names
+  // are not package exports and never count as used names.
+  const derived = new Map<ts.Symbol, PendingSite>()
+  const tracked = (node: ts.Node): PendingSite | undefined => {
+    if (!ts.isIdentifier(node)) return undefined
+    const symbol = checker.getSymbolAtLocation(node)
+    return symbol
+      ? (binding.get(symbol) ?? owner.get(symbol) ?? derived.get(symbol))
+      : undefined
+  }
+  /** The identifier a chain of calls, `new`, member accesses and wrappers starts from. */
+  const rootOf = (expr: ts.Node): ts.Node => {
+    let node = expr
+    while (
+      ts.isAwaitExpression(node) ||
+      ts.isParenthesizedExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isTypeAssertionExpression(node) ||
+      ts.isCallExpression(node) ||
+      ts.isNewExpression(node) ||
+      ts.isPropertyAccessExpression(node) ||
+      ts.isElementAccessExpression(node)
+    )
+      node = node.expression
+    return node
+  }
+  const typeSite = (type: ts.TypeNode | undefined): PendingSite | undefined => {
+    if (!type || !ts.isTypeReferenceNode(type)) return undefined
+    let name: ts.EntityName = type.typeName
+    while (ts.isQualifiedName(name)) name = name.left
+    return tracked(name)
+  }
+  const follow = (id: ts.Identifier, site: PendingSite): boolean => {
+    const symbol = checker.getSymbolAtLocation(id)
+    if (
+      !symbol ||
+      derived.size >= MAX_DERIVED ||
+      derived.has(symbol) ||
+      binding.has(symbol) ||
+      owner.has(symbol)
+    )
+      return false
+    derived.set(symbol, site)
+    declared.add(id)
+    return true
+  }
+  const followParams = (fn: ts.Node, site: PendingSite): boolean => {
+    if (
+      !ts.isArrowFunction(fn) &&
+      !ts.isFunctionExpression(fn) &&
+      !ts.isMethodDeclaration(fn)
+    )
+      return false
+    let added = false
+    for (const p of fn.parameters)
+      for (const id of identifiersIn(p.name)) added = follow(id, site) || added
+    return added
+  }
+  for (let round = 0; round < DERIVE_ROUNDS && binding.size > 0; round++) {
+    let changed = false
+    const visitValues = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node)) {
+        const typed = typeSite(node.type)
+        const from = node.initializer && tracked(rootOf(node.initializer))
+        const site = from ?? typed
+        if (site)
+          for (const id of identifiersIn(node.name))
+            changed = follow(id, site) || changed
+        if (typed && node.initializer)
+          changed = followParams(node.initializer, typed) || changed
+      } else if (ts.isParameter(node)) {
+        const site = typeSite(node.type)
+        if (site)
+          for (const id of identifiersIn(node.name))
+            changed = follow(id, site) || changed
+      } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+        const site = tracked(rootOf(node.expression))
+        if (site) {
+          for (const arg of node.arguments ?? []) {
+            changed = followParams(arg, site) || changed
+            // Route options and the like: `{handler: (request, reply) => …}`, one level deep.
+            if (ts.isObjectLiteralExpression(arg))
+              for (const prop of arg.properties) {
+                if (ts.isPropertyAssignment(prop))
+                  changed = followParams(prop.initializer, site) || changed
+                else if (ts.isMethodDeclaration(prop))
+                  changed = followParams(prop, site) || changed
+              }
+          }
+        }
+      }
+      ts.forEachChild(node, visitValues)
+    }
+    visitValues(source)
+    if (!changed) break
+  }
+
   // Phase 2: collect member accesses, calls and the lines where bindings are referenced.
   const usedLines = new Map<PendingSite, Set<number>>()
+  const recordCall = (node: ts.CallExpression | ts.NewExpression) => {
+    // A chain is recorded once, as its outermost call: `api.get(url).then(…)`.
+    const parent = node.parent
+    if (
+      ts.isPropertyAccessExpression(parent) &&
+      parent.expression === node &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    )
+      return
+    const site = tracked(rootOf(node.expression))
+    if (!site) return
+    const calls = (site.calls ??= [])
+    if (calls.length >= MAX_CALLS) return
+    const written = node.getText(source).replace(/\s+/g, ' ')
+    const options: string[] = []
+    for (const arg of node.arguments ?? []) {
+      if (!ts.isObjectLiteralExpression(arg)) continue
+      for (const prop of arg.properties) {
+        const name = prop.name
+        if (
+          name &&
+          (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) &&
+          !options.includes(name.text)
+        )
+          options.push(name.text)
+      }
+    }
+    calls.push({
+      line: lineOf(node),
+      text:
+        written.length > CALL_TEXT
+          ? `${written.slice(0, CALL_TEXT - 1)}…`
+          : written,
+      options: options.slice(0, MAX_OPTIONS),
+    })
+  }
   if (binding.size > 0) {
     const collect = (node: ts.Node) => {
       if (ts.isIdentifier(node) && !declared.has(node)) {
@@ -361,6 +521,8 @@ function scanFile(
         siteOf(node.expression)?.members.push(node.argumentExpression.text)
       } else if (ts.isCallExpression(node))
         siteOf(node.expression)?.imported.push('default')
+      if (ts.isCallExpression(node) || ts.isNewExpression(node))
+        recordCall(node)
       ts.forEachChild(node, collect)
     }
     collect(source)
@@ -387,6 +549,7 @@ function scanFile(
       ...site,
       imported: [...new Set(site.imported)],
       members: [...new Set(site.members)].sort(),
+      calls: (site.calls ?? []).sort((a, b) => a.line - b.line),
       snippet:
         snippet.length > 0
           ? snippet

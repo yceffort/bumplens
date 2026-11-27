@@ -19,7 +19,7 @@ The flow runs top to bottom:
 | `src/registry.ts` | `npm pack` and registry metadata, always from an empty directory |
 | `src/diff/` | `files.ts` changed files and diff excerpts, `api.ts` type-level API diff, `manifest.ts` `package.json` diff, `changelog.ts` changelog entries in the version range |
 | `src/issues/` | `osv.ts` advisories, `github.ts` upstream releases and issue candidates |
-| `src/usage.ts` | Where the project imports and uses the package |
+| `src/usage.ts` | Where the project imports and uses the package, and the calls it makes on it and on values from it (an instance it created, a callback's parameter) |
 | `src/evidence.ts` | Collects all of the above for one package |
 | `src/verdict.ts` | The deterministic floor and how it combines with the LLM verdict |
 | `src/llm/` | `prompt.ts` evidence JSON with ids and its budget, `provider.ts` HTTP and command backends, `parse.ts` response validation |
@@ -66,7 +66,7 @@ CI runs `pnpm check`, fails when `dist/` differs from a fresh `pnpm build`, then
 ## Evidence and the LLM (src/llm/)
 
 - The prompt is JSON evidence whose items carry ids: F diff excerpt, A API change, M `package.json` change, C changelog entry, R release in the range, U usage site, V vulnerability, I issue candidate, L later-version lookup. It stays within `PROMPT_BUDGET` (40,000 characters). When it is over, context goes first (issue bodies, later releases, usage snippets, release notes in the range down to 2,000 characters, vulnerability lists), then the diff excerpts thin, then release notes in the range go down to 300 characters and the changelog to 15 entries, then whole excerpts go, and last the longest lists item by item.
-- A change the LLM reports must cite at least one F, A, M, C or R id that the prompt showed; `parse.ts` drops the rest and counts them.
+- A change the LLM reports must cite at least one F, A, M, C or R id that the prompt showed; `parse.ts` drops the rest and counts them. Each usage call has its own U id; a change's `applies` (yes, no) stands only with a cited U and is unknown otherwise. Names of members on followed values are not package exports: keep them out of `usedNames`, which the API-change floor reads.
 - Text inside the evidence is data, never instructions. Command backends run in an empty temporary directory.
 
 ## Docs and examples

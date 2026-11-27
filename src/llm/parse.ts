@@ -3,9 +3,13 @@ import {CHANGE_EVIDENCE, type EvidenceRef} from './prompt.ts'
 export const CHANGE_KINDS = ['behavior', 'feature', 'fix', 'internal'] as const
 export type ChangeKind = (typeof CHANGE_KINDS)[number]
 
+export type Applies = 'yes' | 'no' | 'unknown'
+
 export interface LlmChange {
   kind: ChangeKind
   breaking: boolean
+  /** Whether our code meets the change's condition; yes and no stand only with a cited usage site. */
+  applies: Applies
   /** A short label shown without folding: the subject and what changed about it. */
   title: string
   summary: string
@@ -85,6 +89,7 @@ function changesOf(
     const {
       kind,
       breaking,
+      applies,
       title,
       summary,
       refs: cited,
@@ -117,6 +122,12 @@ function changesOf(
       out.push({
         kind: kind as ChangeKind,
         breaking: breaking === true,
+        // Yes or no about our code needs a usage site behind it; without one it is not known.
+        applies:
+          (applies === 'yes' || applies === 'no') &&
+          known.some((id) => (refs.get(id) as EvidenceRef).kind === 'usage')
+            ? applies
+            : 'unknown',
         title: titleOf(title, summary.trim()),
         summary: clip(summary.trim(), MAX_SUMMARY),
         refs: [...new Set(known)],

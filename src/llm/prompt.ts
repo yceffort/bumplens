@@ -94,6 +94,8 @@ Rules:
 - Keep each change "summary" under 600 characters: two or three sentences, the condition included.
 - Put code identifiers, option names and literal values in backticks.
 - "breaking": true only when code using the package could stop working or behave differently without being changed.
+- "usage.sites[].calls" are calls our code makes on the package and on values that come from it (an instance it created, a callback's parameter), each with its own U id and line.
+- "applies": whether our code meets the change's condition. "yes" when a usage site or call shows it does; cite that U. "no" only when the usage evidence covers the calls the change concerns and none meets its condition; cite the U ids you checked. "unknown" otherwise: the scan can miss calls made through other files or wrappers, so do not guess.
 - Diff excerpts can be cut ("truncated", "hunksShown" below "hunks"). Claim only what the shown lines support, and say so when it matters.
 - Changelog entries and release notes describe each version in the range; with several versions, a later one may undo an earlier change. Prefer the diff for the final state; when only notes support a change, say the notes state it.
 - Order "changes" by importance for code using the package, at most 12. Do not filter them by what our code uses; say in "impact" where our code is affected.
@@ -103,7 +105,7 @@ Rules:
 - Write the free-text fields (headline, title, summary, note, recommendation) in ${LANGUAGE_NAME[language]}. Keep JSON keys, kind and verdict values, and evidence ids exactly as shown, in English.
 - "headline": at most 80 characters, shown in a table: the two to four most important changes, comma-separated, each naming what changed and how (for example "params encode [ and ] as %5B %5D, data: URLs checked against maxContentLength"). No verdict, counts, or remarks about our code.
 - Reply with exactly one JSON object and nothing else:
-{"verdict":"safe|review|risky","headline":"at most 80 characters","changes":[{"kind":"behavior|feature|fix|internal","breaking":false,"title":"subject: what changed","summary":"before, after, and when","refs":["F1","C2"]}],"knownIssues":[{"ref":"I1","note":"why it matters"}],"impact":[{"ref":"U1","note":"what may break here"}],"recommendation":"what to do"}
+{"verdict":"safe|review|risky","headline":"at most 80 characters","changes":[{"kind":"behavior|feature|fix|internal","breaking":false,"applies":"yes|no|unknown","title":"subject: what changed","summary":"before, after, and when","refs":["F1","C2"]}],"knownIssues":[{"ref":"I1","note":"why it matters"}],"impact":[{"ref":"U1","note":"what may break here"}],"recommendation":"what to do"}
 - verdict: "safe" when nothing in the evidence threatens our usage, "review" when a person should check something specific, "risky" when our usage is likely to break or a serious vulnerability is involved.`
 }
 
@@ -453,6 +455,18 @@ export function buildPrompt(
         imported: s.imported,
         members: s.members,
         snippet: s.snippet,
+        // Each call is citable on its own line, so a change can point at the call it concerns.
+        calls: (s.calls ?? []).map((c) => ({
+          id: ref('U', {
+            kind: 'usage',
+            label: `${s.file}:${c.line}`,
+            short: `${s.file}:${c.line}`,
+            location: `${s.file}:${c.line}`,
+          }),
+          line: c.line,
+          text: c.text,
+          ...(c.options.length > 0 ? {options: c.options} : {}),
+        })),
       })),
     },
     vulnerabilities: {
@@ -569,12 +583,16 @@ export function buildPrompt(
         d.changes = d.changes.filter((c) => c.usedByUs)
     },
     () => {
-      for (const site of evidence.usage.sites)
+      for (const site of evidence.usage.sites) {
         site.snippet = site.snippet.slice(0, 3)
+        site.calls = site.calls.slice(0, 12)
+      }
       for (const r of evidence.releases.later) r.body = ''
     },
     () => {
       evidence.usage.sites = evidence.usage.sites.slice(0, 10)
+      for (const site of evidence.usage.sites)
+        site.calls = site.calls.slice(0, 6)
       evidence.issueCandidates = evidence.issueCandidates
         .slice(0, 5)
         .map((i) => ({...i, body: ''}))
@@ -758,6 +776,7 @@ export function buildPrompt(
     const items: {id: string}[] = [
       ...evidence.apiChanges.flatMap((d) => d.changes),
       ...evidence.usage.sites,
+      ...evidence.usage.sites.flatMap((s) => s.calls),
       ...evidence.vulnerabilities.resolved,
       ...evidence.vulnerabilities.remaining,
       ...evidence.vulnerabilities.introduced,

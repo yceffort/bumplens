@@ -49,6 +49,8 @@ export interface Messages {
   changeKind: Record<ChangeKind, string>
   breakingTitle: string
   ourApi: string
+  appliesYes: (where: string) => string
+  appliesNo: string
   notesOnly: string
   evidence: string
   noLlmChanges: string
@@ -239,6 +241,8 @@ const ko: Messages = {
   },
   breakingTitle: '⚠️ 깨질 수 있는 변경',
   ourApi: '우리 코드가 쓰는 API',
+  appliesYes: (where) => `우리 코드 해당${where ? `: ${where}` : ''}`,
+  appliesNo: '보이는 사용처에는 해당 없음',
   notesOnly: '릴리즈 노트 기준',
   evidence: '근거',
   noLlmChanges:
@@ -528,6 +532,8 @@ const en: Messages = {
   },
   breakingTitle: '⚠️ May break existing code',
   ourApi: 'an API our code uses',
+  appliesYes: (where) => `applies to our code${where ? `: ${where}` : ''}`,
+  appliesNo: 'not in the usage shown',
   notesOnly: 'per the release notes',
   evidence: 'Evidence',
   noLlmChanges:
