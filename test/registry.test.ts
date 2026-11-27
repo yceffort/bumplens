@@ -262,31 +262,37 @@ describe('collectRegistry', () => {
           return JSON.stringify({version: '1.1.0', repository: {url: after}})
         return JSON.stringify({version: '1.0.0', repository: before})
       }).deps
-    for (const [before, after] of [
-      ['github:O/r', 'git+https://github.com/o/r.git'],
-      ['o/r', 'git+ssh://git@github.com/o/r.git'],
-      ['https://github.com/o/r/tree/main/packages/p', 'https://github.com/o/r'],
-      ['git@gitlab.com:g/r.git', 'https://gitlab.com/g/r'],
-    ] as const) {
+    const changed = async (before: string, after: string) => {
       const evidence = await collectRegistry(
         'pkg',
         '1.0.0',
         '1.1.0',
         pair(before, after),
       )
-      expect([before, evidence.repositoryChanged]).toEqual([before, false])
-      expect(evidence.previousRepository).toBeUndefined()
+      // Both versions read, so a false is a comparison and not a missing side.
+      expect([before, evidence.status]).toEqual([before, 'ok'])
+      return evidence.repositoryChanged
     }
-    expect(
-      (
-        await collectRegistry(
-          'pkg',
-          '1.0.0',
-          '1.1.0',
-          pair('github:o/r', 'https://github.com/evil/r'),
-        )
-      ).repositoryChanged,
-    ).toBe(true)
+    for (const [before, after] of [
+      ['github:O/r', 'git+https://github.com/o/r.git'],
+      ['o/r', 'git+ssh://git@github.com/o/r.git'],
+      [
+        'git@github.com:3rd-Eden/r.git',
+        'git+https://github.com/3rd-Eden/r.git',
+      ],
+      ['https://github.com/o/r/tree/main/packages/p', 'https://github.com/o/r'],
+      ['git@gitlab.com:g/r.git', 'https://gitlab.com/g/r'],
+      ['https://gitlab.com/g/r/-/tree/main/packages/p', 'gitlab:g/r'],
+    ] as const)
+      expect([before, await changed(before, after)]).toEqual([before, false])
+    for (const [before, after] of [
+      ['github:o/r', 'https://github.com/evil/r'],
+      // The upstream lookup resolves the dots and reads attacker/r.
+      ['https://github.com/o/r', 'https://github.com/o/r/../../attacker/r'],
+      // Another host may keep paths case-sensitive.
+      ['https://git.example.org/Team/R.git', 'https://git.example.org/team/r'],
+    ] as const)
+      expect([after, await changed(before, after)]).toEqual([after, true])
   })
 
   it('finds the publish time of a v-prefixed target', async () => {

@@ -141,6 +141,15 @@ describe('floorFor', () => {
       manifest: [
         {field: 'scripts', key: 'postinstall', kind: 'removed', before: 'x'},
         {field: 'scripts', key: 'prepare', kind: 'added', after: 'tsc'},
+        // npm skips an empty script and drops one that is not a string.
+        {
+          field: 'scripts',
+          key: 'install',
+          kind: 'changed',
+          before: 'node x.js',
+          after: ' ',
+        },
+        {field: 'scripts', key: 'preinstall', kind: 'added', after: false},
       ],
     })
     expect(floorFor(e).floor).toBeNull()

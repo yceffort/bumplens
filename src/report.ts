@@ -35,6 +35,7 @@ const MAX_WHERE = 3
 const MAX_MEMBERS = 3
 const MAX_DECLARATION = 100
 const MAX_NAME = 100
+const MAX_COMMAND = 300
 const WORD_BACKTRACK = 20
 const MAX_DIAGRAM_FILES = 8
 const MAX_DIAGRAM_EXPORTS = 8
@@ -177,19 +178,17 @@ function safeReason(reason: FloorReason): FloorReason {
       return {...reason, ids: reason.ids.map(escapeText)}
     case 'deprecated':
       return {...reason, message: escapeText(clip(reason.message, MAX_ENTRY))}
-    // The command and the URLs go only into the full reason, never into a table cell.
+    // The command goes only into the checks, where it is shown on its own.
     case 'install-script':
-      return {
-        ...reason,
-        command: codeSafe(clip(reason.command, MAX_NAME), false),
-      }
+      return reason
+    // The URLs go only into the full reason, never into a table cell.
     case 'repository-changed':
       return {
         ...reason,
         ...(reason.from
-          ? {from: codeSafe(clip(reason.from, MAX_NAME), false)}
+          ? {from: clip(codeSafe(reason.from, false), MAX_NAME)}
           : {}),
-        ...(reason.to ? {to: codeSafe(clip(reason.to, MAX_NAME), false)} : {}),
+        ...(reason.to ? {to: clip(codeSafe(reason.to, false), MAX_NAME)} : {}),
       }
   }
 }
@@ -896,14 +895,19 @@ function introduced(p: PackageReport, m: Messages): string[] {
 /** An install script added or changed, a repository that moved: what to check for each. */
 function supplyChain(p: PackageReport, m: Messages): string[] {
   return p.reasons.flatMap((r) => {
-    if (r.code === 'install-script')
+    if (r.code === 'install-script') {
+      // Whitespace collapsed before the cut, so padding cannot hide what follows it.
+      const command = codeSafe(r.command, false)
+      const length = Array.from(command).length
       return [
         m.checkInstallScript(
           code(r.script),
           r.kind,
-          code(clip(r.command, MAX_ENTRY)),
+          code(clip(command, MAX_COMMAND)),
+          length > MAX_COMMAND ? length : null,
         ),
       ]
+    }
     if (r.code === 'repository-changed')
       return [
         m.checkRepository(

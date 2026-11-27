@@ -69,14 +69,13 @@ export function floorFor(e: PackageEvidence): Floor {
       change.kind === 'removed'
     )
       continue
+    // npm runs a non-empty string; an empty one or another type turns the script off.
+    if (typeof change.after !== 'string' || change.after.trim() === '') continue
     raise('review', {
       code: 'install-script',
       script: change.key!,
       kind: change.kind,
-      command:
-        typeof change.after === 'string'
-          ? change.after
-          : JSON.stringify(change.after),
+      command: change.after,
     })
   }
   // A failed scan still proves the usage it found; safe is blocked for it separately below.

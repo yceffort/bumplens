@@ -174,6 +174,8 @@ export interface Messages {
     script: string,
     kind: 'added' | 'changed',
     command: string,
+    /** The command's length when only its start is shown. */
+    length: number | null,
   ) => string
   checkRepository: (from: string | null, to: string | null) => string
   checkBlocked: (source: string) => string
@@ -439,8 +441,8 @@ const ko: Messages = {
     `이 버전에도 남는 취약점 ${count}개${breakdown ? ` (${breakdown})` : ''}는 이 변경으로 해소되지 않습니다.`,
   checkDeprecated: (message) =>
     `대상 버전이 deprecated입니다: ${message}. 다른 버전을 검토하세요.`,
-  checkInstallScript: (script, kind, command) =>
-    `설치할 때 실행되는 ${script} 스크립트가 ${kind === 'added' ? '추가됐습니다' : '바뀌었습니다'}: ${command}. 이 스크립트와 그것이 실행하는 파일을 확인하세요. pnpm 10 이상은 빌드를 허용한 패키지에서만 실행합니다.`,
+  checkInstallScript: (script, kind, command, length) =>
+    `설치할 때 실행되는 ${script} 스크립트가 ${kind === 'added' ? '추가됐습니다' : '바뀌었습니다'}: ${command}${length ? ` (전체 ${length.toLocaleString('ko-KR')}자 중 앞부분)` : ''}. 이 스크립트와 그것이 실행하는 파일을 확인하세요. pnpm 10 이상은 빌드를 허용한 패키지에서만 실행합니다.`,
   checkRepository: (from, to) =>
     `${!to ? `repository 항목이 사라졌습니다 (이전: ${from})` : from ? `repository가 바뀌었습니다: ${from} → ${to}` : `이전 버전에 없던 repository가 생겼습니다: ${to}`}. 패키지를 관리하는 쪽이 바뀌었는지 확인하세요.`,
   checkBlocked: (source) =>
@@ -549,7 +551,7 @@ const ko: Messages = {
       case 'deprecated':
         return `대상 버전이 deprecated: ${r.message}`
       case 'install-script':
-        return `설치할 때 실행되는 \`${r.script}\` 스크립트 ${r.kind === 'added' ? '추가됨' : '변경됨'}: \`${r.command}\``
+        return `설치할 때 실행되는 \`${r.script}\` 스크립트 ${r.kind === 'added' ? '추가됨' : '변경됨'}`
       case 'repository-changed':
         return !r.to
           ? `repository 사라짐 (이전: \`${r.from}\`)`
@@ -788,8 +790,8 @@ const en: Messages = {
     `${count} vulnerabilities${breakdown ? ` (${breakdown})` : ''} remain in this version; this change does not resolve them.`,
   checkDeprecated: (message) =>
     `The target version is deprecated: ${message}. Consider another version.`,
-  checkInstallScript: (script, kind, command) =>
-    `The ${script} script, which runs on install, was ${kind}: ${command}. Check it and the files it runs. pnpm 10 and later run it only for packages allowed to build.`,
+  checkInstallScript: (script, kind, command, length) =>
+    `The ${script} script, which runs on install, was ${kind}: ${command}${length ? ` (the start of ${length.toLocaleString('en-US')} characters)` : ''}. Check it and the files it runs. pnpm 10 and later run it only for packages allowed to build.`,
   checkRepository: (from, to) =>
     `${!to ? `The repository was removed (it was ${from})` : from ? `The repository changed from ${from} to ${to}` : `A repository the previous version did not have was added: ${to}`}. Check whether the package changed hands.`,
   checkBlocked: (source) =>
@@ -903,7 +905,7 @@ const en: Messages = {
       case 'deprecated':
         return `target version is deprecated: ${r.message}`
       case 'install-script':
-        return `the \`${r.script}\` script, which runs on install, was ${r.kind}: \`${r.command}\``
+        return `the \`${r.script}\` script, which runs on install, was ${r.kind}`
       case 'repository-changed':
         return !r.to
           ? `the repository was removed (it was \`${r.from}\`)`

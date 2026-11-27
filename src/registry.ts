@@ -6,6 +6,7 @@ import {join, resolve} from 'node:path'
 import semver from 'semver'
 
 import {run, runOk} from './exec.ts'
+import {parseGithubRepo} from './issues/github.ts'
 import type {EvidenceStatus} from './types.ts'
 
 export interface NpmDeps {
@@ -161,32 +162,33 @@ export interface RegistryEvidence {
 /**
  * Where a repository URL points, so the forms npm writes for one repository compare equal:
  * `git+https://github.com/a/b.git`, `https://github.com/A/b`, `github:a/b`, `git@github.com:a/b.git`.
+ * GitHub URLs go through the parser the upstream lookup uses, so both read the same repository.
  */
 export function repositoryId(url: string): string {
-  const value = url
-    .trim()
-    .toLowerCase()
-    .replace(/[?#].*$/, '')
-  const id = /^[\w.-]+\/[\w.-]+$/.test(value)
-    ? `github.com/${value}`
-    : value
-        .replace(/^git\+/, '')
-        .replace(/^(github|gitlab|bitbucket):/, (_, host: string) =>
-          host === 'bitbucket' ? 'bitbucket.org/' : `${host}.com/`,
-        )
-        .replace(/^[a-z]+:\/\//, '')
-        .replace(/^[^@/]+@/, '')
-        .replace(/^([^/:]+):(?!\d)/, '$1/')
-        .replace(/^www\./, '')
-  const path = id.replace(/\/+$/, '').replace(/\.git$/, '')
-  // A GitHub URL can point inside the repository (`/tree/main/packages/x`): keep owner and name.
-  return path.startsWith('github.com/')
-    ? path
-        .split('/')
-        .slice(0, 3)
-        .join('/')
-        .replace(/\.git$/, '')
-    : path
+  const github = parseGithubRepo(url)
+  // GitHub names are case-insensitive; other hosts may map the path to a case-sensitive disk.
+  if (github) return `github.com/${github.owner}/${github.repo}`.toLowerCase()
+  const value = url.trim().replace(/^git\+/, '')
+  const scp = /^[^@/:]+@([^/:]+):(?!\/)(.+)$/.exec(value)
+  const shorthand = /^(gitlab|bitbucket):(.+)$/.exec(value)
+  let parsed: URL
+  try {
+    parsed = new URL(
+      scp
+        ? `ssh://${scp[1]}/${scp[2]}`
+        : shorthand
+          ? `https://${shorthand[1]}.${shorthand[1] === 'bitbucket' ? 'org' : 'com'}/${shorthand[2]}`
+          : value,
+    )
+  } catch {
+    return value
+  }
+  // GitLab ends the project path at `/-/` (`/-/tree/main/packages/p`).
+  const path = parsed.pathname
+    .replace(/\/-\/.*$/, '')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '')
+  return `${parsed.host.replace(/^www\./, '')}${path}`
 }
 
 export async function collectRegistry(
