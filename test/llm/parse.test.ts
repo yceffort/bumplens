@@ -24,12 +24,34 @@ const refs = new Map<string, EvidenceRef>([
       location: 'a.ts:1',
     },
   ],
+  ['F1', {id: 'F1', kind: 'file', label: 'lib/a.js', short: 'lib/a.js'}],
+  [
+    'R1',
+    {
+      id: 'R1',
+      kind: 'release',
+      label: 'v1.1.0',
+      short: 'v1.1.0',
+      url: 'https://x',
+    },
+  ],
+  [
+    'R2',
+    {
+      id: 'R2',
+      kind: 'release-later',
+      label: 'v2.0.0',
+      short: 'v2.0.0',
+      url: 'https://y',
+    },
+  ],
+  ['V1', {id: 'V1', kind: 'vuln', label: 'GHSA-1', short: 'GHSA-1'}],
 ])
 
 const valid = {
   verdict: 'review',
   headline: 'Check {this}',
-  diffSummary: ['one'],
+  changes: [{kind: 'behavior', breaking: false, summary: 'one', refs: ['F1']}],
   knownIssues: [
     {ref: 'I1', note: 'n'},
     {ref: 'I9', note: 'made up'},
@@ -54,8 +76,7 @@ describe('parseLlmResponse', () => {
         .result,
     ).toBeNull()
     expect(
-      parseLlmResponse(JSON.stringify({...valid, diffSummary: 'x'}), refs)
-        .result,
+      parseLlmResponse(JSON.stringify({...valid, changes: 'x'}), refs).result,
     ).toBeNull()
     expect(parseLlmResponse('no json here', refs).result).toBeNull()
   })
@@ -64,11 +85,58 @@ describe('parseLlmResponse', () => {
     const long = {
       ...valid,
       headline: 'h'.repeat(900),
-      diffSummary: Array.from({length: 20}, () => 's'),
+      changes: Array.from({length: 20}, () => ({
+        kind: 'fix',
+        breaking: false,
+        summary: 's',
+        refs: ['F1'],
+      })),
     }
     const {result} = parseLlmResponse(JSON.stringify(long), refs)
     expect(result?.headline).toHaveLength(500)
     expect(result?.headline.endsWith('…')).toBe(true)
-    expect(result?.diffSummary).toHaveLength(10)
+    expect(result?.changes).toHaveLength(12)
+  })
+
+  it('keeps changes only with evidence that can establish a change', () => {
+    const change = (refs: string[], extra = {}) => ({
+      kind: 'behavior',
+      breaking: false,
+      summary: 'x',
+      refs,
+      ...extra,
+    })
+    const {result, dropped, unsupported} = parseLlmResponse(
+      JSON.stringify({
+        ...valid,
+        changes: [
+          change(['F1', 'F999'], {breaking: true}),
+          change(['U1']),
+          change(['V1']),
+          change(['R2']),
+          change(['R1', 'U1']),
+          change(['nope']),
+        ],
+      }),
+      refs,
+    )
+    expect(result?.changes).toEqual([
+      {kind: 'behavior', breaking: true, summary: 'x', refs: ['F1']},
+      {kind: 'behavior', breaking: false, summary: 'x', refs: ['R1', 'U1']},
+    ])
+    expect(unsupported).toBe(4)
+    expect(dropped).toBe(3)
+  })
+
+  it('rejects unknown change kinds', () => {
+    expect(
+      parseLlmResponse(
+        JSON.stringify({
+          ...valid,
+          changes: [{kind: 'breaking', summary: 'x', refs: ['F1']}],
+        }),
+        refs,
+      ).result,
+    ).toBeNull()
   })
 })

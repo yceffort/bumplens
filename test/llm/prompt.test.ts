@@ -349,3 +349,153 @@ describe('buildPrompt', () => {
     expect(refs.has('I9')).toBe(false)
   })
 })
+
+describe('buildPrompt for what changed', () => {
+  const crowded = () =>
+    makeEvidence({
+      osv: {
+        status: 'ok',
+        fromOnly: [],
+        both: Array.from({length: 60}, (_, i) => ({
+          id: `GHSA-${i}`,
+          aliases: [],
+          url: `https://osv.dev/vulnerability/GHSA-${i}`,
+          summary: 's'.repeat(300),
+        })),
+        toOnly: [],
+        detailed: 10,
+      },
+      upstream: {
+        status: 'ok',
+        range: [
+          {
+            version: '1.1.0',
+            tag: 'v1.1.0',
+            url: 'https://x',
+            body: 'notes '.repeat(400),
+          },
+        ],
+        later: Array.from({length: 10}, (_, i) => ({
+          version: `1.${i + 2}.0`,
+          tag: `v1.${i + 2}.0`,
+          url: 'https://y',
+          body: 'later '.repeat(400),
+        })),
+        issues: Array.from({length: 10}, (_, i) => ({
+          number: i,
+          title: 't',
+          state: 'closed',
+          labels: [],
+          comments: 0,
+          url: 'https://z',
+          body: 'b'.repeat(500),
+        })),
+        issuesStatus: 'ok',
+      },
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p',
+            condition: 'import',
+            status: 'bundled',
+            unresolved: [],
+            changes: Array.from({length: 40}, (_, i) => ({
+              name: `e${i}`,
+              kind: 'changed' as const,
+              before: 'x'.repeat(500),
+              after: 'y'.repeat(500),
+            })),
+          },
+        ],
+      },
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          excerpt(
+            'lib/adapters/fetch.js',
+            `--- a/f\n+++ b/f\n${Array.from({length: 12}, (_, i) => `@@ -${i},1 +${i},1 @@\n-old ${'o'.repeat(600)}\n+new ${'n'.repeat(600)}`).join('\n')}\n`,
+            {hunks: 12, hunksShown: 12},
+          ),
+          excerpt(
+            'lib/core/AxiosError.js',
+            '--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n',
+          ),
+          excerpt('index.d.ts', '--- a/i\n+++ b/i\n@@ -1 +1 @@\n-x\n+y\n', {
+            category: 'types',
+          }),
+        ],
+      },
+      changelog: {
+        status: 'ok',
+        file: 'CHANGELOG.md',
+        versions: ['1.1.0'],
+        truncated: false,
+        entries: [
+          {version: '1.1.0', section: 'Bug Fixes', text: 'set Content-Type'},
+        ],
+      },
+      manifest: [
+        {
+          field: 'engines',
+          key: 'node',
+          kind: 'changed',
+          before: '>=14',
+          after: '>=18',
+        },
+      ],
+    })
+
+  it('keeps source excerpts when advisories, issues and API detail crowd the budget', () => {
+    const {user, refs, excerpts, excerptsCut} = buildPrompt(crowded(), 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {
+        id: string
+        path: string
+        truncated: boolean
+        hunks: number
+        hunksShown: number
+      }[]
+      changelog: {entries: {id: string}[]}
+      manifestChanges: {id: string}[]
+      releases: {inRange: {body: string}[]}
+    }
+    expect(data.diffExcerpts.map((x) => x.path)).toEqual([
+      'lib/adapters/fetch.js',
+      'lib/core/AxiosError.js',
+      'index.d.ts',
+    ])
+    expect(excerpts).toBe(3)
+    const fetch = data.diffExcerpts[0]!
+    expect(fetch.truncated).toBe(true)
+    expect(fetch.hunksShown).toBeLessThan(fetch.hunks)
+    expect(excerptsCut).toBe(1)
+    expect(refs.get(fetch.id)).toMatchObject({
+      kind: 'file',
+      label: `lib/adapters/fetch.js (${fetch.hunksShown}/12 hunks)`,
+    })
+    expect(refs.get(data.changelog.entries[0]!.id)?.kind).toBe('changelog')
+    expect(refs.get(data.manifestChanges[0]!.id)).toMatchObject({
+      kind: 'manifest',
+      short: 'engines.node',
+    })
+    expect(data.releases.inRange[0]!.body.length).toBeGreaterThan(1000)
+  })
+
+  it('marks later releases as outside the range and asks for changes, not a safety verdict first', () => {
+    const {system, refs} = buildPrompt(crowded(), 'en')
+    const kinds = [...refs.values()]
+      .filter((r) => r.label.startsWith('v1.'))
+      .map((r) => r.kind)
+    expect(kinds).toContain('release')
+    expect(kinds).toContain('release-later')
+    expect(system).toContain(
+      'what changed inside the package between the two versions',
+    )
+    expect(system).toContain('"changes"')
+    expect(system).not.toContain('diffSummary')
+  })
+})

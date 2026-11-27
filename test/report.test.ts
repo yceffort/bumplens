@@ -72,14 +72,16 @@ describe('renderMarkdown', () => {
     )
     expect([...order].sort((a, b) => a - b)).toEqual(order)
     expect(md).toContain(
-      '| `bad-one` | 1.0.0 → 1.1.0 | 직접, minor | 🔴 위험 |',
+      '| `bad-one` | 1.0.0 → 1.1.0 | 직접, minor | - | 🔴 위험 |',
     )
   })
 
   it('renders English labels', () => {
     const md = renderMarkdown(report([pkg('p', 'review')], {language: 'en'}))
     expect(md).toContain('## bumplens dependency change analysis')
-    expect(md).toContain('| Package | Version | Type | Verdict |')
+    expect(md).toContain(
+      '| Package | Version | Type | Main changes | Verdict |',
+    )
     expect(md).toContain('### Collected facts')
   })
 
@@ -104,7 +106,14 @@ describe('renderMarkdown', () => {
       llm: {
         verdict: 'review',
         headline: '<img src=x> ping @everyone',
-        diffSummary: ['changed'],
+        changes: [
+          {
+            kind: 'behavior',
+            breaking: false,
+            summary: 'changed, see I1',
+            refs: ['I1'],
+          },
+        ],
         knownIssues: [{ref: 'I1', note: 'see this'}],
         impact: [{ref: 'U1', note: 'may break'}],
         recommendation: 'test it, see I1 and I9',
@@ -160,7 +169,14 @@ describe('renderMarkdown', () => {
         verdict: 'review',
         headline:
           'see [check](https://evil.example/x) and https://evil.example/y',
-        diffSummary: ['![img](https://evil.example/i.png)'],
+        changes: [
+          {
+            kind: 'behavior',
+            breaking: false,
+            summary: '![img](https://evil.example/i.png)',
+            refs: ['R1'],
+          },
+        ],
         knownIssues: [],
         impact: [],
         recommendation: 'r',
@@ -200,7 +216,7 @@ describe('renderMarkdown', () => {
       llm: {
         verdict: 'review',
         headline: '\\[check\\](https\\://evil.example/x)',
-        diffSummary: [],
+        changes: [],
         knownIssues: [],
         impact: [],
         recommendation: 'r',
@@ -263,7 +279,7 @@ describe('renderMarkdown', () => {
       llm: {
         verdict: 'review',
         headline: 'h',
-        diffSummary: [],
+        changes: [],
         knownIssues: [],
         impact: [],
         recommendation: 'ends with a space ',
@@ -335,7 +351,7 @@ describe('summary box', () => {
       llm: {
         verdict: 'risky',
         headline: 'h',
-        diffSummary: [],
+        changes: [],
         knownIssues: [],
         impact: [],
         recommendation: 'r',
@@ -349,14 +365,13 @@ describe('summary box', () => {
       '| 🔴 위험 | LLM 판정, 결정론적 사유는 쓰는 `run` 선언 변경 |',
     )
     expect(md).toContain('LLM이 결정론적 하한보다 높게 판정했습니다.')
-    expect(md).toContain('**한 줄 요약**: h')
   })
 
   it('says when failed collection is what ruled out safe', () => {
     const llm = (verdict: 'safe' | 'review') => ({
       verdict,
       headline: 'h',
-      diffSummary: [],
+      changes: [],
       knownIssues: [],
       impact: [],
       recommendation: 'r',
@@ -607,7 +622,7 @@ describe('package details', () => {
       llm: {
         verdict: 'review',
         headline: 'h',
-        diffSummary: [],
+        changes: [],
         knownIssues: [],
         impact: [],
         recommendation: 'r',
@@ -618,7 +633,9 @@ describe('package details', () => {
       excerpt('b.js', 'y'.repeat(5)),
     ]
     const md = renderMarkdown(report([p]))
-    expect(md).toContain('diff 발췌 15자 (파일 2개, LLM에 1개 전달)')
+    expect(md).toContain(
+      'diff 발췌 15자 수집 (파일 2개), LLM에 diff 발췌 1개 전달',
+    )
     expect(md).toContain('LLM에는 1개 파일 전달 (프롬프트 예산)')
   })
 
@@ -1413,7 +1430,7 @@ describe('later version citations', () => {
       llm: {
         verdict: 'review',
         headline: 'h',
-        diffSummary: [],
+        changes: [],
         knownIssues: [{ref: 'L1', note: 'retarget per L1'}],
         impact: [],
         recommendation: 'r',
@@ -1461,5 +1478,249 @@ describe('import relation export choice', () => {
     expect(graph).toContain('["src/b.ts"]')
     expect(graph).toContain('["z (변경)"]:::changed')
     expect(md).toContain('export 9개 중 8개')
+  })
+})
+
+describe('what changed', () => {
+  const llm = (changes: LlmResultChanges) => ({
+    verdict: 'review' as const,
+    headline: 'FormData headers changed; data: URLs are size-checked',
+    changes,
+    knownIssues: [],
+    impact: [],
+    recommendation: 'r',
+  })
+  type LlmResultChanges = NonNullable<PackageReport['llm']>['changes']
+  const refs: PackageReport['refs'] = [
+    {
+      id: 'F1',
+      kind: 'file',
+      label: 'lib/adapters/fetch.js (3/9 hunks)',
+      short: 'lib/adapters/fetch.js',
+    },
+    {
+      id: 'A1',
+      kind: 'api',
+      label: 'axios: AxiosError changed',
+      short: 'AxiosError',
+      used: true,
+    },
+    {
+      id: 'C1',
+      kind: 'changelog',
+      label: 'CHANGELOG.md 1.12.0: x',
+      short: 'CHANGELOG.md 1.12.0',
+    },
+    {
+      id: 'R1',
+      kind: 'release',
+      label: 'v1.12.0',
+      short: 'v1.12.0',
+      url: 'https://github.com/axios/axios/releases/tag/v1.12.0',
+    },
+  ]
+
+  it('groups the LLM changes, breaking ones first, with their evidence', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm([
+        {
+          kind: 'behavior',
+          breaking: false,
+          summary: 'fetch sets Content-Type for FormData',
+          refs: ['F1', 'C1'],
+        },
+        {
+          kind: 'fix',
+          breaking: false,
+          summary: 'data: URLs are size-checked',
+          refs: ['C1', 'R1'],
+        },
+        {
+          kind: 'behavior',
+          breaking: true,
+          summary: 'AxiosError.cause is unknown',
+          refs: ['A1'],
+        },
+      ]),
+    })
+    const md = renderMarkdown(report([p]))
+    const section = md.slice(md.indexOf('### 무엇이 바뀌었나 (1.0.0 → 1.1.0)'))
+    expect(section).toContain(
+      '**한 줄 요약**: FormData headers changed; data: URLs are size-checked',
+    )
+    const order = [
+      '**⚠️ 깨질 수 있는 변경**',
+      '**동작 변경**',
+      '**버그 수정**',
+    ].map((t) => section.indexOf(t))
+    expect(order.every((i) => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(section).toContain(
+      '- AxiosError.cause is unknown _(동작 변경, 우리 코드가 쓰는 API)_ 근거: `axios: AxiosError changed`',
+    )
+    expect(section).toContain(
+      '- fetch sets Content-Type for FormData 근거: `lib/adapters/fetch.js (3/9 hunks)`, CHANGELOG.md 1.12.0',
+    )
+    expect(section).toContain(
+      '- data: URLs are size-checked _(릴리즈 노트 기준)_ 근거: CHANGELOG.md 1.12.0, [v1.12.0](https://github.com/axios/axios/releases/tag/v1.12.0)',
+    )
+    expect(section).toContain(
+      '<details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>',
+    )
+    expect(md).toContain(
+      '| `axios` | 1.0.0 → 1.1.0 | 직접, minor | FormData headers changed; data: URLs are size-checked | 🟡 검토 필요 |',
+    )
+  })
+
+  it('shows the collected sources when there is no LLM, and never reads an empty list as no change', () => {
+    const p = pkg('axios', 'safe')
+    const e = p.evidence
+    e.changelog = {
+      status: 'ok',
+      file: 'CHANGELOG.md',
+      versions: ['1.1.0'],
+      truncated: false,
+      entries: [
+        {
+          version: '1.1.0',
+          section: 'Bug Fixes',
+          text: 'fetch-adapter: set correct Content-Type for Node FormData (#6998)',
+        },
+      ],
+    }
+    e.upstream.range = [
+      {
+        version: '1.1.0',
+        tag: 'v1.1.0',
+        url: 'https://github.com/o/r/releases/tag/v1.1.0',
+        body: 'x',
+        truncated: true,
+      },
+    ]
+    e.files.files = [
+      {
+        path: 'lib/adapters/fetch.js',
+        category: 'code',
+        change: 'modified',
+        binary: false,
+        sizeBefore: 1,
+        sizeAfter: 1,
+        changedLines: 335,
+      },
+      {
+        path: 'lib/new.js',
+        category: 'code',
+        change: 'added',
+        binary: false,
+        sizeBefore: 0,
+        sizeAfter: 1,
+        changedLines: 74,
+      },
+      {
+        path: 'dist/axios.js',
+        category: 'bundle',
+        change: 'modified',
+        binary: false,
+        sizeBefore: 1,
+        sizeAfter: 1,
+        changedLines: 631,
+      },
+      {
+        path: 'README.md',
+        category: 'docs',
+        change: 'modified',
+        binary: false,
+        sizeBefore: 1,
+        sizeAfter: 1,
+        changedLines: 23,
+      },
+    ]
+    e.manifest = [
+      {
+        field: 'exports',
+        key: './dist/node/axios.cjs',
+        kind: 'added',
+        after: './dist/node/axios.cjs',
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      'LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.',
+    )
+    expect(md).toContain('- **`CHANGELOG.md`의 1.1.0 항목**')
+    expect(md).toContain(
+      '  - 1.1.0 Bug Fixes: fetch-adapter: set correct Content-Type for Node FormData (#6998)',
+    )
+    expect(md).toContain(
+      '[v1.1.0](https://github.com/o/r/releases/tag/v1.1.0) (본문 일부 잘림)',
+    )
+    expect(md).toContain('  - `lib/adapters/fetch.js` (수정, 335줄)')
+    expect(md.indexOf('lib/adapters/fetch.js')).toBeLessThan(
+      md.indexOf('lib/new.js'),
+    )
+    expect(md).toContain('- 그 밖에 바뀐 파일: 번들 1, 문서 1')
+    expect(md).toContain('`exports["./dist/node/axios.cjs"]`')
+    expect(md).toContain(
+      '| fetch-adapter: set correct Content-Type for Node FormData (#6998) |',
+    )
+
+    e.changelog = {
+      status: 'unparsed',
+      file: 'CHANGELOG.md',
+      versions: [],
+      entries: [],
+      truncated: false,
+    }
+    const unread = renderMarkdown(report([p]))
+    expect(unread).toContain(
+      '`CHANGELOG.md`가 있지만 범위 안 버전 절을 읽지 못했습니다. 변경이 없다는 뜻이 아닙니다.',
+    )
+    expect(unread).toContain('| 코드 2개 파일 변경 |')
+  })
+
+  it('says when the LLM gave no change that passed the evidence check', () => {
+    const md = renderMarkdown(report([pkg('p', 'review', {llm: llm([])})]))
+    expect(md).toContain('근거 검증을 통과한 항목이 없어')
+  })
+
+  it('names bundles when no other code changed', () => {
+    const p = pkg('p', 'safe')
+    p.evidence.files.files = [
+      {
+        path: 'dist/index.js',
+        category: 'bundle',
+        change: 'modified',
+        binary: false,
+        sizeBefore: 1,
+        sizeAfter: 1,
+        changedLines: 4,
+      },
+    ]
+    expect(renderMarkdown(report([p]))).toContain(
+      '- **바뀐 번들 파일 (번들 밖 코드 변경 없음)**',
+    )
+  })
+
+  it('keeps what changed in the compact form', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm(
+        Array.from({length: 8}, (_, i) => ({
+          kind: 'fix' as const,
+          breaking: false,
+          summary: `fix ${i}`,
+          refs: ['C1'],
+        })),
+      ),
+    })
+    p.evidence.warnings = Array.from({length: 10}, () => 'w'.repeat(500))
+    const md = renderMarkdown(report([p]), {budget: 4500})
+    expect(md.length).toBeLessThanOrEqual(4500)
+    expect(md).toContain('댓글 길이 예산 때문에')
+    expect(md).toContain('### 무엇이 바뀌었나')
+    expect(md).toContain('- fix 4')
+    expect(md).not.toContain('- fix 5')
+    expect(md).toContain('… +3')
   })
 })
