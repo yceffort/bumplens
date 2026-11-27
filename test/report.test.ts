@@ -2379,4 +2379,24 @@ describe('what changed', () => {
     )
     expect(renderMarkdown(heavy).length).toBeLessThanOrEqual(60_000)
   })
+
+  it('points to the full report when names inside a group are left out', () => {
+    const md = renderMarkdown(
+      report([pkg('axios', 'review')], {
+        listed: Array.from({length: 11}, (_, i) => ({
+          name: `new-${i}`,
+          to: '1.0.0',
+          kind: 'added' as const,
+          change: 'none' as const,
+          direct: true,
+          pairing: 'exact' as const,
+          importNames: [],
+          importers: ['.'],
+          dependents: [],
+        })),
+      }),
+    )
+    expect(md).toContain('- 새 직접 의존성: `new-0` 1.0.0')
+    expect(md).toContain('- 전체 목록: bumplens-report.json')
+  })
 })

@@ -65,20 +65,24 @@ export function score(result: LlmResult, expect: Expect): RunScore {
     checks: result.checks.length,
   }
   for (const spec of expect.changes) {
-    const i = changeText.findIndex((t) => pattern(spec.match).test(t))
-    const change = result.changes[i]
-    if (!change) {
+    // Every change that matches is judged: a wrong one after a right one still counts.
+    const matching = result.changes.filter((_, i) =>
+      pattern(spec.match).test(changeText[i] as string),
+    )
+    if (matching.length === 0) {
       out.missed.push(spec.id)
       continue
     }
     out.found.push(spec.id)
-    if (spec.applies && change.applies !== 'unknown') {
-      out.decided++
-      if (!spec.applies.includes(change.applies))
-        out.appliesWrong.push({id: spec.id, got: change.applies})
+    for (const change of matching) {
+      if (spec.applies && change.applies !== 'unknown') {
+        out.decided++
+        if (!spec.applies.includes(change.applies))
+          out.appliesWrong.push({id: spec.id, got: change.applies})
+      }
+      if (spec.breaking !== undefined && change.breaking !== spec.breaking)
+        out.breakingWrong.push({id: spec.id, got: change.breaking})
     }
-    if (spec.breaking !== undefined && change.breaking !== spec.breaking)
-      out.breakingWrong.push({id: spec.id, got: change.breaking})
   }
   for (const spec of expect.forbidden)
     if (changeText.some((t) => pattern(spec.match).test(t)))

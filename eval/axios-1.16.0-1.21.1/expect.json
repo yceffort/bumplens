@@ -11,7 +11,7 @@
     },
     {
       "id": "circular-params",
-      "match": "ERR_BAD_OPTION_VALUE|(circular|순환)[^\\n]{0,80}(params|form|폼|파라미터)|(params|form|폼|파라미터)[^\\n]{0,80}(circular|순환)",
+      "match": "(circular|순환)[^\\n]{0,80}(params|form|폼|파라미터)|(params|form|폼|파라미터)[^\\n]{0,80}(circular|순환)",
       "applies": [
         "no"
       ],

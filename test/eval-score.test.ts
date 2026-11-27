@@ -168,6 +168,70 @@ describe('eval case patterns', () => {
     expect(http2.found).toContain('http2-trailer')
     expect(http2.found).not.toContain('stream-trailer')
     expect(http2.appliesWrong).toEqual([])
+    // A process exit is not a stream ending.
+    const exit = score(
+      {
+        ...result,
+        changes: [
+          change(
+            'HTTP/2에서 스트림이 아닌 응답의 트레일러가 프로세스 종료를 유발하던 문제 수정',
+            'yes',
+          ),
+        ],
+      },
+      fastify,
+    )
+    expect(exit.found).not.toContain('stream-trailer')
+    expect(exit.appliesWrong).toEqual([])
+  })
+
+  it('tells the QUERY method from query data, and circular params from another error code', () => {
+    const fastify = read('fastify-5.12.4-5.12.8')
+    const data = score(
+      {
+        ...result,
+        changes: [
+          change('validation reads params, body, query, headers once', 'yes'),
+        ],
+      },
+      fastify,
+    )
+    expect(data.found).not.toContain('query-method')
+    const method = score(
+      {
+        ...result,
+        changes: [change('`QUERY` method: empty bodies allowed', 'no')],
+      },
+      fastify,
+    )
+    expect(method.found).toContain('query-method')
+    const axios = read('axios-1.16.0-1.21.1')
+    const proxy = score(
+      {
+        ...result,
+        changes: [
+          change('proxyEnv agents rejected with `ERR_BAD_OPTION_VALUE`', 'yes'),
+        ],
+      },
+      axios,
+    )
+    expect(proxy.found).not.toContain('circular-params')
+  })
+
+  it('judges every change that matches, not only the first', () => {
+    const fastify = read('fastify-5.12.4-5.12.8')
+    const scored = score(
+      {
+        ...result,
+        changes: [
+          change('`QUERY` method: empty bodies allowed', 'no'),
+          change('`QUERY` method requests: body parsing changed', 'yes', true),
+        ],
+      },
+      fastify,
+    )
+    expect(scored.found.filter((id) => id === 'query-method')).toHaveLength(1)
+    expect(scored.appliesWrong).toEqual([{id: 'query-method', got: 'yes'}])
   })
 
   it('scores the axios stack change, not a change only about cause being non-enumerable', () => {

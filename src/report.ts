@@ -1682,9 +1682,15 @@ function listedSection(
   if (listed.length === 0) return []
   const label = (b: Bump) =>
     `${code(b.name)} ${escapeText(b.to ?? b.from ?? '')}`
-  const names = (items: Bump[], cap = MAX_LIST) =>
-    items.slice(0, cap).map(label).join(', ') +
-    (items.length > cap ? m.more(items.length - cap) : '')
+  // Whether any names were left out inside a group: the full list is then in the report.
+  let cut = false
+  const names = (items: Bump[], cap = MAX_LIST, show = label) => {
+    if (items.length > cap) cut = true
+    return (
+      items.slice(0, cap).map(show).join(', ') +
+      (items.length > cap ? m.more(items.length - cap) : '')
+    )
+  }
   const lines: string[] = []
   const placed = new Set<Bump>()
   for (const p of packages) {
@@ -1751,12 +1757,13 @@ function listedSection(
   ]
   for (const [title, items, both] of groups) {
     if (items.length === 0) continue
+    // Bumps over the limit changed version: both sides say what was not analyzed.
     const shown = both
-      ? items
-          .slice(0, MAX_LIST)
-          .map((b) => `${code(b.name)} ${escapeText(versions(b))}`)
-          .join(', ') +
-        (items.length > MAX_LIST ? m.more(items.length - MAX_LIST) : '')
+      ? names(
+          items,
+          MAX_LIST,
+          (b) => `${code(b.name)} ${escapeText(versions(b))}`,
+        )
       : names(items)
     lines.push(`- ${title}: ${shown}`)
   }
@@ -1772,6 +1779,7 @@ function listedSection(
     shown.push(
       `- ${m.listedMore(lines.length - shown.length, escapeText(reportPath))}`,
     )
+  else if (cut) shown.push(`- ${m.listedFull(escapeText(reportPath))}`)
   return [m.listedTitle(listed.length), '', ...shown]
 }
 
