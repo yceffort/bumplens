@@ -18,8 +18,17 @@ const {values} = parseArgs({
     case: {type: 'string'},
     language: {type: 'string', default: 'en'},
     out: {type: 'string'},
+    // Score the answers an earlier --out saved again, without the LLM: for a changed expectation.
+    from: {type: 'string'},
   },
 })
+type Saved = Record<
+  string,
+  {runs: RunScore[]; failed: number; answers: LlmResult[]}
+>
+const saved = values.from
+  ? (JSON.parse(readFileSync(values.from, 'utf8')) as Saved)
+  : undefined
 const runs = Number(values.runs)
 const language = parseLanguage(values.language as string)
 const env = process.env
@@ -29,7 +38,7 @@ const provider = selectProvider({
   ...(env.BUMPLENS_LLM_MODEL ? {model: env.BUMPLENS_LLM_MODEL} : {}),
   ...(env.BUMPLENS_LLM_API_KEY ? {apiKey: env.BUMPLENS_LLM_API_KEY} : {}),
 })
-if (!provider) {
+if (!provider && !saved) {
   console.error(
     'Set BUMPLENS_LLM_COMMAND, or BUMPLENS_LLM_BASE_URL and BUMPLENS_LLM_MODEL.',
   )
@@ -42,10 +51,7 @@ const cases = readdirSync(root).filter(
     existsSync(join(root, name, 'expect.json')) &&
     (!values.case || name === values.case),
 )
-const report: Record<
-  string,
-  {runs: RunScore[]; failed: number; answers: LlmResult[]}
-> = {}
+const report: Saved = {}
 const sections: string[] = []
 const errors: string[] = []
 for (const name of cases) {
@@ -55,30 +61,40 @@ for (const name of cases) {
   const expect = JSON.parse(
     readFileSync(join(root, name, 'expect.json'), 'utf8'),
   ) as Expect
-  const {system, user, refs, usageComplete} = buildPrompt(evidence, language)
-  // A call that fails is reported with its reason, never scored as a bad answer.
-  const answers = await Promise.all(
-    Array.from({length: runs}, () =>
-      provider.complete(system, user).catch((error: unknown) => {
-        errors.push(
-          `${name}: ${error instanceof Error ? error.message : String(error)}`,
-        )
-        return ''
-      }),
-    ),
-  )
   const scored: RunScore[] = []
   const kept: LlmResult[] = []
   let failed = 0
-  for (const text of answers) {
-    const {result} = parseLlmResponse(text, refs, {
-      usageComplete,
-      evidence: user,
-    })
-    if (result) {
+  const earlier = saved?.[name]
+  if (saved) {
+    if (!earlier) continue
+    for (const result of earlier.answers) {
       scored.push(score(result, expect))
       kept.push(result)
-    } else failed++
+    }
+    failed = earlier.failed
+  } else if (provider) {
+    const {system, user, refs, usageComplete} = buildPrompt(evidence, language)
+    // A call that fails is reported with its reason, never scored as a bad answer.
+    const answers = await Promise.all(
+      Array.from({length: runs}, () =>
+        provider.complete(system, user).catch((error: unknown) => {
+          errors.push(
+            `${name}: ${error instanceof Error ? error.message : String(error)}`,
+          )
+          return ''
+        }),
+      ),
+    )
+    for (const text of answers) {
+      const {result} = parseLlmResponse(text, refs, {
+        usageComplete,
+        evidence: user,
+      })
+      if (result) {
+        scored.push(score(result, expect))
+        kept.push(result)
+      } else failed++
+    }
   }
   // The answers go into --out, so a flagged item can be read: a model error or a loose pattern.
   report[name] = {runs: scored, failed, answers: kept}
@@ -86,7 +102,7 @@ for (const name of cases) {
 }
 console.log(
   [
-    `## bumplens eval (${provider.label}, ${language}, ${runs} runs)`,
+    `## bumplens eval (${saved ? `answers from ${values.from}` : `${provider?.label}, ${language}, ${runs} runs`})`,
     '',
     ...sections,
   ].join('\n\n'),
