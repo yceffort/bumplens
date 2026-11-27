@@ -1788,4 +1788,16 @@ describe('what changed', () => {
     }
     expect(found).toBe(true)
   })
+
+  it('ends the folded change sources with a blank line so the area table renders', () => {
+    const p = pkg('axios', 'review', {
+      refs,
+      llm: llm([{kind: 'fix', breaking: false, summary: 's', refs: ['C1']}]),
+    })
+    expect(renderMarkdown(report([p]))).toContain(
+      '</details>\n\n| 축 | 판정 근거 | 수집한 범위 |',
+    )
+    const plain = renderMarkdown(report([pkg('p', 'safe')]))
+    expect(plain).toMatch(/\n\n\| 축 \| 판정 근거 \| 수집한 범위 \|/)
+  })
 })

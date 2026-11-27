@@ -36,10 +36,30 @@ const NOISE = /contributors|thanks|acknowledg/i
 /** A version at the start of a heading: `[1.2.0](...)`, `v1.2.0 - date`, `1.2.0 / date`, `Version 1.2.0`. */
 function versionOf(heading: string): string | null {
   const match =
-    /^(?:version\s+)?\[?v?(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\]?(?=$|[\s(/:[\]-])/i.exec(
+    /^(?:version\s+)?\[?v?(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?)\]?(?=$|[\s(/:[\]-])/i.exec(
       heading.trim(),
     )
   return match && semver.valid(match[1]) ? (match[1] as string) : null
+}
+
+/**
+ * The changelog at the package root, else the shallowest one in a subfolder (`docs/CHANGELOG.md`):
+ * the file categorizer treats both as changelogs, so both must be read.
+ */
+function findChangelog(dir: string): string | undefined {
+  const root = readdirSync(dir).find((entry) => FILE.test(entry))
+  if (root) return root
+  const queue: [string, number][] = [['', 0]]
+  while (queue.length > 0) {
+    const [rel, depth] = queue.shift() as [string, number]
+    for (const entry of readdirSync(join(dir, rel), {withFileTypes: true})) {
+      const path = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isFile() && depth > 0 && FILE.test(entry.name)) return path
+      if (entry.isDirectory() && depth < 2 && entry.name !== 'node_modules')
+        queue.push([path, depth + 1])
+    }
+  }
+  return undefined
 }
 
 /** Plain text of a list item: link targets, commit hashes and emphasis markers removed. */
@@ -71,7 +91,7 @@ export function readChangelog(
   from: string,
   to: string,
 ): ChangelogRange {
-  const name = readdirSync(dir).find((entry) => FILE.test(entry))
+  const name = findChangelog(dir)
   if (!name)
     return {status: 'none', versions: [], entries: [], truncated: false}
   const path = join(dir, name)

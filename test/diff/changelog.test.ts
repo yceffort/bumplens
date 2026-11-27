@@ -158,4 +158,23 @@ describe('readChangelog', () => {
       },
     ])
   })
+
+  it('treats versions with build metadata as headings and finds a changelog in a subfolder', () => {
+    const text = [
+      '## 1.2.0',
+      '- in range',
+      '## 1.0.0+build.1',
+      '- out of range',
+    ].join('\n')
+    const range = readChangelog(dir({'CHANGELOG.md': text}), '1.1.0', '1.2.0')
+    expect(range.entries.map((e) => e.text)).toEqual(['in range'])
+    const root = mkdtempSync(join(tmpdir(), 'bumplens-changelog-'))
+    mkdirSync(join(root, 'docs'))
+    writeFileSync(join(root, 'docs', 'CHANGELOG.md'), '## 1.2.0\n- nested\n')
+    expect(readChangelog(root, '1.1.0', '1.2.0')).toMatchObject({
+      status: 'ok',
+      file: 'docs/CHANGELOG.md',
+      entries: [{version: '1.2.0', text: 'nested'}],
+    })
+  })
 })

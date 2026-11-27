@@ -1318,6 +1318,8 @@ function details(
   const lines = [
     `<details><summary><b>${html(p.bump.name)}</b> ${html(versions(p.bump))}: ${m.verdict[p.verdict]}${lead ? `, ${summaryHtml(leadText(lead, m, true))}` : ''}</summary>`,
     ...changesSection(p, m, opts.compact, opts.tight),
+    // A blank line ends the HTML block of the folded sources, so the table renders as a table.
+    '',
     ...axes(p, m),
     '',
     `### ${m.checks}`,

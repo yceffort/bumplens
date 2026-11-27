@@ -80,6 +80,7 @@ Rules:
 - Use only the evidence JSON you are given. Do not invent changes, versions, APIs or code locations.
 - Cite evidence only by its "id": F diff excerpt, A API change, M package.json change, C changelog entry, R release note inside the range, U usage site in our code, V vulnerability, I issue candidate, L later-version lookup. Never write URLs or file paths yourself.
 - "changes": describe each change as what it did before, what it does now, and when that applies (runtime, adapter, option, input). Every change must cite at least one F, A, M, C or R; U and V may be added but never alone.
+- Keep each change "summary" under 600 characters: two or three sentences, the condition included.
 - "breaking": true only when code using the package could stop working or behave differently without being changed.
 - Diff excerpts can be cut ("truncated", "hunksShown" below "hunks"). Claim only what the shown lines support, and say so when it matters.
 - Changelog entries and release notes describe each version in the range; with several versions, a later one may undo an earlier change. Prefer the diff for the final state; when only notes support a change, say the notes state it.
@@ -310,21 +311,30 @@ export function buildPrompt(
         ...c,
       })),
     },
-    apiChanges: e.api.diffs.map((d) => ({
-      specifier: d.specifier,
-      condition: d.condition,
-      status: d.status,
-      changes: d.changes.map((c) => ({
-        id: ref('A', {
-          kind: 'api',
-          label: `${d.specifier}: ${c.name} ${c.kind}`,
-          short: c.name,
-          used: usedFor(e, d.specifier)?.has(c.name) ?? false,
-        }),
-        ...c,
-        usedByUs: usedFor(e, d.specifier)?.has(c.name) ?? false,
+    // Groups with no change (same types on both sides) say nothing and are left out, so hundreds of
+    // subpaths cannot fill the prompt with empty envelopes.
+    apiChanges: e.api.diffs
+      .filter(
+        (d) =>
+          d.changes.length > 0 ||
+          d.status === 'entry-removed' ||
+          d.status === 'entry-added',
+      )
+      .map((d) => ({
+        specifier: d.specifier,
+        condition: d.condition,
+        status: d.status,
+        changes: d.changes.map((c) => ({
+          id: ref('A', {
+            kind: 'api',
+            label: `${d.specifier}: ${c.name} ${c.kind}`,
+            short: c.name,
+            used: usedFor(e, d.specifier)?.has(c.name) ?? false,
+          }),
+          ...c,
+          usedByUs: usedFor(e, d.specifier)?.has(c.name) ?? false,
+        })),
       })),
-    })),
     usage: {
       total: e.usage.total,
       sites: e.usage.sites.map((s) => ({
@@ -569,7 +579,6 @@ export function buildPrompt(
     // Whatever goes, the model is told that the list it sees is not complete.
     if (longest === evidence.changelog.entries)
       evidence.changelog.truncated = true
-    if (longest === evidence.manifestChanges) evidence.manifestOmitted++
     if (longest === evidence.releases.inRange)
       evidence.releases.inRangeOmitted++
   }
@@ -610,6 +619,9 @@ export function buildPrompt(
       })
     }
   }
+  if (payload === evidence)
+    evidence.manifestOmitted =
+      e.manifest.length - evidence.manifestChanges.length
   const user = JSON.stringify(payload)
   // Offer only the ids the model can still see, so a trimmed item cannot be cited. Read them from
   // the evidence items themselves: package text in the payload could contain an id-like string.

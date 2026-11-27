@@ -275,7 +275,8 @@ export async function diffFiles(
   let used = 0
   for (const change of candidates) {
     const room = Math.min(FIRST_CAP, opts.budgetChars - used)
-    if (room < 200) {
+    // Room for the header and some of a hunk, or the file is listed as left out.
+    if (room < header(change.path).length + 120) {
       omitted.push(change.path)
       continue
     }

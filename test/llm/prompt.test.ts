@@ -607,4 +607,33 @@ describe('buildPrompt for what changed', () => {
     expect(end).toBeGreaterThan(1)
     expect(end).toBeLessThan(600)
   })
+
+  it('counts every manifest change it leaves out and drops empty API groups', () => {
+    const e = crowded()
+    e.manifest = Array.from({length: 60}, (_, i) => ({
+      field: 'dependencies',
+      key: `dep-${i}`,
+      kind: 'changed' as const,
+      before: '1',
+      after: '2',
+    }))
+    e.api.diffs.push(
+      ...Array.from({length: 2000}, (_, i) => ({
+        specifier: `p/sub/${i}`,
+        condition: 'import' as const,
+        status: 'bundled' as const,
+        unresolved: [],
+        changes: [],
+      })),
+    )
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      manifestChanges: unknown[]
+      manifestOmitted: number
+      apiChanges: unknown[]
+      diffExcerpts: unknown[]
+    }
+    expect(data.manifestOmitted).toBe(60 - data.manifestChanges.length)
+    expect(data.apiChanges).toHaveLength(1)
+    expect(data.diffExcerpts).toHaveLength(3)
+  })
 })

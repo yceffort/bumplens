@@ -21,6 +21,8 @@ export interface LlmResult {
 }
 
 const MAX_TEXT = 500
+/** Change summaries carry before, after and when; the prompt asks for at most 600 characters. */
+const MAX_SUMMARY = 900
 const MAX_ITEMS = 10
 const MAX_CHANGES = 12
 const CHANGE_REFS = new Set<EvidenceRef['kind']>([
@@ -103,7 +105,10 @@ function changesOf(
       out.push({
         kind: kind as ChangeKind,
         breaking: breaking === true,
-        summary: clip(summary.trim()),
+        summary:
+          summary.trim().length > MAX_SUMMARY
+            ? `${summary.trim().slice(0, MAX_SUMMARY - 1)}…`
+            : summary.trim(),
         refs: [...new Set(known)],
       })
   }

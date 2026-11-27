@@ -222,4 +222,14 @@ describe('excerpt selection', () => {
     expect(one.patch.endsWith('… (hunk cut)\n')).toBe(true)
     expect(one.patch.length).toBeLessThanOrEqual(8_000)
   })
+
+  it('leaves out a file whose header alone would not fit', async () => {
+    const long = `${'deep/'.repeat(24)}file.js`
+    const diff = await diffFiles(tree({[long]: 'a\n'}), tree({[long]: 'b\n'}), {
+      budgetChars: 200,
+      hints: [],
+    })
+    expect(diff.excerpts).toEqual([])
+    expect(diff.omitted).toEqual([long])
+  })
 })
