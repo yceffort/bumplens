@@ -44,7 +44,11 @@ export interface Messages {
   noChanges: string
   headers: [string, string, string, string, string, string, string]
   evidenceOk: string
-  whatChanged: (name: string, versions: string) => string
+  changesTitle: string
+  decision: string
+  rulesStricter: (llm: string) => string
+  beforeMerge: string
+  noInterpretation: string
   changeDetails: (versions: string) => string
   changeKind: Record<ChangeKind, string>
   breakingTitle: string
@@ -52,6 +56,7 @@ export interface Messages {
   appliesYes: (where: string) => string
   appliesNo: string
   notesOnly: string
+  unseenNames: (names: string) => string
   evidence: string
   noLlmChanges: string
   llmChangesFailed: string
@@ -231,7 +236,12 @@ const ko: Messages = {
   noChanges: '의존성 버전 변경이 없습니다.',
   headers: ['패키지', '버전', '구분', '주요 변경', '판정', '사유', '근거 수집'],
   evidenceOk: '모두 수집됨',
-  whatChanged: (name, versions) => `${name} ${versions}: 무엇이 바뀌었나`,
+  changesTitle: '무엇이 바뀌었나',
+  decision: '판단',
+  rulesStricter: (llm) =>
+    `LLM의 판정(${llm})보다 규칙의 판정이 높습니다. 병합 전에 이 사유부터 확인하십시오.`,
+  beforeMerge: '올리기 전에 확인할 것',
+  noInterpretation: '위의 판단과 확인할 것 외에 LLM이 덧붙인 해석은 없습니다.',
   changeDetails: (versions) => `변경 상세 (${versions})`,
   changeKind: {
     behavior: '동작 변경',
@@ -244,6 +254,7 @@ const ko: Messages = {
   appliesYes: (where) => `우리 코드 해당${where ? `: ${where}` : ''}`,
   appliesNo: '보이는 사용처에는 해당 없음',
   notesOnly: '릴리즈 노트 기준',
+  unseenNames: (names) => `근거에서 찾지 못한 이름: ${names}`,
   evidence: '근거',
   noLlmChanges:
     'LLM 변경 요약 중 근거 검증을 통과한 항목이 없어, 수집한 변경 근거를 그대로 보여 줍니다. 변경이 없다는 뜻이 아닙니다.',
@@ -386,7 +397,7 @@ const ko: Messages = {
   relationKind: {removed: '제거', changed: '변경', via: '참조 타입 변경'},
   diagramCap: (files, exports, links) =>
     `그림에는 파일 ${files.total}개 중 ${files.shown}개, export ${exports.total}개 중 ${exports.shown}개, 연결 ${links.total}개 중 ${links.shown}개만 그렸습니다. 아래 목록이 파일마다 더 많이 보여 줍니다.`,
-  checks: '확인할 것',
+  checks: '규칙으로 찾은 확인 항목',
   noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
   checkRemoved: (name, conditions, before, where) =>
@@ -522,7 +533,13 @@ const en: Messages = {
     'Evidence',
   ],
   evidenceOk: 'all collected',
-  whatChanged: (name, versions) => `${name} ${versions}: what changed`,
+  changesTitle: 'What changed',
+  decision: 'Verdict',
+  rulesStricter: (llm) =>
+    `The rules set a stricter verdict than the LLM (${llm}): check this reason before merging.`,
+  beforeMerge: 'Before merging, check',
+  noInterpretation:
+    'The LLM added nothing beyond the verdict and the checks above.',
   changeDetails: (versions) => `Changes in detail (${versions})`,
   changeKind: {
     behavior: 'behavior change',
@@ -535,6 +552,7 @@ const en: Messages = {
   appliesYes: (where) => `applies to our code${where ? `: ${where}` : ''}`,
   appliesNo: 'not in the usage shown',
   notesOnly: 'per the release notes',
+  unseenNames: (names) => `names not in the evidence: ${names}`,
   evidence: 'Evidence',
   noLlmChanges:
     'No change in the LLM summary passed the evidence check, so the collected change evidence is shown as is. This does not mean nothing changed.',
@@ -697,7 +715,7 @@ const en: Messages = {
   },
   diagramCap: (files, exports, links) =>
     `The diagram shows ${files.shown} of ${files.total} files, ${exports.shown} of ${exports.total} exports and ${links.shown} of ${links.total} links; the list below shows more per file.`,
-  checks: 'What to check',
+  checks: 'What the rules flag',
   noChecks: 'The deterministic rules found nothing to check.',
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
   checkRemoved: (name, conditions, before, where) =>

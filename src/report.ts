@@ -849,6 +849,39 @@ function usedChanges(p: PackageReport): UsedChange[] {
 }
 
 /** Deterministic follow-ups: each floor reason turned into what to look at, with links to our code. */
+/** Vulnerabilities the new version brings in. */
+function introduced(p: PackageReport, m: Messages): string[] {
+  const list = p.evidence.osv.toOnly
+  return [
+    ...list
+      .slice(0, MAX_LIST)
+      .map((v) =>
+        m.checkIntroduced(
+          `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}${v.summary ? `: ${escapeText(clip(v.summary, MAX_ENTRY))}` : ''}`,
+        ),
+      ),
+    ...(list.length > MAX_LIST ? [`… +${list.length - MAX_LIST}`] : []),
+  ]
+}
+
+/**
+ * What the rules find that weighs on merging whatever the LLM says: new vulnerabilities, a
+ * deprecated version, sources that failed.
+ */
+function alerts(p: PackageReport, m: Messages): string[] {
+  return [
+    ...introduced(p, m),
+    ...(p.evidence.registry.deprecated
+      ? [
+          m.checkDeprecated(
+            escapeText(clip(p.evidence.registry.deprecated, MAX_ENTRY)),
+          ),
+        ]
+      : []),
+    ...p.safeBlocked.map((source) => m.checkBlocked(m.sources[source])),
+  ]
+}
+
 function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   const e = p.evidence
   const api: string[] = []
@@ -900,15 +933,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       )
     }
   }
-  for (const v of e.osv.toOnly.slice(0, MAX_LIST)) {
-    out.push(
-      m.checkIntroduced(
-        `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}${v.summary ? `: ${escapeText(clip(v.summary, MAX_ENTRY))}` : ''}`,
-      ),
-    )
-  }
-  if (e.osv.toOnly.length > MAX_LIST)
-    out.push(`… +${e.osv.toOnly.length - MAX_LIST}`)
+  out.push(...introduced(p, m))
 
   if (e.osv.both.length > 0)
     out.push(m.checkRemaining(e.osv.both.length, breakdown(e.osv.both, m)))
@@ -1092,13 +1117,8 @@ function interpretation(p: PackageReport, m: Messages): string[] {
       ...p.llm.impact.map((k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs)}`),
     )
   }
-  out.push(
-    ...(out.length > 0 ? [''] : []),
-    `#### ${m.recommendation}`,
-    '',
-    prose(p.llm.recommendation, p.refs),
-  )
-  return out
+  // The recommendation is the verdict line above the change list.
+  return out.length > 0 ? out : [m.noInterpretation]
 }
 
 const MAX_CHANGES_COMPACT = 5
@@ -1245,6 +1265,30 @@ function appliesTag(
   return m.appliesYes(site ? code(site.location ?? site.short) : '')
 }
 
+/**
+ * What backs a change and, in the details, the names it uses that the evidence lacks: a warning to
+ * check there, kept out of the open list people decide from.
+ */
+function evidenceTags(
+  c: ChangeItem,
+  refs: Map<string, EvidenceRef>,
+  m: Messages,
+  names: boolean,
+): string[] {
+  const backing = c.refs
+    .map((id) => refs.get(id))
+    .filter((r) => r !== undefined && CHANGE_EVIDENCE_KINDS.has(r.kind))
+  const notesOnly =
+    backing.length > 0 &&
+    backing.every((r) => r?.kind === 'changelog' || r?.kind === 'release')
+  return [
+    ...(notesOnly ? [m.notesOnly] : []),
+    ...(names && c.unseen?.length
+      ? [m.unseenNames(c.unseen.map(code).join(', '))]
+      : []),
+  ]
+}
+
 /** "What changed", first in every package's details, compact form included. */
 function changesSection(
   p: PackageReport,
@@ -1263,15 +1307,12 @@ function changesSection(
       .map((id) => refs.get(id))
       .filter((r) => r !== undefined)
     const ours = cited.some((r) => r.kind === 'api' && r.used)
-    const notesOnly = cited
-      .filter((r) => CHANGE_EVIDENCE_KINDS.has(r.kind))
-      .every((r) => r.kind === 'changelog' || r.kind === 'release')
     const applies = appliesTag(c, refs, m)
     const tags = [
       ...(c.breaking ? [m.changeKind[c.kind]] : []),
       ...(ours ? [m.ourApi] : []),
       ...(applies ? [applies] : []),
-      ...(notesOnly ? [m.notesOnly] : []),
+      ...evidenceTags(c, refs, m, true),
     ]
     // The same export changed under import and require reads the same; cite it once.
     const shown = [...new Set(cited.map((r) => citeRef(r, m)))].slice(
@@ -1345,10 +1386,7 @@ function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
  * without opening anything. Without LLM changes, the changelog entries in the range.
  */
 function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
-  const head = [
-    `### ${m.whatChanged(code(p.bump.name), escapeText(versions(p.bump)))}`,
-    '',
-  ]
+  const head = [`#### ${m.changesTitle}`, '']
   const limit = tight ? MAX_CHANGES_COMPACT : Number.POSITIVE_INFINITY
   const changes = p.llm?.changes ?? []
   if (changes.length === 0) {
@@ -1393,6 +1431,7 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
       const tags = [
         ...(ours && c.applies !== 'yes' ? [m.ourApi] : []),
         ...(applies ? [applies] : []),
+        ...evidenceTags(c, refs, m, false),
       ]
       out.push(
         `  - ${prose(c.title, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}`,
@@ -1414,15 +1453,78 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
 }
 
 /** A package in the comment: its open change list, then its folded details. */
+/**
+ * Whether it can merge: the verdict with the LLM's condition for merging. When the rules set a
+ * stricter verdict than the LLM's, their reason stands instead, since the LLM's advice to merge
+ * would contradict it; without an LLM, the rules' reason is all there is.
+ */
+function decision(p: PackageReport, m: Messages): string {
+  const lead = leadOf(p)
+  const head = `**${m.decision}**: ${m.verdict[p.verdict]}`
+  const rules = lead ? `, ${leadText(lead, m, false)}` : ''
+  if (!p.llm) return `${head}${rules}.`
+  if (p.llm.verdict !== p.verdict)
+    return `${head}${rules}. ${m.rulesStricter(m.verdict[p.llm.verdict])}`
+  const advice = p.llm.recommendation.trim()
+  return `${head}.${advice ? ` ${prose(advice, p.refs)}` : ''}`
+}
+
+const MAX_CHECKS_TIGHT = 3
+
+/** What to look at before merging: the LLM's checks and the rules' alerts, else the rules' checks. */
+function mergeChecks(
+  p: PackageReport,
+  m: Messages,
+  tight: boolean,
+  codeUrl?: string,
+): {lines: string[]; rules: boolean} {
+  const given = p.llm?.checks ?? []
+  if (given.length === 0) return {lines: checks(p, m, codeUrl), rules: true}
+  const refs = new Map(p.refs.map((r) => [r.id, r]))
+  const lines = given
+    .slice(0, tight ? MAX_CHECKS_TIGHT : undefined)
+    .map((c, i) => {
+      const cited = [
+        ...new Set(
+          c.refs
+            .map((id) => refs.get(id))
+            .filter((r) => r !== undefined)
+            .map((r) => citeRef(r, m)),
+        ),
+      ]
+      const basis =
+        cited.length > 0 ? ` ${m.evidence}: ${cited.join(', ')}` : ''
+      return `${i + 1}. **${prose(c.title, p.refs)}**: ${prose(c.detail, p.refs)}${basis}`
+    })
+  if (tight && given.length > MAX_CHECKS_TIGHT)
+    lines.push(`${MAX_CHECKS_TIGHT + 1}. … +${given.length - MAX_CHECKS_TIGHT}`)
+  const more = alerts(p, m)
+  return {
+    lines:
+      more.length > 0 ? [...lines, '', ...more.map((l) => `- ${l}`)] : lines,
+    rules: false,
+  }
+}
+
 function packageBlock(
   p: PackageReport,
   m: Messages,
   opts: Parameters<typeof details>[2],
 ): string {
+  const tight = opts.tight ?? false
+  const {lines, rules} = mergeChecks(p, m, tight, opts.codeUrl)
   return [
-    ...openChanges(p, m, opts.tight ?? false),
+    `### ${code(p.bump.name)} ${escapeText(versions(p.bump))}`,
     '',
-    details(p, m, opts),
+    decision(p, m),
+    '',
+    `#### ${m.beforeMerge}`,
+    '',
+    ...lines,
+    '',
+    ...openChanges(p, m, tight),
+    '',
+    details(p, m, {...opts, rulesShown: rules}),
   ].join('\n')
 }
 
@@ -1435,6 +1537,8 @@ function details(
     codeUrl?: string
     reportPath: string
     diagrams: boolean
+    /** The rules' checks are already shown open, as what to check before merging. */
+    rulesShown?: boolean
   },
 ): string {
   const lead = leadOf(p)
@@ -1444,10 +1548,9 @@ function details(
     // A blank line ends the HTML block of the folded sources, so the table renders as a table.
     '',
     ...axes(p, m),
-    '',
-    `### ${m.checks}`,
-    '',
-    ...checks(p, m, opts.codeUrl),
+    ...(opts.rulesShown
+      ? []
+      : ['', `### ${m.checks}`, '', ...checks(p, m, opts.codeUrl)]),
   ]
   if (opts.compact) {
     lines.push('', m.compactNote(opts.reportPath), '', '</details>')

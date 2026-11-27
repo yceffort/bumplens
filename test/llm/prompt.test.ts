@@ -885,4 +885,55 @@ describe('buildPrompt for what changed', () => {
     expect(data.usage.complete).toBe(false)
     expect(cut.usageComplete).toBe(false)
   })
+
+  it('keeps the declarations of the API our code uses while diff excerpts and notes can still give room', () => {
+    const e = makeEvidence({
+      usage: evidence.usage,
+      api: {
+        status: 'ok',
+        diffs: [
+          {
+            specifier: 'p',
+            condition: 'both',
+            status: 'bundled',
+            unresolved: [],
+            changes: [
+              {
+                name: 'run',
+                kind: 'changed',
+                before: `export declare function run(${'a'.repeat(400)}): void`,
+                after: `export declare function run(${'b'.repeat(400)}): void`,
+              },
+            ],
+          },
+        ],
+      },
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: Array.from({length: 40}, (_, f) =>
+          excerpt(
+            `lib/f${f}.js`,
+            `--- a/lib/f${f}.js\n+++ b/lib/f${f}.js\n@@ -1,2 +1,2 @@\n-${'o'.repeat(600)}\n+${'n'.repeat(600)}\n`,
+          ),
+        ),
+      },
+    })
+    e.upstream.range = Array.from({length: 16}, (_, i) => ({
+      version: `1.0.${i + 1}`,
+      tag: `v1.0.${i + 1}`,
+      url: 'https://x',
+      body: 'n'.repeat(8_000),
+    }))
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const run = (
+      JSON.parse(user) as {
+        apiChanges: {changes: {before?: string; after?: string}[]}[]
+      }
+    ).apiChanges[0]?.changes[0]
+    expect(run?.before).toMatch(/^export declare function run\(a+/)
+    expect(run?.after).toMatch(/^export declare function run\(b+/)
+  })
 })

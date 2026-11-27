@@ -89,13 +89,13 @@ async function analyzePackage(
       let parsed = parseLlmResponse(
         await opts.provider.complete(system, user),
         refs,
-        {usageComplete},
+        {usageComplete, evidence: user},
       )
       if (!parsed.result)
         parsed = parseLlmResponse(
           await opts.provider.complete(system, user + RETRY_HINT),
           refs,
-          {usageComplete},
+          {usageComplete, evidence: user},
         )
       if (parsed.result) llm = parsed.result
       else llmError = 'LLM response was not valid JSON for the expected schema'

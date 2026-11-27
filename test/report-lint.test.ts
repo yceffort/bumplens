@@ -78,6 +78,7 @@ function rich(): Report {
       changes: [],
       knownIssues: [{ref: 'I1', note: 'n'}],
       impact: [],
+      checks: [],
       recommendation: 'r',
     },
     promptExcerpts: 0,
@@ -101,6 +102,15 @@ function withChanges(): Report {
   pkg.llm = {
     ...(pkg.llm as NonNullable<typeof pkg.llm>),
     headline: 'params encode `[` and `]`, data: URLs are size-checked',
+    checks: [
+      {
+        title: 'Check `AxiosError.cause` reads',
+        detail: 'where, what breaks, how to confirm',
+        refs: ['I1'],
+      },
+      {title: 'Run `tsc`', detail: 'types changed', refs: ['I1']},
+    ],
+    recommendation: 'Merge once `tsc` passes.',
     changes: [
       {
         kind: 'behavior',
@@ -109,6 +119,7 @@ function withChanges(): Report {
         title: '`AxiosError.cause`: `unknown`',
         summary: 'before, after',
         refs: ['I1'],
+        unseen: ['inventedApi'],
       },
       {
         kind: 'fix',
@@ -128,6 +139,15 @@ function withChanges(): Report {
       },
     ],
   }
+  // A new vulnerability follows the LLM checks as a list of its own.
+  pkg.evidence.osv.toOnly = [
+    {
+      id: 'GHSA-2',
+      aliases: [],
+      url: 'https://osv.dev/vulnerability/GHSA-2',
+      summary: 'n',
+    },
+  ]
   return report
 }
 

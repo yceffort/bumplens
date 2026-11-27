@@ -29,7 +29,10 @@ export interface UsageCall {
   line: number
   /** The call as written, whitespace collapsed, at most `CALL_TEXT` characters. */
   text: string
-  /** Keys of object literal arguments (`{logger, http2}`), at most `MAX_OPTIONS`. */
+  /**
+   * Key paths of object literal arguments (`logger`, `schema.headers`), level by level down to
+   * `MAX_OPTION_DEPTH`, at most `MAX_OPTIONS`.
+   */
   options: string[]
 }
 
@@ -49,6 +52,7 @@ export const MAX_SITES = 30
 const MAX_CALLS = 30
 const CALL_TEXT = 120
 const MAX_OPTIONS = 12
+const MAX_OPTION_DEPTH = 3
 /** Values followed per file, and rounds of following: a value from a value from a binding, and so on. */
 const MAX_DERIVED = 64
 const DERIVE_ROUNDS = 4
@@ -615,16 +619,59 @@ function scanFile(
       return
     }
     const written = node.getText(source).replace(/\s+/g, ' ')
-    // Enough keys to show, then no more looking: an object can have thousands.
+    // Key paths of object arguments, level by level (`schema`, then `schema.headers`, then
+    // `schema.headers.properties`), at most MAX_OPTIONS; a last `…` when some could not be read (a
+    // spread, a computed key) or did not fit, so their absence is never taken as proof.
     const options = new Set<string>()
-    for (const arg of node.arguments ?? []) {
-      const value = unwrapValue(arg)
-      if (!ts.isObjectLiteralExpression(value)) continue
+    let left = false
+    const objects: {
+      value: ts.ObjectLiteralExpression
+      path: string
+      depth: number
+    }[] = []
+    // Every call of the chain: in `api.get(url, {params}).then(h)` the options are get's.
+    const chain: (ts.CallExpression | ts.NewExpression)[] = []
+    for (
+      let step: ts.Node = node;
+      wrapper(step) || link(step);
+      step = step.expression
+    )
+      if (ts.isCallExpression(step) || ts.isNewExpression(step))
+        chain.push(step)
+    for (const call of chain.reverse())
+      for (const arg of call.arguments ?? []) {
+        const value = unwrapValue(arg)
+        if (ts.isObjectLiteralExpression(value))
+          objects.push({value, path: '', depth: 1})
+      }
+    for (
+      let i = 0;
+      i < objects.length && !(left && options.size >= MAX_OPTIONS);
+      i++
+    ) {
+      const {value, path, depth} = objects[i] as (typeof objects)[number]
       for (const prop of value.properties) {
-        if (options.size >= MAX_OPTIONS) break
         const name = prop.name
-        if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)))
-          options.add(name.text)
+        if (
+          options.size >= MAX_OPTIONS ||
+          !name ||
+          !(
+            ts.isIdentifier(name) ||
+            ts.isStringLiteralLike(name) ||
+            ts.isNumericLiteral(name)
+          )
+        ) {
+          left = true
+          if (options.size >= MAX_OPTIONS) break
+          continue
+        }
+        const key = `${path}${name.text}`
+        options.add(key)
+        if (depth >= MAX_OPTION_DEPTH || !ts.isPropertyAssignment(prop))
+          continue
+        const inner = unwrapValue(prop.initializer)
+        if (ts.isObjectLiteralExpression(inner))
+          objects.push({value: inner, path: `${key}.`, depth: depth + 1})
       }
     }
     calls.push({
@@ -633,7 +680,7 @@ function scanFile(
         written.length > CALL_TEXT
           ? `${written.slice(0, CALL_TEXT - 1)}…`
           : written,
-      options: [...options],
+      options: left ? [...options, '…'] : [...options],
     })
   }
   if (rooted) {

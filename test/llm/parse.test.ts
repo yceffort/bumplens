@@ -248,4 +248,77 @@ describe('parseLlmResponse', () => {
     expect(answer(true)).toBe('no')
     expect(answer(false)).toBe('unknown')
   })
+
+  it('names code identifiers the evidence never mentions, as a warning', () => {
+    const evidence = JSON.stringify({
+      diffExcerpts: [
+        {id: 'F1', patch: '+  response.duration = Date.now() - start\n'},
+      ],
+      note: 'first line\ncreateInstance returns it, sends accept-encoding',
+    })
+    const change = (title: string, summary: string, seen?: string) =>
+      parseLlmResponse(
+        JSON.stringify({
+          ...valid,
+          changes: [
+            {kind: 'feature', breaking: false, title, summary, refs: ['F1']},
+          ],
+        }),
+        refs,
+        {evidence: seen},
+      ).result?.changes[0]
+    expect(
+      change(
+        '`response.duration` added',
+        'set to `true` by `createInstance()` with `Accept-Encoding`, kept out of `JSON.stringify(error)` and `Object.keys`, and `inventedApi(x)`, `ab`, `otherMissing.duration`',
+        evidence,
+      )?.unseen,
+    ).toEqual(['inventedApi', 'otherMissing'])
+    expect(
+      change('`response.duration` added', 'plain', evidence),
+    ).not.toHaveProperty('unseen')
+    expect(change('`inventedApi`', 's')).not.toHaveProperty('unseen')
+  })
+
+  it('keeps checks before merging that cite evidence, at most five, without warning about the commands they name', () => {
+    const evidence = JSON.stringify({
+      usage: [{id: 'U1', text: 'api.get(path)'}],
+    })
+    const checks = (value: unknown) =>
+      parseLlmResponse(JSON.stringify({...valid, checks: value}), refs, {
+        evidence,
+      })
+    const parsed = checks([
+      {
+        title: 'Check `api.get` paths',
+        detail: 'U1 passes a runtime `path`; run `inventedCheck`.',
+        refs: ['U1', 'F1', 'X9'],
+      },
+      {title: 'no evidence', detail: 'd', refs: ['X1']},
+      // Blank once trimmed: nothing to show, so the rules' checks are shown instead.
+      {title: '  ', detail: 'd', refs: ['F1']},
+      {title: 't', detail: ' ', refs: ['F1']},
+      {title: 'no refs', detail: 'd'},
+      ...Array.from({length: 6}, (_, i) => ({
+        title: `t${i}`,
+        detail: 'd',
+        refs: ['F1'],
+      })),
+    ])
+    expect(parsed.result?.checks[0]).toEqual({
+      title: 'Check `api.get` paths',
+      detail: 'U1 passes a runtime `path`; run `inventedCheck`.',
+      refs: ['U1', 'F1'],
+    })
+    expect(parsed.result?.checks.map((c) => c.title)).toEqual([
+      'Check `api.get` paths',
+      't0',
+      't1',
+      't2',
+      't3',
+    ])
+    expect(parsed.dropped).toBe(3)
+    expect(checks(undefined).result?.checks).toEqual([])
+    expect(checks('later').result).toBeNull()
+  })
 })
