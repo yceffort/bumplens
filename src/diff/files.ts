@@ -4,8 +4,24 @@ import {basename, join, relative} from 'node:path'
 import {run} from '../exec.ts'
 import type {EvidenceStatus} from '../types.ts'
 
+/**
+ * What a changed file is, for choosing what to show: runtime code first, a bundle only when no code
+ * outside bundles changed. Paths decide this heuristically; a `dist/` folder can hold plain compiled
+ * modules, which is why bundles stay as a fallback rather than being dropped.
+ */
+export type FileCategory =
+  | 'code'
+  | 'bundle'
+  | 'types'
+  | 'changelog'
+  | 'docs'
+  | 'test'
+  | 'manifest'
+  | 'other'
+
 export interface FileChange {
   path: string
+  category: FileCategory
   change: 'added' | 'removed' | 'modified'
   binary: boolean
   sizeBefore: number
@@ -14,14 +30,29 @@ export interface FileChange {
   changedLines: number | null
 }
 
+export interface Excerpt {
+  path: string
+  category: FileCategory
+  patch: string
+  /** Hunks in the whole diff of this file, and how many the patch shows (a cut hunk counts). */
+  hunks: number
+  hunksShown: number
+  /** The patch leaves part of the file's diff out. */
+  truncated: boolean
+}
+
 export interface FileDiff {
   status: EvidenceStatus
   files: FileChange[]
-  excerpts: {path: string; patch: string}[]
+  excerpts: Excerpt[]
+  /** Files that were candidates but did not fit the budget. */
   omitted: string[]
 }
 
 const MAX_EXCERPT_FILE_BYTES = 300 * 1024
+/** First pass: a little of every file; second pass: more of the files that were cut. */
+const FIRST_CAP = 2_000
+const FILE_CAP = 8_000
 
 function walk(root: string): Map<string, string> {
   const files = new Map<string, string>()
@@ -55,30 +86,71 @@ function isBinary(buffer: Buffer): boolean {
   return buffer.subarray(0, 8000).includes(0)
 }
 
+export function categorize(
+  path: string,
+  sizeBefore: number,
+  sizeAfter: number,
+): FileCategory {
+  const name = basename(path).toLowerCase()
+  if (path === 'package.json') return 'manifest'
+  if (/^(changelog|changes|history|releases?)(\.|$)/.test(name))
+    return 'changelog'
+  if (/\.d\.[cm]?ts$/.test(name)) return 'types'
+  if (
+    /(^|\/)(__tests__|__mocks__|tests?|spec|fixtures?)\//.test(path) ||
+    /\.(test|spec)\.[cm]?[jt]sx?$/.test(name)
+  )
+    return 'test'
+  if (
+    /\.(md|markdown|mdx|txt|rst)$/.test(name) ||
+    /^(readme|license|licence|notice|authors|contributing)(\.|$)/.test(name) ||
+    /(^|\/)docs?\//.test(path)
+  )
+    return 'docs'
+  if (/\.([cm]?[jt]sx?|vue|svelte)$/.test(name)) {
+    const bundled =
+      name.includes('.min.') ||
+      /(^|\/)(dist|build|umd|bundles?)\//.test(path) ||
+      Math.max(sizeBefore, sizeAfter) > MAX_EXCERPT_FILE_BYTES
+    return bundled ? 'bundle' : 'code'
+  }
+  return 'other'
+}
+
+/** Never excerpted: binaries, maps, the manifest (diffed field by field) and changelogs (read by version). */
 function excluded(change: FileChange): boolean {
-  const name = basename(change.path)
   return (
     change.binary ||
-    change.path === 'package.json' ||
-    name.endsWith('.map') ||
-    name.includes('.min.') ||
+    change.category === 'manifest' ||
+    change.category === 'changelog' ||
+    basename(change.path).endsWith('.map') ||
     Math.max(change.sizeBefore, change.sizeAfter) > MAX_EXCERPT_FILE_BYTES
   )
 }
 
-function priority(change: FileChange, hints: string[]): number {
-  const dts = /\.d\.[cm]?ts$/.test(change.path)
-  const hinted = hints.some((hint) => hint && change.path.includes(hint))
-  if (dts) return hinted ? 0 : 1
-  if (/^(changelog|history)/i.test(basename(change.path))) return 2
-  return hinted ? 3 : 4
+const TIER: Record<FileCategory, number> = {
+  code: 0,
+  types: 1,
+  other: 2,
+  bundle: 3,
+  docs: 4,
+  test: 5,
+  changelog: 6,
+  manifest: 6,
+}
+
+/** The same module published as ESM and CommonJS copies (`esm/a.js`, `cjs/a.js`) is shown once. */
+function variantKey(path: string): string {
+  return path
+    .replace(/^(esm|es|cjs|commonjs|module|lib\/esm|lib\/cjs)\//, '')
+    .replace(/\.[cm]?js$/, '.js')
 }
 
 async function patchFor(
   change: FileChange,
   dirA: string,
   dirB: string,
-): Promise<string> {
+): Promise<string[]> {
   const before =
     change.change === 'added' ? '/dev/null' : join(dirA, change.path)
   const after =
@@ -101,12 +173,52 @@ async function patchFor(
       `git diff failed for ${change.path}: ${result.stderr.trim()}`,
     )
   }
-  const lines = result.stdout.split('\n')
-  const hunks = lines.slice(lines.findIndex((line) => line.startsWith('@@')))
-  const body = /^(changelog|history)/i.test(basename(change.path))
-    ? hunks.filter((line) => line.startsWith('+'))
-    : hunks
-  return `--- a/${change.path}\n+++ b/${change.path}\n${body.join('\n').replace(/\n+$/, '')}\n`
+  // Split into hunks; the header carries temp paths, so it is rebuilt from the package path.
+  const hunks: string[] = []
+  for (const line of result.stdout.replace(/\n+$/, '').split('\n')) {
+    if (line.startsWith('@@')) hunks.push(line)
+    else if (hunks.length > 0) hunks[hunks.length - 1] += `\n${line}`
+  }
+  return hunks
+}
+
+const header = (path: string) => `--- a/${path}\n+++ b/${path}\n`
+
+/**
+ * Whole hunks while they fit `cap`; when even the first hunk does not, its leading lines, marked as
+ * cut, so a partial hunk is never shown as if it were complete.
+ */
+function fit(
+  path: string,
+  hunks: string[],
+  cap: number,
+): {
+  patch: string
+  hunksShown: number
+  truncated: boolean
+} {
+  let patch = header(path)
+  let shown = 0
+  for (const hunk of hunks) {
+    if (patch.length + hunk.length + 1 > cap) break
+    patch += `${hunk}\n`
+    shown++
+  }
+  if (shown === 0 && hunks.length > 0) {
+    const room = cap - patch.length - 40
+    const lines = (hunks[0] as string).split('\n')
+    let kept = ''
+    for (const line of lines) {
+      if (kept.length + line.length + 1 > room) break
+      kept += `${line}\n`
+    }
+    return {
+      patch: `${patch}${kept}… (hunk cut)\n`,
+      hunksShown: 1,
+      truncated: true,
+    }
+  }
+  return {patch, hunksShown: shown, truncated: shown < hunks.length}
 }
 
 export async function diffFiles(
@@ -127,6 +239,7 @@ export async function diffFiles(
     if (bufA && bufB && bufA.equals(bufB)) continue
     const change: FileChange = {
       path,
+      category: categorize(path, sizeBefore, sizeAfter),
       change: !a ? 'added' : !b ? 'removed' : 'modified',
       binary: [bufA, bufB].some((buf) => buf !== undefined && isBinary(buf)),
       changedLines: null,
@@ -143,25 +256,68 @@ export async function diffFiles(
     files.push(change)
   }
 
-  const candidates = files
+  const hinted = (change: FileChange) =>
+    opts.hints.some((hint) => hint && change.path.includes(hint))
+  let candidates = files
     .filter((change) => !excluded(change))
     .sort(
       (x, y) =>
-        priority(x, opts.hints) - priority(y, opts.hints) ||
-        (x.changedLines ?? 0) - (y.changedLines ?? 0) ||
+        TIER[x.category] - TIER[y.category] ||
+        Number(hinted(y)) - Number(hinted(x)) ||
+        (y.changedLines ?? 0) - (x.changedLines ?? 0) ||
         (x.path < y.path ? -1 : x.path > y.path ? 1 : 0),
     )
-  const excerpts: FileDiff['excerpts'] = []
+  // Bundles repeat the code they were built from; they are read only when no other code changed.
+  if (candidates.some((c) => c.category === 'code'))
+    candidates = candidates.filter((c) => c.category !== 'bundle')
+  const seen = new Set<string>()
+  candidates = candidates.filter((c) => {
+    if (c.category !== 'code' && c.category !== 'bundle') return true
+    const key = variantKey(c.path)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+
+  const excerpts: Excerpt[] = []
+  const all = new Map<Excerpt, string[]>()
   const omitted: string[] = []
   let used = 0
   for (const change of candidates) {
-    const patch = await patchFor(change, dirA, dirB)
-    if (used + patch.length > opts.budgetChars) {
+    const room = Math.min(FIRST_CAP, opts.budgetChars - used)
+    if (room < 200) {
       omitted.push(change.path)
       continue
     }
-    used += patch.length
-    excerpts.push({path: change.path, patch})
+    const hunks = await patchFor(change, dirA, dirB)
+    if (hunks.length === 0) continue
+    const first = fit(change.path, hunks, room)
+    const excerpt: Excerpt = {
+      path: change.path,
+      category: change.category,
+      patch: first.patch,
+      hunks: hunks.length,
+      hunksShown: first.hunksShown,
+      truncated: first.truncated,
+    }
+    used += first.patch.length
+    excerpts.push(excerpt)
+    all.set(excerpt, hunks)
+  }
+  // Second pass, in the same order: give the files that were cut more room, up to FILE_CAP each.
+  for (const excerpt of excerpts) {
+    if (!excerpt.truncated) continue
+    const room = Math.min(
+      FILE_CAP,
+      excerpt.patch.length + opts.budgetChars - used,
+    )
+    if (room <= excerpt.patch.length) continue
+    const more = fit(excerpt.path, all.get(excerpt) as string[], room)
+    if (more.patch.length <= excerpt.patch.length) continue
+    used += more.patch.length - excerpt.patch.length
+    excerpt.patch = more.patch
+    excerpt.hunksShown = more.hunksShown
+    excerpt.truncated = more.truncated
   }
   return {status: 'ok', files, excerpts, omitted}
 }

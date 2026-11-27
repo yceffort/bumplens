@@ -4,7 +4,7 @@ import {describe, expect, it} from 'vitest'
 import type {PackageReport, Report} from '../src/analyze.ts'
 import {escapeText, MARKER, renderMarkdown} from '../src/report.ts'
 import type {Verdict} from '../src/verdict.ts'
-import {makeEvidence} from './helpers.ts'
+import {makeEvidence, excerpt} from './helpers.ts'
 
 function pkg(
   name: string,
@@ -614,8 +614,8 @@ describe('package details', () => {
       },
     })
     p.evidence.files.excerpts = [
-      {path: 'a.js', patch: 'x'.repeat(10)},
-      {path: 'b.js', patch: 'y'.repeat(5)},
+      excerpt('a.js', 'x'.repeat(10)),
+      excerpt('b.js', 'y'.repeat(5)),
     ]
     const md = renderMarkdown(report([p]))
     expect(md).toContain('diff 발췌 15자 (파일 2개, LLM에 1개 전달)')

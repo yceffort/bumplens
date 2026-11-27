@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest'
 
 import {buildPrompt, PROMPT_BUDGET} from '../../src/llm/prompt.ts'
-import {makeEvidence} from '../helpers.ts'
+import {makeEvidence, excerpt} from '../helpers.ts'
 
 const evidence = makeEvidence({
   usage: {
@@ -110,10 +110,9 @@ describe('buildPrompt', () => {
         status: 'ok',
         files: [],
         omitted: [],
-        excerpts: Array.from({length: 10}, (_, i) => ({
-          path: `f${i}.js`,
-          patch: 'x'.repeat(6000),
-        })),
+        excerpts: Array.from({length: 10}, (_, i) =>
+          excerpt(`f${i}.js`, 'x'.repeat(6000)),
+        ),
       },
     })
     const {user, excerpts} = buildPrompt(big, 'ko')
@@ -259,10 +258,9 @@ describe('buildPrompt', () => {
         status: 'ok',
         files: [],
         omitted: [],
-        excerpts: Array.from({length: 20}, (_, i) => ({
-          path: `f${i}`,
-          patch: 'x'.repeat(3000),
-        })),
+        excerpts: Array.from({length: 20}, (_, i) =>
+          excerpt(`f${i}`, 'x'.repeat(3000)),
+        ),
       },
       usage: {
         status: 'ok',

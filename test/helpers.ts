@@ -149,3 +149,20 @@ export function makeEvidence(
     ...overrides,
   }
 }
+
+/** A diff excerpt of a code file, shown whole unless overridden. */
+export function excerpt(
+  path: string,
+  patch: string,
+  extra: Partial<import('../src/diff/files.ts').Excerpt> = {},
+): import('../src/diff/files.ts').Excerpt {
+  return {
+    path,
+    category: 'code',
+    patch,
+    hunks: 1,
+    hunksShown: 1,
+    truncated: false,
+    ...extra,
+  }
+}

@@ -4,7 +4,7 @@ import {dirname, join} from 'node:path'
 
 import {describe, expect, it} from 'vitest'
 
-import {diffFiles} from '../../src/diff/files.ts'
+import {categorize, diffFiles} from '../../src/diff/files.ts'
 
 function tree(files: Record<string, string | Buffer>): string {
   const root = mkdtempSync(join(tmpdir(), 'bumplens-files-'))
@@ -50,22 +50,24 @@ describe('diffFiles', () => {
     expect(diff.files.map((f) => f.path)).not.toContain('README.md')
   })
 
-  it('orders excerpts by priority and excludes package.json, maps and binaries', async () => {
+  it('orders excerpts code first and leaves out the manifest, changelogs, maps and binaries', async () => {
     const diff = await diffFiles(a, b, {
       budgetChars: 100_000,
       hints: ['client'],
     })
     expect(diff.excerpts.map((e) => e.path)).toEqual([
-      'index.d.ts',
-      'CHANGELOG.md',
       'lib/client.js',
       'lib/gone.js',
       'lib/new.js',
       'lib/other.js',
+      'index.d.ts',
     ])
+    expect(diff.files.find((f) => f.path === 'CHANGELOG.md')?.category).toBe(
+      'changelog',
+    )
   })
 
-  it('ranks by changed lines rather than size, and skips files binary on either side', async () => {
+  it('puts files with more changed lines first and skips files binary on either side', async () => {
     const lines = (n: number, c: string) =>
       Array.from({length: n}, () => c).join('\n')
     const x = tree({
@@ -79,14 +81,11 @@ describe('diffFiles', () => {
       'was-bin.txt': 'text now\n',
     })
     const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
-    expect(diff.excerpts.map((e) => e.path)).toEqual(['small.js', 'big.js'])
+    expect(diff.excerpts.map((e) => e.path)).toEqual(['big.js', 'small.js'])
   })
 
-  it('keeps only added lines for changelogs and hides temp paths', async () => {
+  it('hides temp paths in patch headers', async () => {
     const diff = await diffFiles(a, b, {budgetChars: 100_000, hints: []})
-    const changelog = diff.excerpts.find((e) => e.path === 'CHANGELOG.md')!
-    expect(changelog.patch).toContain('+- added force')
-    expect(changelog.patch).not.toContain('- first')
     for (const excerpt of diff.excerpts) {
       expect(excerpt.patch).not.toContain(tmpdir().replace(/^\//, ''))
       expect(
@@ -122,5 +121,98 @@ describe('diffFiles', () => {
       if (previous === undefined) delete process.env.GIT_CONFIG_PARAMETERS
       else process.env.GIT_CONFIG_PARAMETERS = previous
     }
+  })
+})
+
+describe('categorize', () => {
+  it('tells code from bundles, types, tests, docs and changelogs', () => {
+    const cases: [string, string][] = [
+      ['lib/adapters/fetch.js', 'code'],
+      ['src/index.ts', 'code'],
+      ['dist/axios.js', 'bundle'],
+      ['index.min.js', 'bundle'],
+      ['umd/react.js', 'bundle'],
+      ['index.d.ts', 'types'],
+      ['types/index.d.cts', 'types'],
+      ['test/a.js', 'test'],
+      ['src/a.spec.ts', 'test'],
+      ['README.md', 'docs'],
+      ['docs/guide.html', 'docs'],
+      ['CHANGELOG.md', 'changelog'],
+      ['History.md', 'changelog'],
+      ['package.json', 'manifest'],
+      ['lib/data.json', 'other'],
+    ]
+    for (const [path, category] of cases)
+      expect([path, categorize(path, 10, 10)]).toEqual([path, category])
+    expect(categorize('lib/huge.js', 10, 400 * 1024)).toBe('bundle')
+  })
+})
+
+describe('excerpt selection', () => {
+  const lines = (n: number, c: string) =>
+    Array.from({length: n}, (_, i) => `${c} ${i}`).join('\n')
+
+  it('reads bundles only when no other code changed, and one copy of ESM and CommonJS twins', async () => {
+    const x = tree({
+      'dist/index.js': 'a\n',
+      'esm/util.js': 'u\n',
+      'cjs/util.js': 'u\n',
+    })
+    const y = tree({
+      'dist/index.js': 'b\n',
+      'esm/util.js': 'v\n',
+      'cjs/util.js': 'v\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts.map((e) => e.path)).toEqual(['cjs/util.js'])
+    const onlyBundle = await diffFiles(
+      tree({'dist/index.js': 'a\n'}),
+      tree({'dist/index.js': 'b\n'}),
+      {budgetChars: 100_000, hints: []},
+    )
+    expect(onlyBundle.excerpts.map((e) => [e.path, e.category])).toEqual([
+      ['dist/index.js', 'bundle'],
+    ])
+  })
+
+  it('spreads the budget over files and cuts at hunk boundaries, saying so', async () => {
+    // big.js has many separate hunks; the small files must still get in.
+    const before = Array.from({length: 400}, (_, i) => `keep ${i}`)
+    const after = before.map((l, i) => (i % 10 === 0 ? `changed ${i}` : l))
+    const x = tree({
+      'big.js': before.join('\n'),
+      'a.js': 'a\n',
+      'b.js': 'b\n',
+    })
+    const y = tree({
+      'big.js': after.join('\n'),
+      'a.js': 'A\n',
+      'b.js': 'B\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 3_000, hints: []})
+    expect(diff.excerpts.map((e) => e.path)).toEqual(['big.js', 'a.js', 'b.js'])
+    const big = diff.excerpts[0]!
+    expect(big.hunks).toBe(40)
+    expect(big.truncated).toBe(true)
+    expect(big.hunksShown).toBeLessThan(40)
+    expect(
+      big.patch.split('\n').filter((l) => l.startsWith('@@')),
+    ).toHaveLength(big.hunksShown)
+    const total = diff.excerpts.reduce((n, e) => n + e.patch.length, 0)
+    expect(total).toBeLessThanOrEqual(3_000)
+  })
+
+  it('cuts a single oversized hunk at a line and marks the cut', async () => {
+    const diff = await diffFiles(
+      tree({'one.js': lines(600, 'old')}),
+      tree({'one.js': lines(600, 'new')}),
+      {budgetChars: 100_000, hints: []},
+    )
+    const one = diff.excerpts[0]!
+    expect(one.hunks).toBe(1)
+    expect(one.truncated).toBe(true)
+    expect(one.patch.endsWith('… (hunk cut)\n')).toBe(true)
+    expect(one.patch.length).toBeLessThanOrEqual(8_000)
   })
 })
