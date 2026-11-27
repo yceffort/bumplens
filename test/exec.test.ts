@@ -26,6 +26,8 @@ describe('run', () => {
       timeoutMs: 50,
     })
     expect(result.code).toBe(-1)
+    // Said in stderr, so an error built from it tells a timeout from a crash.
+    expect(result.stderr).toContain('timed out after 50 ms')
   })
 
   it('returns on timeout even when a grandchild holds the output open', async () => {

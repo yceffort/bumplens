@@ -19,11 +19,12 @@
     },
     {
       "id": "property-names",
-      "match": "propertyNames",
+      "match": "propertyNames[^\\n]{0,60}(enum|const|lower|소문자)|(enum|const|lower|소문자)[^\\n]{0,60}propertyNames",
       "applies": [
         "no"
       ],
-      "why": "The headers schema has no `propertyNames`."
+      "why": "The headers schema has no `propertyNames`. Breaking: A schema whose `propertyNames` lists upper-case names now validates differently.",
+      "breaking": true
     },
     {
       "id": "error-status",
@@ -31,7 +32,8 @@
       "applies": [
         "no"
       ],
-      "why": "No error with a status outside 400 to 599 is thrown; the hook replies 401 directly."
+      "why": "No error with a status outside 400 to 599 is thrown; the hook replies 401 directly. Breaking: An error with a status outside 400 to 599 now answers 500.",
+      "breaking": true
     },
     {
       "id": "query-method",
@@ -39,7 +41,8 @@
       "applies": [
         "no"
       ],
-      "why": "No QUERY route."
+      "why": "No QUERY route. Breaking: It removes an error: a request that failed now succeeds.",
+      "breaking": false
     },
     {
       "id": "addresses",
@@ -47,7 +50,8 @@
       "applies": [
         "no"
       ],
-      "why": "`addresses()` is not called."
+      "why": "`addresses()` is not called. Breaking: The return type is wider: code typed for `AddressInfo` items may not compile.",
+      "breaking": true
     },
     {
       "id": "router-compile",

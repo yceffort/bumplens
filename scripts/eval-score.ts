@@ -64,6 +64,13 @@ export function score(result: LlmResult, expect: Expect): RunScore {
     breaking: result.changes.filter((c) => c.breaking).length,
     checks: result.checks.length,
   }
+  // A change judged against an expectation its title names; one whose title names none of them is
+  // judged against every one it matches. A summary may mention another change in passing. A change
+  // that merges two expected changes with different answers cannot be right for both, and its title
+  // decides which one it is judged as: read such answers in --out rather than trust the count.
+  const titled = result.changes.map((c) =>
+    expect.changes.filter((s) => pattern(s.match).test(c.title)),
+  )
   for (const spec of expect.changes) {
     // Every change that matches is judged: a wrong one after a right one still counts.
     const matching = result.changes.filter((_, i) =>
@@ -75,6 +82,8 @@ export function score(result: LlmResult, expect: Expect): RunScore {
     }
     out.found.push(spec.id)
     for (const change of matching) {
+      const named = titled[result.changes.indexOf(change)] ?? []
+      if (named.length > 0 && !named.includes(spec)) continue
       if (spec.applies && change.applies !== 'unknown') {
         out.decided++
         if (!spec.applies.includes(change.applies))

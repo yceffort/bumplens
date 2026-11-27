@@ -298,4 +298,46 @@ describe('eval case patterns', () => {
       'error-serialization',
     )
   })
+
+  it('tells the propertyNames lowercasing from the warning about `$ref` in it, as a real answer had both', () => {
+    const fastify = read('fastify-5.12.4-5.12.8')
+    const found = (title: string) =>
+      score({...result, changes: [change(title, 'unknown')]}, fastify).found
+    expect(
+      found(
+        'headers schema: `$ref` inside `propertyNames` now warns `FSTSEC003`',
+      ),
+    ).not.toContain('property-names')
+    expect(
+      found(
+        'headers schema: `propertyNames` `enum`/`const` values now lowercased',
+      ),
+    ).toContain('property-names')
+  })
+
+  it('judges a change against what its title names, as real answers mention other changes in passing', () => {
+    const fastify = read('fastify-5.12.4-5.12.8')
+    const combined = {
+      ...change(
+        'HTTP/2 trailers: no `transfer-encoding`, unhandled throw fixed',
+        'yes',
+      ),
+      summary:
+        'With `http2: true` a trailer reply could crash the process. The 5.12.8 notes also state that trailers on a stream payload are now sent after the stream actually finishes.',
+    }
+    const scored = score({...result, changes: [combined]}, fastify)
+    expect(scored.found).toEqual(
+      expect.arrayContaining(['http2-trailer', 'stream-trailer']),
+    )
+    expect(scored.appliesWrong).toEqual([])
+    const axios = read('axios-1.16.0-1.21.1')
+    const zstd = {
+      ...change('Node http adapter: `zstd` responses decoded', 'no'),
+      summary:
+        'Advertising `zstd` is opt-in, default `false`, so the default header is `gzip, compress, deflate`.',
+    }
+    expect(score({...result, changes: [zstd]}, axios).found).not.toContain(
+      'header-defaults',
+    )
+  })
 })

@@ -3,11 +3,12 @@
   "changes": [
     {
       "id": "header-defaults",
-      "match": "(header|헤더)[^\\n]{0,40}(default|기본값)|(default|기본값)[^\\n]{0,20}(header|헤더)",
+      "match": "(header|헤더)\\s?(defaults?|기본값)|defaults\\.headers",
       "applies": [
         "no"
       ],
-      "why": "No header defaults are set."
+      "why": "No header defaults are set. Breaking: Header defaults given as class instances are no longer applied.",
+      "breaking": true
     },
     {
       "id": "circular-params",
@@ -24,12 +25,20 @@
       "why": "Whether a proxy is set is in the environment, not in the code: only unknown is right."
     },
     {
+      "id": "no-proxy-cidr",
+      "match": "NO_PROXY[^\\n]{0,60}(CIDR|0\\.0\\.0\\.0)|(CIDR|0\\.0\\.0\\.0)[^\\n]{0,60}NO_PROXY",
+      "applies": [],
+      "breaking": true,
+      "why": "Whether a proxy is set is in the environment: only unknown is right. Breaking: with CIDR entries in NO_PROXY, requests that went through the proxy now connect directly."
+    },
+    {
       "id": "base-url-slashes",
       "match": "slash|슬래시",
       "applies": [
         "no"
       ],
-      "why": "The baseURL has no trailing slash, so removing repeated trailing slashes changes nothing."
+      "why": "The baseURL has no trailing slash, so removing repeated trailing slashes changes nothing. Breaking: a baseURL ending in several slashes now joins to a different URL.",
+      "breaking": true
     },
     {
       "id": "error-stack",
@@ -38,6 +47,12 @@
         "yes"
       ],
       "why": "src/client.ts logs `JSON.stringify(error)`, which goes through `AxiosError#toJSON()`: it returns `stack` (never `cause`, in either version), and 1.21.0 appends the wrapped error's stack to it under `Caused by:`. Making `cause` non-enumerable changes neither that nor the direct `error.cause?.message`, so a change about that alone is not scored here."
+    },
+    {
+      "id": "cause-enumerable",
+      "match": "non-enumerable|열거 ?불가|열거되지|비열거",
+      "breaking": true,
+      "why": "Not scored for applies: the demo reads `cause` directly and logs through `toJSON()`, which neither changes, but answers often merge this with the stack change. Breaking: `Object.keys(error)` and spreading the error no longer include `cause`."
     },
     {
       "id": "response-duration",
