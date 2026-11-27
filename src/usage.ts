@@ -29,7 +29,10 @@ export interface UsageCall {
   line: number
   /** The call as written, whitespace collapsed, at most `CALL_TEXT` characters. */
   text: string
-  /** Keys of object literal arguments (`{logger, http2}`), at most `MAX_OPTIONS`. */
+  /**
+   * Key paths of object literal arguments (`logger`, `schema.headers`), level by level down to
+   * `MAX_OPTION_DEPTH`, at most `MAX_OPTIONS`.
+   */
   options: string[]
 }
 
@@ -49,6 +52,7 @@ export const MAX_SITES = 30
 const MAX_CALLS = 30
 const CALL_TEXT = 120
 const MAX_OPTIONS = 12
+const MAX_OPTION_DEPTH = 3
 /** Values followed per file, and rounds of following: a value from a value from a binding, and so on. */
 const MAX_DERIVED = 64
 const DERIVE_ROUNDS = 4
@@ -615,16 +619,34 @@ function scanFile(
       return
     }
     const written = node.getText(source).replace(/\s+/g, ' ')
-    // Enough keys to show, then no more looking: an object can have thousands.
+    // Key paths of object arguments, level by level (`schema`, then `schema.headers`, then
+    // `schema.headers.properties`): enough to show, then no more looking, as an object can have
+    // thousands of keys.
     const options = new Set<string>()
+    const objects: {
+      value: ts.ObjectLiteralExpression
+      path: string
+      depth: number
+    }[] = []
     for (const arg of node.arguments ?? []) {
       const value = unwrapValue(arg)
-      if (!ts.isObjectLiteralExpression(value)) continue
+      if (ts.isObjectLiteralExpression(value))
+        objects.push({value, path: '', depth: 1})
+    }
+    for (let i = 0; i < objects.length && options.size < MAX_OPTIONS; i++) {
+      const {value, path, depth} = objects[i] as (typeof objects)[number]
       for (const prop of value.properties) {
         if (options.size >= MAX_OPTIONS) break
         const name = prop.name
-        if (name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)))
-          options.add(name.text)
+        if (!name || !(ts.isIdentifier(name) || ts.isStringLiteralLike(name)))
+          continue
+        const key = `${path}${name.text}`
+        options.add(key)
+        if (depth >= MAX_OPTION_DEPTH || !ts.isPropertyAssignment(prop))
+          continue
+        const inner = unwrapValue(prop.initializer)
+        if (ts.isObjectLiteralExpression(inner))
+          objects.push({value: inner, path: `${key}.`, depth: depth + 1})
       }
     }
     calls.push({

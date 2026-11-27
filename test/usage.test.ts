@@ -333,6 +333,12 @@ describe('scanUsage follows values that come from the package', () => {
       'server.route(({handler(request, reply) { reply.viaSatisfies() }}) satisfies any)',
       '',
     ].join('\n'),
+    'src/schema.ts': [
+      "import Fastify from 'fastify'",
+      'const app = Fastify()',
+      "app.get('/h', {schema: {headers: {type: 'object', properties: {'x-api-key': {type: 'string'}}, required: ['x-api-key']}, params: {type: 'object'}}}, async () => 1)",
+      '',
+    ].join('\n'),
     'src/many.ts': [
       "import Fastify from 'fastify'",
       `Fastify({${Array.from({length: 20_000}, (_, i) => `k${i}: ${i}`).join(', ')}})`,
@@ -684,6 +690,20 @@ describe('scanUsage follows values that come from the package', () => {
       'app.get',
       'app.get',
       'reply.code',
+    ])
+  })
+
+  it('records the key paths of nested option objects, three levels deep', async () => {
+    const usage = await scan('fastify')
+    const site = usage.sites.find((s) => s.file === 'src/schema.ts')!
+    expect(site.calls?.[1]?.options).toEqual([
+      'schema',
+      'schema.headers',
+      'schema.params',
+      'schema.headers.type',
+      'schema.headers.properties',
+      'schema.headers.required',
+      'schema.params.type',
     ])
   })
 })
