@@ -535,6 +535,93 @@ describe('summary box', () => {
 })
 
 describe('package details', () => {
+  it('writes API changes in the report language and leaves out a condition that does not tell import from require', () => {
+    const p = pkg('p', 'review', {
+      reasons: [
+        {code: 'export-changed', name: 'Client'},
+        {code: 'entry-removed', specifier: 'p/sub', condition: 'both'},
+      ],
+    })
+    const e = p.evidence
+    e.usage = {
+      ...e.usage,
+      total: 1,
+      sites: [site('src/a.ts', 1, ['Client', 'old', 'make'])],
+      usedBySpecifier: {p: ['Client', 'old', 'make'], 'p/sub': ['x']},
+    }
+    e.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {name: 'old', kind: 'removed', before: 'function old(): void'},
+          {
+            name: 'Client',
+            kind: 'changed',
+            before: 'class Client',
+            after: 'class Client',
+            members: [{name: 'stop', kind: 'added', after: 'stop(): void;'}],
+          },
+          {name: 'make', kind: 'changed', via: ['Config']},
+          {name: 'legacy', kind: 'deprecated'},
+        ],
+      },
+      {
+        specifier: 'p/sub',
+        condition: 'both',
+        status: 'entry-removed',
+        unresolved: [],
+        changes: [],
+      },
+      {
+        specifier: 'p/cjs',
+        condition: 'require',
+        status: 'bundled',
+        unresolved: [],
+        changes: [{name: 'run', kind: 'added'}],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    // Both conditions read the same types: nothing to tell apart, so nothing is said.
+    expect(md).toContain('- `old`이(가) 제거됐습니다. 이전 선언: ')
+    expect(md).toContain('- `Client` 선언이 바뀌었습니다: `stop` 추가')
+    expect(md).toContain(
+      '- `make` 선언은 같고 참조하는 타입(Config)이 바뀌었습니다. 쓰는 곳: ',
+    )
+    expect(md).toContain('- `p/sub` 타입 entry가 사라졌습니다. 쓰는 곳: ')
+    expect(md).toContain('- `p/sub` 타입 entry 사라짐')
+    expect(md).toContain('API `p` 4개 변경, API `p/sub` 타입 entry 사라짐')
+    expect(md).toContain('API `p/cjs` require 조건 1개 변경')
+    expect(md).toContain(
+      [
+        '- **공개 API 변화** (`p`)',
+        '  - ⚠️ `old` 제거',
+        '  - ⚠️ `Client` 변경 \\[stop 추가\\]',
+        '  - ⚠️ `make` 변경 (참조 타입: Config)',
+        '  - `legacy` deprecated 표시',
+        '- **공개 API 변화** (`p/sub`, 타입 entry 사라짐)',
+        '- **공개 API 변화** (`p/cjs`, require)',
+        '  - `run` 추가',
+      ].join('\n'),
+    )
+    expect(md).not.toMatch(/both|bundled|\(via /)
+    const en = renderMarkdown(report([p], {language: 'en'}))
+    expect(en).toContain('- The declaration of `Client` changed: `stop` added')
+    expect(en).toContain(
+      [
+        '- **Public API changes** (`p`)',
+        '  - ⚠️ `old` removed',
+        '  - ⚠️ `Client` changed \\[stop added\\]',
+        '  - ⚠️ `make` changed (via Config)',
+        '  - `legacy` deprecated',
+        '- **Public API changes** (`p/sub`, type entry gone)',
+      ].join('\n'),
+    )
+    expect(en).not.toMatch(/\(both\)|bundled/)
+  })
+
   it('shows the declaration change of a used export with links to where it is used', () => {
     const p = pkg('p', 'review', {
       reasons: [
