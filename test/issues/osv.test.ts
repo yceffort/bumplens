@@ -87,22 +87,52 @@ describe('queryOsv', () => {
     expect(page).toBe(2)
   })
 
-  it('limits detail lookups to ten', async () => {
-    const ids = Array.from({length: 12}, (_, i) => `V${i}`)
+  it('limits detail lookups to fifty', async () => {
+    const ids = Array.from({length: 52}, (_, i) => `V${i}`)
     const {fetch, calls} = fakeFetch((url) =>
       url.endsWith('/querybatch')
         ? {json: {results: [{vulns: ids.map((id) => ({id}))}]}}
         : {json: detail(url.split('/').pop()!)},
     )
     const result = await queryOsv('pkg', undefined, '1.0.0', fetch)
-    expect(result.toOnly).toHaveLength(12)
-    expect(calls.filter((c) => c.includes('/vulns/'))).toHaveLength(10)
+    expect(result.toOnly).toHaveLength(52)
+    expect(calls.filter((c) => c.includes('/vulns/'))).toHaveLength(50)
     expect(result.toOnly.filter((v) => v.summary === undefined)).toHaveLength(2)
-    expect(result.detailed).toBe(10)
+    expect(result.detailed).toBe(50)
+  })
+
+  it('looks up the remaining ids too when the change resolves ten and more', async () => {
+    const ids = (prefix: string, count: number) =>
+      Array.from({length: count}, (_, i) => `${prefix}${i}`)
+    const {fetch} = fakeFetch((url, body) => {
+      if (url.endsWith('/querybatch')) {
+        const queries = (body as {queries: {version: string}[]}).queries
+        return {
+          json: {
+            results: queries.map((q) => ({
+              vulns: [
+                ...ids('KEPT', 10),
+                ...(q.version === '1.0.0' ? ids('OLD', 10) : ids('NEW', 2)),
+              ].map((id) => ({id})),
+            })),
+          },
+        }
+      }
+      return {
+        json: detail(url.split('/').pop()!, {
+          database_specific: {severity: 'HIGH'},
+        }),
+      }
+    })
+    const result = await queryOsv('pkg', '1.0.0', '1.1.0', fetch)
+    expect(result.both).toHaveLength(10)
+    // What stays after the change is what a person has to decide about: it needs its severity.
+    expect(result.both.every((v) => v.severity === 'HIGH')).toBe(true)
+    expect(result.detailed).toBe(22)
   })
 
   it('spends detail lookups on introduced and resolved ids before remaining ones', async () => {
-    const both = Array.from({length: 12}, (_, i) => `A${i}`)
+    const both = Array.from({length: 52}, (_, i) => `A${i}`)
     const {fetch, calls} = fakeFetch((url, body) => {
       if (url.endsWith('/querybatch')) {
         const queries = (body as {queries: {version: string}[]}).queries
