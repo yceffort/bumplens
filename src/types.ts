@@ -50,11 +50,8 @@ export interface LockfileSnapshot {
   unsupported: Set<string>
   /** `name@version` of packages with an `os` or `cpu` constraint. */
   platform: Set<string>
-  /**
-   * `name@version` of what importers depend on directly, by what it is for: `dev` under
-   * devDependencies, `runtime` under dependencies and optionalDependencies.
-   */
-  roots: {runtime: Set<string>; dev: Set<string>}
+  /** `name@version` of packages installed only for development: no runtime dependency reaches them. */
+  dev: Set<string>
 }
 
 export class UnsupportedLockfileError extends Error {

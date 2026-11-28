@@ -18,6 +18,8 @@ interface NpmEntry {
   version?: string
   resolved?: string
   link?: boolean
+  /** Only devDependencies reach this install; npm works it out with peers and non-registry parents. */
+  dev?: boolean
   os?: string[]
   cpu?: string[]
   dependencies?: Record<string, string>
@@ -104,15 +106,16 @@ export function parseNpmLock(text: string): LockfileSnapshot {
     return {name: entry.name ?? installName(path), version: entry.version!}
   }
 
+  // One version can be installed in several places: it is development only when every one is.
+  const runtime = new Set<string>()
   for (const [key, entry] of Object.entries(packages)) {
     if (!key.includes(NODE_MODULES)) {
       const importer = key === '' ? '.' : key
       if (!snap.importers.has(importer)) snap.importers.set(importer, new Map())
-      for (const field of DEP_FIELDS)
-        for (const importName of depNames(entry, [field])) {
-          const dep = resolvedDep(resolveInstall(packages, key, importName))
-          if (dep) setImporterDep(snap, importer, importName, dep, field)
-        }
+      for (const importName of depNames(entry, DEP_FIELDS)) {
+        const dep = resolvedDep(resolveInstall(packages, key, importName))
+        if (dep) setImporterDep(snap, importer, importName, dep)
+      }
       continue
     }
     if (entry.link) continue
@@ -124,7 +127,10 @@ export function parseNpmLock(text: string): LockfileSnapshot {
       continue
     }
     addVersion(snap, self.name, self.version)
-    if (platformOnly(entry)) snap.platform.add(`${self.name}@${self.version}`)
+    const installed = `${self.name}@${self.version}`
+    if (platformOnly(entry)) snap.platform.add(installed)
+    if (entry.dev === true) snap.dev.add(installed)
+    else runtime.add(installed)
     // npm 7+ installs peers, so an installed peer is a real edge too.
     for (const dep of depNames(entry, [
       'dependencies',
@@ -135,6 +141,7 @@ export function parseNpmLock(text: string): LockfileSnapshot {
       if (child) addDependent(snap, child, self)
     }
   }
+  for (const key of runtime) snap.dev.delete(key)
 
   return snap
 }

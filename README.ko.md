@@ -436,6 +436,7 @@ jobs:
 
 - yarn, bun, npm lockfile v1, pnpm lockfile v8 이하는 지원하지 않습니다. git, file, URL 의존성은 "건너뜀"으로 표시합니다.
 - pnpm `patchedDependencies`는 반영하지 않습니다.
+- `(dev)` 표시는 npm lockfile에서는 npm이 적어 둔 `dev` 값을 그대로 쓰고, pnpm lockfile에는 그 값이 없어 의존 경로로 계산합니다. pnpm lockfile에 git, file, URL 의존성이 있으면 그 아래 경로를 읽지 못하므로 아무것도 `(dev)`로 표시하지 않습니다.
 - lockfile에 `os`나 `cpu` 제약이 적힌 전이 의존성(`@esbuild/linux-x64` 같은 플랫폼별 바이너리)은 분석하지 않고 목록에만 적습니다. 본체(`esbuild`)와 같이 바뀌고 바이너리만 담고 있어, 본체를 분석합니다. 그래서 이 패키지 자체의 취약점과 설치 스크립트는 보지 않습니다. 직접 의존성이면 분석합니다.
 - 전이 의존성의 의존 경로는 lockfile의 `name@version` 단위로 계산합니다. 같은 버전이 여러 위치에 따로 설치되어 하위 의존성이 다르면(npm의 중첩 설치, pnpm의 peer 조합) 실제로는 없는 경로가 보일 수 있습니다.
 - pnpm named registry 패키지(`foo@work:1.0.0`)는 "건너뜀"으로 표시합니다. npm CLI를 그 registry로 안전하게 향하게 할 방법이 없기 때문입니다.

@@ -438,6 +438,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 
 - yarn, bun, npm lockfile v1 and pnpm lockfile v8 or older are not supported. Git, file and URL dependencies are listed as skipped.
 - pnpm `patchedDependencies` are not taken into account.
+- The `(dev)` mark is the `dev` value npm writes in its lockfile; a pnpm lockfile has none, so it is worked out from the dependency paths. With a git, file or URL dependency in a pnpm lockfile, the paths below it cannot be read, and nothing is marked `(dev)`.
 - A transitive dependency the lockfile limits to an `os` or a `cpu` (a per-platform binary such as `@esbuild/linux-x64`) is listed, not analyzed. It changes with its parent (`esbuild`) and ships only a binary, so the parent is the one analyzed. Its own vulnerabilities and install scripts are therefore not looked at. A direct dependency is analyzed.
 - Dependency paths of transitive packages are computed per `name@version` in the lockfile. When one version is installed in several places with different dependencies (nested npm installs, pnpm peer variants), a path that does not exist can appear.
 - Packages from pnpm named registries (`foo@work:1.0.0`) are listed as skipped, because the npm CLI cannot be pointed at that registry safely.

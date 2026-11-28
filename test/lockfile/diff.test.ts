@@ -10,7 +10,6 @@ interface Spec {
   dependents?: Record<string, string[]>
   unsupported?: string[]
   platform?: string[]
-  /** `name@version` an importer has under devDependencies; other importer entries count as runtime. */
   dev?: string[]
 }
 
@@ -32,11 +31,7 @@ function snap(spec: Spec): LockfileSnapshot {
   }
   for (const u of spec.unsupported ?? []) s.unsupported.add(u)
   for (const key of spec.platform ?? []) s.platform.add(key)
-  for (const deps of s.importers.values())
-    for (const dep of deps.values()) {
-      const key = `${dep.name}@${dep.version}`
-      ;(spec.dev?.includes(key) ? s.roots.dev : s.roots.runtime).add(key)
-    }
+  for (const key of spec.dev ?? []) s.dev.add(key)
   return s
 }
 
@@ -274,32 +269,18 @@ describe('diffSnapshots', () => {
     ])
   })
 
-  it('marks what only devDependencies bring in, direct or below one, and nothing runtime also reaches', () => {
+  it('marks a changed package the lockfile installs only for development', () => {
     const lock = (v: string) =>
       snap({
-        versions: {
-          app: [v],
-          tool: [v],
-          'tool-helper': [v],
-          shared: [v],
-        },
+        versions: {app: [v], tool: [v], 'tool-helper': [v]},
         importers: {'.': {app: `app@${v}`, tool: `tool@${v}`}},
-        dependents: {
-          [`tool-helper@${v}`]: [`tool@${v}`],
-          [`shared@${v}`]: [`tool@${v}`, `app@${v}`],
-        },
-        dev: [`tool@${v}`],
+        dependents: {[`tool-helper@${v}`]: [`tool@${v}`]},
+        dev: [`tool@${v}`, `tool-helper@${v}`],
       })
     const bumps = diffSnapshots(lock('1.0.0'), lock('1.1.0')).bumps
     expect(
       Object.fromEntries(bumps.map((b) => [b.name, b.dev ?? false])),
-    ).toEqual({app: false, tool: true, 'tool-helper': true, shared: false})
-  })
-
-  it('leaves a package no importer reaches unmarked: the lockfile does not say what it is for', () => {
-    const base = snap({versions: {stray: ['1.0.0']}})
-    const head = snap({versions: {stray: ['1.1.0']}})
-    expect(diffSnapshots(base, head).bumps[0]?.dev).toBeUndefined()
+    ).toEqual({app: false, tool: true, 'tool-helper': true})
   })
 
   it('reports newly appearing unsupported sources as skipped', () => {

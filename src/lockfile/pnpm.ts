@@ -12,6 +12,7 @@ import {
   emptySnapshot,
   isRegistryVersion,
   platformOnly,
+  reach,
   setImporterDep,
   splitNameVersion,
 } from './shared.ts'
@@ -98,12 +99,19 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
     if (platformOnly(entry)) snap.platform.add(key)
   }
 
+  // What importers depend on directly, by what it is for. A project's own peers that pnpm installs
+  // are written under dependencies.
+  const roots = {runtime: new Set<string>(), dev: new Set<string>()}
   for (const [importer, section] of Object.entries(doc.importers ?? {})) {
     // Keep importers without dependencies too: they mark workspace boundaries for usage scans.
     if (!snap.importers.has(importer)) snap.importers.set(importer, new Map())
     for (const [importName, ref, field] of depEntries(section)) {
       const dep = resolveRef(importName, ref)
-      if (dep) setImporterDep(snap, importer, importName, dep, field)
+      if (!dep) continue
+      setImporterDep(snap, importer, importName, dep)
+      roots[field === 'devDependencies' ? 'dev' : 'runtime'].add(
+        `${dep.name}@${dep.version}`,
+      )
     }
   }
 
@@ -114,6 +122,15 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
       const child = resolveRef(name, ref)
       if (child) addDependent(snap, child, parent)
     }
+  }
+
+  // The lockfile does not say what a package is for: it is development only when devDependencies
+  // reach it and no runtime dependency does. A package from git or a file hides here what it
+  // depends on, so with one in the lockfile nothing can be ruled out and nothing is marked.
+  if (snap.unsupported.size === 0) {
+    const runtime = reach(snap, roots.runtime)
+    for (const key of reach(snap, roots.dev))
+      if (!runtime.has(key)) snap.dev.add(key)
   }
 
   return snap
