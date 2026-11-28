@@ -2654,7 +2654,7 @@ describe('what changed', () => {
     const held = pkg('ms', 'unknown', {llmSkipped: true})
     const md = renderMarkdown(report([asked, held], {model: 'gpt'}))
     expect(md).toContain(
-      '분석 2개: 🟡 검토 필요 1, ⚪ 판정 없음 1. LLM에는 그중 1개만 물었습니다 (LLM 호출 한도).',
+      '분석 2개: 🟡 검토 필요 1, ⚪ 판정 없음 1. 분석한 2개 중 1개만 LLM에 물었습니다 (LLM 호출 한도).',
     )
     expect(md).toContain(
       '| ⚪ 판정 없음 | 규칙에 걸린 것이 없고, LLM 호출 한도 밖이라 묻지 않음 |',
@@ -2668,7 +2668,7 @@ describe('what changed', () => {
       report([asked, held], {model: 'gpt', language: 'en'}),
     )
     expect(en).toContain(
-      'The LLM was asked about only 1 of them (LLM call limit).',
+      'The LLM was asked about only 1 of the 2 analyzed (LLM call limit).',
     )
     expect(en).toContain(
       'nothing matched the rules, and the LLM was not asked: past the LLM call limit',

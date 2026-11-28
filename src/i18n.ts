@@ -394,8 +394,8 @@ const ko: Messages = {
       : skipped
         ? '규칙에 걸린 것이 없고, LLM 호출 한도 밖이라 묻지 않음'
         : 'LLM과 결정론적 규칙 모두 판정하지 못함',
-  llmLimited: (asked) =>
-    `LLM에는 그중 ${asked}개만 물었습니다 (LLM 호출 한도).`,
+  llmLimited: (asked, analyzed) =>
+    `분석한 ${analyzed}개 중 ${asked}개만 LLM에 물었습니다 (LLM 호출 한도).`,
   more: (count) => ` 외 ${count}건`,
   security: (resolved, introduced, remaining) =>
     `보안 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
@@ -768,8 +768,8 @@ const en: Messages = {
       : skipped
         ? 'nothing matched the rules, and the LLM was not asked: past the LLM call limit'
         : 'neither the LLM nor the deterministic rules gave a verdict',
-  llmLimited: (asked) =>
-    `The LLM was asked about only ${asked} of them (LLM call limit).`,
+  llmLimited: (asked, analyzed) =>
+    `The LLM was asked about only ${asked} of the ${analyzed} analyzed (LLM call limit).`,
   more: (count) => ` and ${count} more`,
   security: (resolved, introduced, remaining) =>
     `Security change: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
