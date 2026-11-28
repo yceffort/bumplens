@@ -408,6 +408,8 @@ export function diffSnapshots(
     if (side.dev.has(`${bump.name}@${version}`)) bump.dev = true
     // A new package has no older version to compare with: what the lockfile says is what there is.
     if (bump.kind === 'added') {
+      if (version && base.versions.get(bump.name)?.has(version))
+        bump.alreadyInstalled = true
       const message = head.deprecated.get(`${bump.name}@${version}`)
       if (message) bump.deprecated = message
       if (head.installScripts.has(`${bump.name}@${version}`))

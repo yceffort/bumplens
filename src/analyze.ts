@@ -182,7 +182,8 @@ export async function analyzeBumps(
   // A new package has no older version to diff, but its known vulnerabilities, its deprecation and
   // its install script weigh on merging as much as an upgrade's do: one OSV batch, no LLM.
   const fresh = input.bumps.filter(
-    (b): b is Bump & {to: string} => b.kind === 'added' && Boolean(b.to),
+    (b): b is Bump & {to: string} =>
+      b.kind === 'added' && Boolean(b.to) && !b.alreadyInstalled,
   )
   const osv = opts.ctx.osv
     ? await queryMany(

@@ -265,6 +265,13 @@ describe('analyzeBumps', () => {
     )
     expect(off.added?.osv).toBe('disabled')
     expect(off.added?.findings.map((f) => f.name)).toEqual(['native'])
+    // A version the lockfile already had (a transitive dependency made direct) is not new to it.
+    const moved = await analyzeBumps(
+      input([fresh('native', {installScript: true, alreadyInstalled: true})]),
+      {...base, ctx: {...base.ctx, fetchImpl}},
+    )
+    expect(moved.listed.map((b) => b.name)).toEqual(['native'])
+    expect(moved.added).toBeUndefined()
     // No new package, nothing to report.
     expect((await analyzeBumps(input([bump]), base)).added).toBeUndefined()
   })

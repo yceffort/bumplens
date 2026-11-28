@@ -313,6 +313,32 @@ describe('diffSnapshots', () => {
     ])
   })
 
+  it('tells an addition of a version the lockfile already had from a package new to it', () => {
+    const base = snap({
+      versions: {app: ['1.0.0'], helper: ['2.0.0']},
+      importers: {'.': {app: 'app@1.0.0'}},
+      dependents: {'helper@2.0.0': ['app@1.0.0']},
+    })
+    // helper was installed under app and is now depended on directly; brand is new altogether.
+    const head = snap({
+      versions: {app: ['1.0.0'], helper: ['2.0.0'], brand: ['1.0.0']},
+      importers: {
+        '.': {app: 'app@1.0.0', helper: 'helper@2.0.0', brand: 'brand@1.0.0'},
+      },
+      dependents: {'helper@2.0.0': ['app@1.0.0']},
+    })
+    expect(
+      diffSnapshots(base, head).bumps.map((b) => [
+        b.name,
+        b.kind,
+        b.alreadyInstalled ?? false,
+      ]),
+    ).toEqual([
+      ['brand', 'added', false],
+      ['helper', 'added', true],
+    ])
+  })
+
   it('reports newly appearing unsupported sources as skipped', () => {
     const base = snap({unsupported: ['old@git+ssh://x']})
     const head = snap({unsupported: ['old@git+ssh://x', 'new@file:../new']})

@@ -38,6 +38,11 @@ export interface Bump {
    */
   deprecated?: string
   installScript?: boolean
+  /**
+   * For an addition: the base lockfile already had this version, installed by another path (a
+   * transitive dependency made direct, or one another importer added). It is not new to the lockfile.
+   */
+  alreadyInstalled?: boolean
 }
 
 export interface ResolvedDep {
