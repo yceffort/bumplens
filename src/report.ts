@@ -1016,6 +1016,21 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
                 : ''),
           ),
           at,
+          // What changed in them, where both sides are known: the names alone cannot be acted on.
+          (change.viaDetails ?? [])
+            .flatMap((v) => {
+              if (!v.before || !v.after) return []
+              // A code span shows runs of whitespace as one space: sides that differ only there
+              // would read as the same text twice, so they are named and not shown.
+              const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
+              return flat(v.before) === flat(v.after)
+                ? []
+                : [
+                    `${code(clip(v.name, MAX_NAME))} (${beforeAfter(v.before, v.after)})`,
+                  ]
+            })
+            .slice(0, MAX_MEMBERS)
+            .join(', '),
         ),
       )
     else

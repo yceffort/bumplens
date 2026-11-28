@@ -540,6 +540,82 @@ describe('summary box', () => {
 })
 
 describe('package details', () => {
+  it('shows what changed in the types a used export references, not only their names', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'create'}],
+    })
+    const e = p.evidence
+    e.usage = {
+      ...e.usage,
+      total: 1,
+      sites: [site('src/a.ts', 1, ['create', 'spaced'])],
+      usedBySpecifier: {p: ['create', 'spaced']},
+    }
+    e.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'create',
+            kind: 'changed',
+            via: ['Added', 'Instance', 'Options', 'Other', 'Shape'],
+            viaDetails: [
+              // Referenced only now: there is no before to compare with, so only the name is said.
+              {name: 'Added', after: 'interface Added { x: 1; }'},
+              {
+                name: 'Instance',
+                before: 'interface Instance { addresses(): AddressInfo[]; }',
+                after:
+                  'interface Instance { addresses(): (AddressInfo | string)[]; }',
+              },
+              {
+                name: 'Options',
+                before: 'interface Options { timeout: number; }',
+                after: 'interface Options { timeout: number | string; }',
+              },
+              {
+                name: 'Other',
+                before: 'type Other = 1',
+                after: 'type Other = 2',
+              },
+              {
+                name: 'Shape',
+                before: 'type Shape = 1',
+                after: 'type Shape = 2',
+              },
+            ],
+          },
+          {
+            name: 'spaced',
+            kind: 'changed',
+            via: ['Spaced'],
+            // The sides differ by whitespace alone, which a code span cannot show: no "x → x".
+            viaDetails: [
+              {
+                name: 'Spaced',
+                before: "type Spaced = 'a  b'",
+                after: "type Spaced = 'a b'",
+              },
+            ],
+          },
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '- `spaced` 선언은 같고 참조하는 타입(Spaced)이 바뀌었습니다. 쓰는 곳: `src/a.ts:1`.',
+    )
+    expect(md).toContain(
+      '- `create` 선언은 같고 참조하는 타입(Added, Instance, Options 외 2건)이 바뀌었습니다: `Instance` (`interface Instance { addresses(): AddressInfo[]; }` → `interface Instance { addresses(): (AddressInfo | string)[]; }`), `Options` (`interface Options { timeout: number; }` → `interface Options { timeout: number | string; }`), `Other` (`type Other = 1` → `type Other = 2`). 쓰는 곳: `src/a.ts:1`.',
+    )
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      'types it references (Added, Instance, Options and 2 more) changed: `Instance` (`interface Instance { addresses(): AddressInfo[]; }` → ',
+    )
+  })
+
   it('writes API changes in the report language and leaves out a condition that does not tell import from require', () => {
     const p = pkg('p', 'review', {
       reasons: [

@@ -17,12 +17,21 @@ export interface MemberChange {
   after?: string
 }
 
+/** A referenced type that changed, with its declaration on each side from near where they differ. */
+export interface ViaChange {
+  name: string
+  before?: string
+  after?: string
+}
+
 export interface ApiChange {
   name: string
   kind: 'removed' | 'added' | 'changed' | 'deprecated'
   before?: string
   after?: string
   via?: string[]
+  /** What changed in the first of the `via` types, for the report; the prompt gets the names only. */
+  viaDetails?: ViaChange[]
   members?: MemberChange[]
 }
 
@@ -53,6 +62,10 @@ interface Surface {
 const UNRESOLVED = '(re-exported from a module outside the package)'
 const MAX_REF_DEPTH = 3
 const MAX_REFS = 50
+/** Referenced types whose change is kept, and how much of each declaration around the difference. */
+const MAX_VIA_DETAILS = 5
+const VIA_LEAD = 100
+const VIA_WINDOW = 400
 
 const OPTIONS: ts.CompilerOptions = {
   module: ts.ModuleKind.NodeNext,
@@ -336,6 +349,31 @@ function diffMembers(
   return changes
 }
 
+/**
+ * Both declarations from a little before where they first differ: a whole interface can run to
+ * thousands of characters, and the difference is what a reader needs. The text stays as printed,
+ * since whitespace can be the difference (a string literal type).
+ */
+function around(
+  before: string | undefined,
+  after: string | undefined,
+): {before?: string; after?: string} {
+  let same = 0
+  if (before !== undefined && after !== undefined)
+    while (
+      same < before.length &&
+      same < after.length &&
+      before[same] === after[same]
+    )
+      same++
+  const start = Math.max(0, same - VIA_LEAD)
+  const cut = (text: string) => text.slice(start, start + VIA_WINDOW)
+  return {
+    ...(before === undefined ? {} : {before: cut(before)}),
+    ...(after === undefined ? {} : {after: cut(after)}),
+  }
+}
+
 function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
   const changes: ApiChange[] = []
   for (const name of [
@@ -390,9 +428,14 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
         ...(members.length > 0 ? {members} : {}),
       })
     } else {
-      const via = [...new Set([...before.refs.keys(), ...after.refs.keys()])]
-        .filter((ref) => before.refs.get(ref) !== after.refs.get(ref))
-        .map((ref) => ref.slice(ref.lastIndexOf(':') + 1))
+      const changed = [
+        ...new Set([...before.refs.keys(), ...after.refs.keys()]),
+      ].filter((ref) => before.refs.get(ref) !== after.refs.get(ref))
+      const typeName = (ref: string) => ref.slice(ref.lastIndexOf(':') + 1)
+      // As `sort()` orders the names, so the details come in the order of the names shown.
+      const order = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+      const via = changed
+        .map(typeName)
         .filter((ref, index, all) => all.indexOf(ref) === index)
         .sort()
       if (via.length > 0)
@@ -402,6 +445,18 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
           before: before.text,
           after: after.text,
           via,
+          // By reference, not by name: two types of one name in two files each keep their change,
+          // told apart by their file.
+          viaDetails: [...changed]
+            .sort((x, y) => order(typeName(x), typeName(y)) || order(x, y))
+            .slice(0, MAX_VIA_DETAILS)
+            .map((ref) => ({
+              name:
+                changed.filter((r) => typeName(r) === typeName(ref)).length > 1
+                  ? ref
+                  : typeName(ref),
+              ...around(before.refs.get(ref), after.refs.get(ref)),
+            })),
         })
     }
     if (after.deprecated && !before.deprecated)

@@ -463,7 +463,8 @@ export function buildPrompt(
         specifier: d.specifier,
         condition: d.condition,
         status: d.status,
-        changes: d.changes.map((c) => ({
+        // The excerpts of referenced types are for the report: the prompt names the types only.
+        changes: d.changes.map(({viaDetails: _details, ...c}) => ({
           id: ref('A', {
             kind: 'api',
             label: `${d.specifier}: ${c.name} ${c.kind}`,

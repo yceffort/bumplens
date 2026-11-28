@@ -32,6 +32,14 @@ describe('diffApi', async () => {
     expect(change(esm, 'run')).toMatchObject({
       kind: 'changed',
       via: ['Options'],
+      // What changed in the type, not only its name: a reader cannot act on the name alone.
+      viaDetails: [
+        {
+          name: 'Options',
+          before: 'export interface Options {\n    path: string;\n}',
+          after: 'export interface Options {\n    path: number;\n}',
+        },
+      ],
     })
   })
 
@@ -91,6 +99,44 @@ describe('diffApi', async () => {
     expect(find('useA')).toBeUndefined()
     expect(find('useB')).toMatchObject({kind: 'changed', via: ['Options']})
     expect(find('inline')).toMatchObject({kind: 'changed', via: ['Config']})
+  })
+
+  it('keeps the change of each referenced type apart when two share a name, and a change in whitespace alone', async () => {
+    const [d] = await diffApi({
+      name: 'edge9',
+      dirA: fixture('edge9-v1'),
+      dirB: fixture('edge9-v2'),
+      specifiers: [],
+    })
+    const find = (name: string) => d!.changes.find((c) => c.name === name)
+    // Two types named Options, from two files, both changed: one must not hide the other.
+    expect(find('both')?.via).toEqual(['Options'])
+    expect(find('both')?.viaDetails).toEqual([
+      {
+        name: 'a.d.ts:Options',
+        before: 'export interface Options {\n    timeout: number;\n}',
+        after: 'export interface Options {\n    timeout: number | string;\n}',
+      },
+      {
+        name: 'b.d.ts:Options',
+        before: 'export interface Options {\n    retries?: number;\n}',
+        after: 'export interface Options {\n    retries: number;\n}',
+      },
+    ])
+    // The details follow the order of the names they are shown after.
+    expect(find('cased')?.via).toEqual(['Zed', 'alpha'])
+    expect(find('cased')?.viaDetails?.map((v) => v.name)).toEqual([
+      'Zed',
+      'alpha',
+    ])
+    // The accepted literal changed by a space: the two sides stay different.
+    expect(find('spaced')?.viaDetails).toEqual([
+      {
+        name: 'Spaced',
+        before: "export type Spaced = 'a  b';",
+        after: "export type Spaced = 'a b';",
+      },
+    ])
   })
 
   it('does not call an export removed when it moved to an unresolved re-export', async () => {

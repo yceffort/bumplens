@@ -134,6 +134,42 @@ describe('buildPrompt', () => {
     expect(after.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
   })
 
+  it('keeps the excerpts of referenced types, which are for the report, out of the prompt', () => {
+    const {user} = buildPrompt(
+      {
+        ...evidence,
+        api: {
+          status: 'ok',
+          diffs: [
+            {
+              specifier: 'p',
+              condition: 'both',
+              status: 'bundled',
+              unresolved: [],
+              changes: [
+                {
+                  name: 'run',
+                  kind: 'changed',
+                  via: ['Options'],
+                  viaDetails: [
+                    {
+                      name: 'Options',
+                      before: 'BEFORE_TEXT',
+                      after: 'AFTER_TEXT',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      'en',
+    )
+    expect(user).toContain('"via":["Options"]')
+    expect(user).not.toMatch(/viaDetails|BEFORE_TEXT/)
+  })
+
   it('passes later-version OSV counts without claiming the clean one is safe', () => {
     const e = makeEvidence({
       later: {

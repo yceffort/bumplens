@@ -176,6 +176,8 @@ export interface Messages {
     conditions: string,
     via: string,
     where: string,
+    /** The changed declarations of some of those types, or an empty string. */
+    detail: string,
   ) => string
   checkEntry: (specifier: string, condition: string, where: string) => string
   checkIntroduced: (vuln: string) => string
@@ -466,8 +468,8 @@ const ko: Messages = {
     `${name}이(가) 제거됐습니다${paren(conditions)}${before ? `. 이전 선언: ${before}` : ''}. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
   checkChanged: (name, conditions, detail, where) =>
     `${name} 선언이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 타입 검사와 이 경로의 동작을 확인하세요.`,
-  checkVia: (name, conditions, via, where) =>
-    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다${paren(conditions)}. 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
+  checkVia: (name, conditions, via, where, detail) =>
+    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
   checkEntry: (specifier, condition, where) =>
     `${specifier}${condition ? `(${condition})` : ''} 타입 entry가 사라졌습니다. 쓰는 곳: ${where}. 빌드와 타입 검사를 확인하세요.`,
   checkIntroduced: (vuln) =>
@@ -850,8 +852,8 @@ const en: Messages = {
     `${name} was removed${paren(conditions)}${before ? `. It was declared as ${before}` : ''}. Used at ${where}. That code must change before this upgrade.`,
   checkChanged: (name, conditions, detail, where) =>
     `The declaration of ${name} changed${paren(conditions)}${detail ? `: ${detail}` : ''}. Used at ${where}. Check type checking and the behavior of that path.`,
-  checkVia: (name, conditions, via, where) =>
-    `${name} is declared the same, but types it references (${via}) changed${paren(conditions)}. Used at ${where}. Check the parts that use those types.`,
+  checkVia: (name, conditions, via, where, detail) =>
+    `${name} is declared the same, but types it references (${via}) changed${paren(conditions)}${detail ? `: ${detail}` : ''}. Used at ${where}. Check the parts that use those types.`,
   checkEntry: (specifier, condition, where) =>
     `The type entry for ${specifier}${paren(condition)} is gone. Used at ${where}. Check the build and type checking.`,
   checkIntroduced: (vuln) =>
