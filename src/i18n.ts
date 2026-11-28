@@ -234,6 +234,7 @@ export interface Messages {
   listedBelow: (names: string) => string
   listedNewDirect: string
   listedGoneDirect: string
+  listedPlatform: string
   listedOverLimit: string
   listedOtherAdded: string
   listedOtherRemoved: string
@@ -514,6 +515,7 @@ const ko: Messages = {
   listedBelow: (names) => `그 하위 ${names}`,
   listedNewDirect: '새 직접 의존성',
   listedGoneDirect: '빠진 직접 의존성',
+  listedPlatform: '플랫폼별 패키지(os, cpu 제약)라 분석하지 않음',
   listedOverLimit: '분석 한도를 넘어 분석하지 않음',
   listedOtherAdded: '그 밖에 새로 들어옴',
   listedOtherRemoved: '그 밖에 빠짐',
@@ -867,6 +869,8 @@ const en: Messages = {
   listedBelow: (names) => `and below them ${names}`,
   listedNewDirect: 'New direct dependencies',
   listedGoneDirect: 'Removed direct dependencies',
+  listedPlatform:
+    'Platform-specific packages (os or cpu constraint), not analyzed',
   listedOverLimit: 'Over the analysis limit, not analyzed',
   listedOtherAdded: 'Other additions',
   listedOtherRemoved: 'Other removals',

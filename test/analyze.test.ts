@@ -184,4 +184,31 @@ describe('analyzeBumps', () => {
     expect(report.packages.map((p) => p.bump.name)).toEqual(['fixture-api'])
     expect(report.listed.map((b) => b.name)).toEqual(['new-one', 'extra'])
   })
+
+  it('lists a transitive platform-specific package without analyzing it, so it takes no place under the limit', async () => {
+    const binary: Bump = {
+      ...bump,
+      name: '@fixture/linux-x64',
+      direct: false,
+      platform: true,
+    }
+    const report = await analyzeBumps(
+      input([binary, {...binary, name: '@fixture/darwin-arm64'}, bump]),
+      {...options(null), maxPackages: 1},
+    )
+    expect(report.packages.map((p) => p.bump.name)).toEqual(['fixture-api'])
+    expect(report.listed.map((b) => b.name)).toEqual([
+      '@fixture/linux-x64',
+      '@fixture/darwin-arm64',
+    ])
+  })
+
+  it('still analyzes a platform-specific package the project depends on directly', async () => {
+    const report = await analyzeBumps(
+      input([{...bump, platform: true}]),
+      options(null),
+    )
+    expect(report.packages.map((p) => p.bump.name)).toEqual(['fixture-api'])
+    expect(report.listed).toEqual([])
+  })
 })

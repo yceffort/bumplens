@@ -9,6 +9,7 @@ import {
   DEP_FIELDS,
   emptySnapshot,
   isRegistryVersion,
+  platformOnly,
   setImporterDep,
 } from './shared.ts'
 
@@ -17,6 +18,8 @@ interface NpmEntry {
   version?: string
   resolved?: string
   link?: boolean
+  os?: string[]
+  cpu?: string[]
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
@@ -120,6 +123,7 @@ export function parseNpmLock(text: string): LockfileSnapshot {
       continue
     }
     addVersion(snap, self.name, self.version)
+    if (platformOnly(entry)) snap.platform.add(`${self.name}@${self.version}`)
     // npm 7+ installs peers, so an installed peer is a real edge too.
     for (const dep of depNames(entry, [
       'dependencies',

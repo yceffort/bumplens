@@ -9,6 +9,7 @@ interface Spec {
   importers?: Record<string, Record<string, string>>
   dependents?: Record<string, string[]>
   unsupported?: string[]
+  platform?: string[]
 }
 
 function snap(spec: Spec): LockfileSnapshot {
@@ -28,6 +29,7 @@ function snap(spec: Spec): LockfileSnapshot {
     s.dependents.set(child, new Set(parents))
   }
   for (const u of spec.unsupported ?? []) s.unsupported.add(u)
+  for (const key of spec.platform ?? []) s.platform.add(key)
   return s
 }
 
@@ -242,6 +244,26 @@ describe('diffSnapshots', () => {
       'c',
       'a',
       'b',
+    ])
+  })
+
+  it('marks a changed package the lockfile ties to an os or cpu as platform-specific', () => {
+    const base = snap({
+      versions: {tool: ['1.0.0'], '@tool/linux-x64': ['1.0.0']},
+      importers: {'.': {tool: 'tool@1.0.0'}},
+      dependents: {'@tool/linux-x64@1.0.0': ['tool@1.0.0']},
+      platform: ['@tool/linux-x64@1.0.0'],
+    })
+    const head = snap({
+      versions: {tool: ['1.1.0'], '@tool/linux-x64': ['1.1.0']},
+      importers: {'.': {tool: 'tool@1.1.0'}},
+      dependents: {'@tool/linux-x64@1.1.0': ['tool@1.1.0']},
+      platform: ['@tool/linux-x64@1.1.0'],
+    })
+    const bumps = diffSnapshots(base, head).bumps
+    expect(bumps.map((b) => [b.name, b.platform ?? false])).toEqual([
+      ['tool', false],
+      ['@tool/linux-x64', true],
     ])
   })
 

@@ -66,4 +66,45 @@ describe('parseNpmLock', () => {
       UnsupportedLockfileError,
     )
   })
+
+  it('marks packages with an os or cpu constraint as platform-specific', () => {
+    const lock = parseNpmLock(
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': {dependencies: {tool: '^1.0.0'}},
+          'node_modules/tool': {
+            version: '1.0.0',
+            optionalDependencies: {
+              '@tool/linux-x64': '1.0.0',
+              '@tool/any-arm64': '1.0.0',
+              '@tool/portable': '1.0.0',
+            },
+          },
+          // npm reads a lone `any` as every platform: no constraint.
+          'node_modules/@tool/portable': {
+            version: '1.0.0',
+            optional: true,
+            os: ['any'],
+            cpu: ['any'],
+          },
+          'node_modules/@tool/linux-x64': {
+            version: '1.0.0',
+            optional: true,
+            os: ['linux'],
+            cpu: ['x64'],
+          },
+          'node_modules/@tool/any-arm64': {
+            version: '1.0.0',
+            optional: true,
+            cpu: ['arm64'],
+          },
+        },
+      }),
+    )
+    expect([...lock.platform].sort()).toEqual([
+      '@tool/any-arm64@1.0.0',
+      '@tool/linux-x64@1.0.0',
+    ])
+  })
 })

@@ -1733,7 +1733,7 @@ function summaryBox(
 /**
  * The changes not analyzed, grouped by why they changed: under the analyzed upgrade whose
  * dependencies they are (its own first, then those below them), new or removed direct dependencies,
- * those over the analysis limit, and the rest. A package reached through two analyzed upgrades is
+ * per-platform builds, those over the analysis limit, and the rest. A package reached through two analyzed upgrades is
  * listed under both: the lockfile says where it hangs, not which upgrade caused it.
  */
 function listedSection(
@@ -1807,7 +1807,17 @@ function listedSection(
       rest.filter((b) => b.direct && b.kind === 'removed'),
       false,
     ],
-    [m.listedOverLimit, rest.filter((b) => b.from && b.to), true],
+    // Only transitive ones are left out for this; a direct one here is over the limit.
+    [
+      m.listedPlatform,
+      rest.filter((b) => b.from && b.to && b.platform && !b.direct),
+      true,
+    ],
+    [
+      m.listedOverLimit,
+      rest.filter((b) => b.from && b.to && (b.direct || !b.platform)),
+      true,
+    ],
     [
       m.listedOtherAdded,
       rest.filter((b) => !b.direct && b.kind === 'added'),
@@ -1821,7 +1831,7 @@ function listedSection(
   ]
   for (const [title, items, both] of groups) {
     if (items.length === 0) continue
-    // Bumps over the limit changed version: both sides say what was not analyzed.
+    // These bumps changed version: both sides say what was not analyzed.
     const shown = both
       ? names(
           items,

@@ -2293,6 +2293,48 @@ describe('what changed', () => {
     )
   })
 
+  it('lists platform-specific packages it did not analyze under their own reason, not as over the limit', () => {
+    const bump = (name: string, platform: boolean): PackageReport['bump'] => ({
+      name,
+      from: '0.25.12',
+      to: '0.28.2',
+      kind: 'upgrade',
+      change: 'minor',
+      direct: false,
+      pairing: 'heuristic',
+      importNames: [],
+      importers: [],
+      dependents: [],
+      ...(platform ? {platform: true} : {}),
+    })
+    const md = renderMarkdown(
+      report([pkg('vitest', 'safe')], {
+        listed: [
+          bump('@esbuild/linux-x64', true),
+          bump('@esbuild/darwin-arm64', true),
+          bump('late', false),
+        ],
+      }),
+    )
+    expect(md).toContain(
+      [
+        '분석하지 않은 변경 3개:',
+        '',
+        '- 플랫폼별 패키지(os, cpu 제약)라 분석하지 않음: `@esbuild/linux-x64` 0.25.12 → 0.28.2, `@esbuild/darwin-arm64` 0.25.12 → 0.28.2',
+        '- 분석 한도를 넘어 분석하지 않음: `late` 0.25.12 → 0.28.2',
+      ].join('\n'),
+    )
+    const en = renderMarkdown(
+      report([pkg('vitest', 'safe')], {
+        language: 'en',
+        listed: [bump('@esbuild/linux-x64', true)],
+      }),
+    )
+    expect(en).toContain(
+      '- Platform-specific packages (os or cpu constraint), not analyzed: `@esbuild/linux-x64` 0.25.12 → 0.28.2',
+    )
+  })
+
   it('escapes a pipe in code only inside a table cell', () => {
     const p = pkg('p', 'review')
     p.evidence.usage = {

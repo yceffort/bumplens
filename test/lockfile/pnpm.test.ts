@@ -90,6 +90,35 @@ describe('parsePnpmLock', () => {
     )
     expect([...snap.importers.keys()].sort()).toEqual(['.', 'apps/docs'])
   })
+
+  it('marks packages with an os or cpu constraint as platform-specific', () => {
+    const lock = parsePnpmLock(
+      [
+        "lockfileVersion: '9.0'",
+        'importers:',
+        '  .:',
+        '    dependencies:',
+        '      tool:',
+        '        specifier: ^1.0.0',
+        '        version: 1.0.0',
+        'packages:',
+        "  '@tool/linux-x64@1.0.0':",
+        '    resolution: {integrity: sha512-x}',
+        '    cpu: [x64]',
+        '    os: [linux]',
+        '  tool@1.0.0:',
+        '    resolution: {integrity: sha512-y}',
+        'snapshots:',
+        "  '@tool/linux-x64@1.0.0':",
+        '    optional: true',
+        '  tool@1.0.0:',
+        '    optionalDependencies:',
+        "      '@tool/linux-x64': 1.0.0",
+        '',
+      ].join('\n'),
+    )
+    expect([...lock.platform]).toEqual(['@tool/linux-x64@1.0.0'])
+  })
 })
 
 describe('parsePnpmLock with a pnpm 12 lockfile', () => {
