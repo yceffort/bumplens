@@ -78,7 +78,15 @@ describe('parseNpmLock', () => {
             optionalDependencies: {
               '@tool/linux-x64': '1.0.0',
               '@tool/any-arm64': '1.0.0',
+              '@tool/portable': '1.0.0',
             },
+          },
+          // npm reads a lone `any` as every platform: no constraint.
+          'node_modules/@tool/portable': {
+            version: '1.0.0',
+            optional: true,
+            os: ['any'],
+            cpu: ['any'],
           },
           'node_modules/@tool/linux-x64': {
             version: '1.0.0',

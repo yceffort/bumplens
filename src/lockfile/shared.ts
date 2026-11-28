@@ -12,12 +12,18 @@ export function emptySnapshot(): LockfileSnapshot {
   }
 }
 
-/** Whether a lockfile entry is limited to some `os` or `cpu`, as the per-platform builds of a binary are. */
+/**
+ * Whether a lockfile entry is limited to some `os` or `cpu`, as the per-platform builds of a binary
+ * are. A lone `any` is how a package says every platform, which limits nothing.
+ */
 export function platformOnly(
   entry: {os?: unknown; cpu?: unknown} | null | undefined,
 ): boolean {
   return [entry?.os, entry?.cpu].some(
-    (value) => Array.isArray(value) && value.length > 0,
+    (value) =>
+      Array.isArray(value) &&
+      value.length > 0 &&
+      !(value.length === 1 && value[0] === 'any'),
   )
 }
 
