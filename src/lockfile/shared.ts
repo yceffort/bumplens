@@ -9,6 +9,7 @@ export function emptySnapshot(): LockfileSnapshot {
     dependents: new Map(),
     unsupported: new Set(),
     platform: new Set(),
+    roots: {runtime: new Set(), dev: new Set()},
   }
 }
 
@@ -66,10 +67,14 @@ export function setImporterDep(
   importer: string,
   importName: string,
   dep: ResolvedDep,
+  field: (typeof DEP_FIELDS)[number],
 ): void {
   let deps = snap.importers.get(importer)
   if (!deps) snap.importers.set(importer, (deps = new Map()))
   deps.set(importName, dep)
+  snap.roots[field === 'devDependencies' ? 'dev' : 'runtime'].add(
+    `${dep.name}@${dep.version}`,
+  )
 }
 
 export const DEP_FIELDS = [

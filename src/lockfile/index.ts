@@ -322,6 +322,22 @@ function transitiveBumps(
   return [...bumps.values()]
 }
 
+/** `name@version` of everything installed for `roots`: the roots and all they depend on. */
+function reach(snap: LockfileSnapshot, roots: Set<string>): Set<string> {
+  const edges = parentEdges(snap)
+  const seen = new Set(roots)
+  const queue = [...roots]
+  for (let parent = queue.pop(); parent; parent = queue.pop())
+    for (const [child, versions] of edges.get(parent) ?? [])
+      for (const version of versions) {
+        const key = `${child}@${version}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        queue.push(key)
+      }
+  return seen
+}
+
 const CHANGE_RANK: Record<SemverChange, number> = {
   major: 0,
   minor: 1,
@@ -394,6 +410,23 @@ export function diffSnapshots(
 ): {bumps: Bump[]; skipped: string[]} {
   const direct = directBumps(base, head)
   const bumps = [...direct, ...transitiveBumps(base, head, direct)]
+  // What each lockfile installs for running the project and for developing it, read once a side.
+  const reached = new Map<
+    LockfileSnapshot,
+    Record<'runtime' | 'dev', Set<string>>
+  >()
+  const reachedIn = (snap: LockfileSnapshot) => {
+    let sets = reached.get(snap)
+    if (!sets)
+      reached.set(
+        snap,
+        (sets = {
+          runtime: reach(snap, snap.roots.runtime),
+          dev: reach(snap, snap.roots.dev),
+        }),
+      )
+    return sets
+  }
   for (const bump of bumps) {
     bump.importNames.sort()
     bump.importers.sort()
@@ -405,6 +438,12 @@ export function diffSnapshots(
     const version = bump.to ?? bump.from
     const side = bump.to ? head : base
     if (side.platform.has(`${bump.name}@${version}`)) bump.platform = true
+    const {runtime, dev} = reachedIn(side)
+    if (
+      dev.has(`${bump.name}@${version}`) &&
+      !runtime.has(`${bump.name}@${version}`)
+    )
+      bump.dev = true
     if (!bump.direct) {
       const paths = version
         ? dependencyPaths(side, `${bump.name}@${version}`)

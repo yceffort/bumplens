@@ -10,6 +10,8 @@ interface Spec {
   dependents?: Record<string, string[]>
   unsupported?: string[]
   platform?: string[]
+  /** `name@version` an importer has under devDependencies; other importer entries count as runtime. */
+  dev?: string[]
 }
 
 function snap(spec: Spec): LockfileSnapshot {
@@ -30,6 +32,11 @@ function snap(spec: Spec): LockfileSnapshot {
   }
   for (const u of spec.unsupported ?? []) s.unsupported.add(u)
   for (const key of spec.platform ?? []) s.platform.add(key)
+  for (const deps of s.importers.values())
+    for (const dep of deps.values()) {
+      const key = `${dep.name}@${dep.version}`
+      ;(spec.dev?.includes(key) ? s.roots.dev : s.roots.runtime).add(key)
+    }
   return s
 }
 
@@ -265,6 +272,34 @@ describe('diffSnapshots', () => {
       ['tool', false],
       ['@tool/linux-x64', true],
     ])
+  })
+
+  it('marks what only devDependencies bring in, direct or below one, and nothing runtime also reaches', () => {
+    const lock = (v: string) =>
+      snap({
+        versions: {
+          app: [v],
+          tool: [v],
+          'tool-helper': [v],
+          shared: [v],
+        },
+        importers: {'.': {app: `app@${v}`, tool: `tool@${v}`}},
+        dependents: {
+          [`tool-helper@${v}`]: [`tool@${v}`],
+          [`shared@${v}`]: [`tool@${v}`, `app@${v}`],
+        },
+        dev: [`tool@${v}`],
+      })
+    const bumps = diffSnapshots(lock('1.0.0'), lock('1.1.0')).bumps
+    expect(
+      Object.fromEntries(bumps.map((b) => [b.name, b.dev ?? false])),
+    ).toEqual({app: false, tool: true, 'tool-helper': true, shared: false})
+  })
+
+  it('leaves a package no importer reaches unmarked: the lockfile does not say what it is for', () => {
+    const base = snap({versions: {stray: ['1.0.0']}})
+    const head = snap({versions: {stray: ['1.1.0']}})
+    expect(diffSnapshots(base, head).bumps[0]?.dev).toBeUndefined()
   })
 
   it('reports newly appearing unsupported sources as skipped', () => {

@@ -49,9 +49,9 @@ function resolveRef(depName: string, ref: string): ResolvedDep | null {
 
 function depEntries(
   section: Record<string, unknown> | null | undefined,
-): [string, string][] {
+): [string, string, (typeof DEP_FIELDS)[number]][] {
   if (!section) return []
-  const entries: [string, string][] = []
+  const entries: [string, string, (typeof DEP_FIELDS)[number]][] = []
   for (const field of DEP_FIELDS) {
     const deps = section[field]
     if (!deps || typeof deps !== 'object') continue
@@ -60,7 +60,7 @@ function depEntries(
         typeof value === 'string'
           ? value
           : (value as {version?: unknown} | null)?.version
-      if (typeof ref === 'string') entries.push([name, ref])
+      if (typeof ref === 'string') entries.push([name, ref, field])
     }
   }
   return entries
@@ -101,9 +101,9 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
   for (const [importer, section] of Object.entries(doc.importers ?? {})) {
     // Keep importers without dependencies too: they mark workspace boundaries for usage scans.
     if (!snap.importers.has(importer)) snap.importers.set(importer, new Map())
-    for (const [importName, ref] of depEntries(section)) {
+    for (const [importName, ref, field] of depEntries(section)) {
       const dep = resolveRef(importName, ref)
-      if (dep) setImporterDep(snap, importer, importName, dep)
+      if (dep) setImporterDep(snap, importer, importName, dep, field)
     }
   }
 

@@ -67,6 +67,26 @@ describe('parseNpmLock', () => {
     )
   })
 
+  it('keeps which importer field brings a direct dependency in', () => {
+    const lock = parseNpmLock(
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            dependencies: {app: '^1.0.0'},
+            optionalDependencies: {extra: '^1.0.0'},
+            devDependencies: {tool: '^1.0.0'},
+          },
+          'node_modules/app': {version: '1.0.0'},
+          'node_modules/extra': {version: '1.0.0', optional: true},
+          'node_modules/tool': {version: '1.0.0', dev: true},
+        },
+      }),
+    )
+    expect([...lock.roots.runtime].sort()).toEqual(['app@1.0.0', 'extra@1.0.0'])
+    expect([...lock.roots.dev]).toEqual(['tool@1.0.0'])
+  })
+
   it('marks packages with an os or cpu constraint as platform-specific', () => {
     const lock = parseNpmLock(
       JSON.stringify({

@@ -87,6 +87,9 @@ export interface Messages {
   compactChangesNote: string
   direct: string
   transitive: string
+  /** Appended to direct or transitive in the table for a package installed only for development. */
+  devMark: string
+  devOnly: string
   kind: Record<BumpKind, string>
   verdict: Record<Verdict, string>
   status: Record<EvidenceStatus, string>
@@ -324,6 +327,8 @@ const ko: Messages = {
     '댓글 길이 예산 때문에 더 짧은 수집 근거 목록으로 보여 줍니다.',
   direct: '직접',
   transitive: '전이',
+  devMark: '(dev)',
+  devOnly: '개발 의존성',
   kind: {
     upgrade: '업그레이드',
     downgrade: '다운그레이드',
@@ -555,6 +560,7 @@ const ko: Messages = {
   guide: [
     '**판정**: ✅ 안전은 수집한 근거에서 위험 신호를 찾지 못했다는 뜻이며 안전을 보증하지 않습니다. 🟡 검토 필요는 사람이 확인할 항목이 있다는 뜻, 🔴 위험은 그대로 올리면 문제가 될 근거가 있다는 뜻, ⚪ 판정 없음은 판정할 근거가 없다는 뜻입니다.',
     '**판정 규칙**: 결정론적 규칙(쓰는 export의 제거나 선언 변경, 쓰는 경로의 타입 entry 사라짐, 새로 생기거나 남는 취약점, deprecated, 설치할 때 실행되는 스크립트의 추가나 변경, repository 변경)이 하한을 정합니다. 최종 판정은 이 하한보다 낮아지지 않습니다. 하한이 없으면 LLM 판정을 쓰고, 둘 다 없으면 판정 없음입니다. 배포물, 파일 diff, API, 사용처, 취약점 조회 중 하나라도 실패하면 안전 판정을 줄 수 없습니다.',
+    '**구분**: 직접은 `package.json`에 적은 의존성, 전이는 그 의존성이 끌어오는 패키지입니다. (dev)는 devDependencies를 통해서만 설치되고 런타임 의존성(dependencies, optionalDependencies)에서는 닿지 않는 패키지입니다. 판정에는 쓰지 않습니다.',
     '**근거 수집**: 수집됨은 조회가 성공했다는 뜻이지 문제가 없다는 뜻이 아닙니다. 일부만은 결과 일부가 빠졌다는 뜻입니다.',
     '**참조 지점**: git이 추적하는 JS, TS 파일에서 이 패키지를 가리키는 `import`, `export from`, `require()`, `import()` 문의 수입니다. 실제 실행 경로나 취약점 도달 가능성을 뜻하지 않습니다.',
     '**취약점**: OSV ID 단위로 셉니다. 해소는 이번 변경으로 벗어나는 것, 남음은 두 버전 모두 해당하는 것, 신규는 대상 버전에만 해당하는 것입니다.',
@@ -672,6 +678,8 @@ const en: Messages = {
     'Shown as the shorter list of collected evidence to fit the comment.',
   direct: 'direct',
   transitive: 'transitive',
+  devMark: ' (dev)',
+  devOnly: 'development only',
   kind: {
     upgrade: 'upgrade',
     downgrade: 'downgrade',
@@ -925,6 +933,7 @@ const en: Messages = {
   guide: [
     '**Verdict**: ✅ safe means no risk signal was found in the collected evidence; it is not a guarantee. 🟡 review means there are items a person should check, 🔴 risky means there is evidence the upgrade will cause problems as is, and ⚪ unknown means there was nothing to base a verdict on.',
     '**Rules**: deterministic rules (a used export removed or redeclared, the type entry of a used path gone, new or remaining vulnerabilities, deprecation, an install script added or changed, a repository change) set a floor. The final verdict is never below that floor. Without a floor the LLM verdict is used, and with neither the verdict is unknown. If the tarball, file diff, API, usage or vulnerability lookup fails, the verdict cannot be safe.',
+    '**Type**: direct is a dependency written in `package.json`, transitive is a package those bring in. (dev) marks a package installed only through devDependencies, which no runtime dependency (dependencies, optionalDependencies) reaches. It does not change the verdict.',
     '**Evidence collection**: collected means the lookup succeeded, not that nothing is wrong. Partial means some results are missing.',
     '**References**: the number of `import`, `export from`, `require()` and `import()` statements that point at this package in git-tracked JS and TS files. They do not mean the code runs or that a vulnerability is reachable.',
     '**Vulnerabilities**: counted by OSV id. Resolved ones affect only the old version, remaining ones affect both, and introduced ones affect only the target version.',
