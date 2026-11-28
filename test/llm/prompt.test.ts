@@ -68,6 +68,35 @@ describe('buildPrompt', () => {
     expect(buildPrompt(evidence, 'ko').system).toContain('Korean')
   })
 
+  it('gives a cache key that what time alone changes leaves the same', () => {
+    const at = (ageDays: number, comments: number, title = 'crash') =>
+      buildPrompt(
+        {
+          ...evidence,
+          registry: {...evidence.registry, ageDays},
+          upstream: {
+            ...evidence.upstream,
+            issues: evidence.upstream.issues.map((i) => ({
+              ...i,
+              comments,
+              title,
+            })),
+          },
+        },
+        'en',
+      )
+    // The prompt carries the exact day count and comment count; the key does not move with them.
+    expect(at(2, 1).user).not.toBe(at(5, 9).user)
+    expect(at(2, 1).user).toContain('"targetAgeDays":2')
+    expect(at(2, 1).cacheKey).toBe(at(5, 9).cacheKey)
+    // A version out today, one out this week and an older one are told apart.
+    expect(at(0, 1).cacheKey).not.toBe(at(2, 1).cacheKey)
+    expect(at(6, 1).cacheKey).not.toBe(at(7, 1).cacheKey)
+    expect(at(7, 1).cacheKey).toBe(at(400, 1).cacheKey)
+    // Anything else in the evidence still asks again.
+    expect(at(2, 1, 'another issue').cacheKey).not.toBe(at(2, 1).cacheKey)
+  })
+
   it('passes later-version OSV counts without claiming the clean one is safe', () => {
     const e = makeEvidence({
       later: {

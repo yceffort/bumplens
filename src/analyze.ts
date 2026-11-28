@@ -113,7 +113,7 @@ async function judge(
 ): Promise<PackageReport> {
   const bump = evidence.bump
   const floor = floorFor(evidence)
-  const {system, user, refs, excerpts, excerptsCut, usageComplete} =
+  const {system, user, refs, excerpts, excerptsCut, usageComplete, cacheKey} =
     buildPrompt(evidence, opts.language)
   let llm: LlmResult | undefined
   let llmError: string | undefined
@@ -121,7 +121,12 @@ async function judge(
   if (opts.provider && ask) {
     const provider = opts.provider
     const cache = opts.llmCache
-      ? answerCache(opts.llmCache, provider.id ?? provider.label, system, user)
+      ? answerCache(
+          opts.llmCache,
+          provider.id ?? provider.label,
+          system,
+          cacheKey,
+        )
       : undefined
     const parse = (answer: string) =>
       parseLlmResponse(answer, refs, {usageComplete, evidence: user})

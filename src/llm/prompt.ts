@@ -320,6 +320,12 @@ export function buildPrompt(
   excerptsCut: number
   /** Every usage site and call the scan found is in the prompt: only then can a change not apply. */
   usageComplete: boolean
+  /**
+   * The prompt with what time alone changes left out, to key a kept answer by: the target's age as
+   * out today, this week or earlier, and no comment counts of issue candidates. The answer to a
+   * prompt that differs only in those is the same answer.
+   */
+  cacheKey: string
 } {
   const refs = new Map<string, EvidenceRef>()
   const counters = {I: 0, V: 0, R: 0, U: 0, A: 0, L: 0, F: 0, M: 0, C: 0}
@@ -808,6 +814,27 @@ export function buildPrompt(
     }
   }
   const user = JSON.stringify(payload)
+  const age = evidence.registry.targetAgeDays
+  const cacheKey =
+    payload === evidence
+      ? JSON.stringify({
+          ...evidence,
+          registry: {
+            ...evidence.registry,
+            targetAgeDays:
+              age === undefined
+                ? undefined
+                : age < 1
+                  ? 'out today'
+                  : age < 7
+                    ? 'out this week'
+                    : 'out a week or more',
+          },
+          issueCandidates: evidence.issueCandidates.map(
+            ({comments: _comments, ...issue}) => issue,
+          ),
+        })
+      : user
   // Offer only the ids the model can still see, so a trimmed item cannot be cited. Read them from
   // the evidence items themselves: package text in the payload could contain an id-like string.
   const visible = new Set<string>()
@@ -842,5 +869,6 @@ export function buildPrompt(
         ? evidence.diffExcerpts.filter((x) => x.truncated).length
         : 0,
     usageComplete: payload === evidence && evidence.usage.complete,
+    cacheKey,
   }
 }
