@@ -214,7 +214,7 @@ export interface Messages {
   vulnResolved: string
   vulnRemaining: string
   vulnIntroduced: string
-  releasesInRange: string
+  releasesInRange: (shown: number, total: number) => string
   laterVersions: (shown: number, total: number) => string
   issueCandidates: string
   deprecated: string
@@ -491,7 +491,10 @@ const ko: Messages = {
   vulnResolved: '이번 변경으로 벗어나는 취약점',
   vulnRemaining: '여전히 남는 취약점',
   vulnIntroduced: '이번 변경으로 새로 생기는 취약점',
-  releasesInRange: '범위 안 릴리즈 노트',
+  releasesInRange: (shown, total) =>
+    shown < total
+      ? `범위 안 릴리즈 노트 (전체 ${total}개 중 최신 ${shown}개)`
+      : '범위 안 릴리즈 노트',
   laterVersions: (shown, total) =>
     shown < total
       ? `이후 버전 (전체 ${total}개 중 처음 ${shown}개)`
@@ -845,7 +848,10 @@ const en: Messages = {
   vulnResolved: 'Vulnerabilities this change moves out of',
   vulnRemaining: 'Vulnerabilities still present',
   vulnIntroduced: 'Vulnerabilities introduced by this change',
-  releasesInRange: 'Release notes in range',
+  releasesInRange: (shown, total) =>
+    shown < total
+      ? `Release notes in range (newest ${shown} of ${total})`
+      : 'Release notes in range',
   laterVersions: (shown, total) =>
     shown < total
       ? `Later versions (first ${shown} of ${total})`
