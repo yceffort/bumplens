@@ -1,5 +1,8 @@
+import {readFileSync} from 'node:fs'
+
 import {describe, expect, it} from 'vitest'
 
+import type {PackageEvidence} from '../../src/evidence.ts'
 import {buildPrompt, PROMPT_BUDGET} from '../../src/llm/prompt.ts'
 import {makeEvidence, excerpt} from '../helpers.ts'
 
@@ -66,6 +69,69 @@ describe('buildPrompt', () => {
     expect(user).toContain('"id":"U1"')
     expect(system).toContain('English')
     expect(buildPrompt(evidence, 'ko').system).toContain('Korean')
+  })
+
+  it('gives a cache key that what time alone changes leaves the same', () => {
+    const at = (ageDays: number, comments: number, title = 'crash') =>
+      buildPrompt(
+        {
+          ...evidence,
+          registry: {...evidence.registry, ageDays},
+          upstream: {
+            ...evidence.upstream,
+            issues: evidence.upstream.issues.map((i) => ({
+              ...i,
+              comments,
+              title,
+            })),
+          },
+        },
+        'en',
+      )
+    // The prompt carries the exact day count and comment count; the key does not move with them.
+    expect(at(2, 1).user).not.toBe(at(5, 9).user)
+    expect(at(2, 1).user).toContain('"targetAgeDays":2')
+    expect(at(2, 1).cacheKey).toBe(at(5, 9).cacheKey)
+    // A version out today, one out this week and an older one are told apart.
+    expect(at(0, 1).cacheKey).not.toBe(at(2, 1).cacheKey)
+    expect(at(6, 1).cacheKey).not.toBe(at(7, 1).cacheKey)
+    expect(at(7, 1).cacheKey).toBe(at(400, 1).cacheKey)
+    // Anything else in the evidence still asks again.
+    expect(at(2, 1, 'another issue').cacheKey).not.toBe(at(2, 1).cacheKey)
+  })
+
+  it('keeps the cache key when such a number gets a digit wider in a prompt cut to the budget', () => {
+    // A real run's evidence, far over the budget: what fits is decided to the character.
+    const axios = JSON.parse(
+      readFileSync(
+        new URL(
+          '../../eval/axios-1.16.0-1.21.1/evidence.json',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+    ) as PackageEvidence
+    const at = (ageDays: number, comments: number) =>
+      buildPrompt(
+        {
+          ...axios,
+          registry: {...axios.registry, ageDays},
+          upstream: {
+            ...axios.upstream,
+            issues: axios.upstream.issues.map((issue) => ({
+              ...issue,
+              comments,
+            })),
+          },
+        },
+        'en',
+      )
+    const before = at(99, 9)
+    const after = at(100, 10)
+    expect(axios.upstream.issues.length).toBeGreaterThan(0)
+    expect(after.user).not.toBe(before.user)
+    expect(after.cacheKey).toBe(before.cacheKey)
+    expect(after.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
   })
 
   it('passes later-version OSV counts without claiming the clean one is safe', () => {
