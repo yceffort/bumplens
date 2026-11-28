@@ -2335,6 +2335,33 @@ describe('what changed', () => {
     )
   })
 
+  it('shows the newest release notes in range and says how many there are when they do not all fit', () => {
+    const p = pkg('zod', 'review')
+    p.evidence.upstream.range = Array.from({length: 12}, (_, i) => ({
+      version: `4.0.${i + 1}`,
+      tag: `v4.0.${i + 1}`,
+      url: `https://github.com/o/r/releases/tag/v4.0.${i + 1}`,
+      body: 'x',
+    }))
+    const md = renderMarkdown(report([p]))
+    const link = (n: number) =>
+      `[v4.0.${n}](https://github.com/o/r/releases/tag/v4.0.${n})`
+    const line = `**범위 안 릴리즈 노트 (전체 12개 중 최신 10개)**: ${Array.from({length: 10}, (_, i) => link(i + 3)).join(', ')}`
+    // Under the change details and again among the collected facts: both lists say they are cut.
+    expect(md.split(line)).toHaveLength(3)
+    // The target version's notes are the ones to read first; the oldest are the ones left out.
+    expect(md).not.toContain(link(1))
+    expect(
+      renderMarkdown(report([p], {language: 'en'})).split(
+        '**Release notes in range (newest 10 of 12)**: ',
+      ),
+    ).toHaveLength(3)
+    p.evidence.upstream.range = p.evidence.upstream.range.slice(0, 2)
+    expect(renderMarkdown(report([p]))).toContain(
+      `**범위 안 릴리즈 노트**: ${link(1)}, ${link(2)}`,
+    )
+  })
+
   it('escapes a pipe in code only inside a table cell', () => {
     const p = pkg('p', 'review')
     p.evidence.usage = {

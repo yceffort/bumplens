@@ -1029,6 +1029,20 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   return out.length > 0 ? out.map((line) => `- ${line}`) : [m.noChecks]
 }
 
+/**
+ * The release notes in the range as links, oldest first. When they do not all fit, the newest ones
+ * and how many there are in all: the notes of the target version are the ones to read first.
+ */
+function releasesLine(p: PackageReport, m: Messages, cuts: boolean): string {
+  const range = p.evidence.upstream.range
+  const shown = range.slice(-MAX_LIST)
+  return `- **${m.releasesInRange(shown.length, range.length)}**: ${shown
+    .map(
+      (r) => `${link(r.tag, r.url)}${cuts && r.truncated ? ` ${m.cut}` : ''}`,
+    )
+    .join(', ')}`
+}
+
 function severityTable(p: PackageReport, m: Messages): string[] {
   const osv = p.evidence.osv
   const groups: [VulnGroup, Vuln[]][] = [
@@ -1138,14 +1152,7 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
         .join(', ')}`,
     )
   }
-  if (e.upstream.range.length > 0) {
-    out.push(
-      `- **${m.releasesInRange}**: ${e.upstream.range
-        .slice(0, MAX_LIST)
-        .map((r) => link(r.tag, r.url))
-        .join(', ')}`,
-    )
-  }
+  if (e.upstream.range.length > 0) out.push(releasesLine(p, m, false))
   if (e.upstream.issues.length > 0) {
     out.push(`- **${m.issueCandidates}**`)
     out.push(
@@ -1286,13 +1293,7 @@ function changeSources(
             : m.changelogFailed
       }`,
     )
-  if (e.upstream.range.length > 0)
-    out.push(
-      `- **${m.releasesInRange}**: ${e.upstream.range
-        .slice(0, MAX_LIST)
-        .map((r) => `${link(r.tag, r.url)}${r.truncated ? ` ${m.cut}` : ''}`)
-        .join(', ')}`,
-    )
+  if (e.upstream.range.length > 0) out.push(releasesLine(p, m, true))
   const {files, bundles} = codeFiles(p)
   if (files.length > 0) {
     const limit = compact ? MAX_CHANGES_COMPACT : MAX_CODE_FILES
