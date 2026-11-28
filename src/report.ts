@@ -1016,6 +1016,17 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
                 : ''),
           ),
           at,
+          // What changed in them, where both sides are known: the names alone cannot be acted on.
+          (change.viaDetails ?? [])
+            .flatMap((v) =>
+              v.before && v.after
+                ? [
+                    `${code(clip(v.name, MAX_NAME))} (${beforeAfter(v.before, v.after)})`,
+                  ]
+                : [],
+            )
+            .slice(0, MAX_MEMBERS)
+            .join(', '),
         ),
       )
     else

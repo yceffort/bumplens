@@ -32,6 +32,14 @@ describe('diffApi', async () => {
     expect(change(esm, 'run')).toMatchObject({
       kind: 'changed',
       via: ['Options'],
+      // What changed in the type, not only its name: a reader cannot act on the name alone.
+      viaDetails: [
+        {
+          name: 'Options',
+          before: 'export interface Options { path: string; }',
+          after: 'export interface Options { path: number; }',
+        },
+      ],
     })
   })
 
