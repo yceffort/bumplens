@@ -432,6 +432,8 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
         ...new Set([...before.refs.keys(), ...after.refs.keys()]),
       ].filter((ref) => before.refs.get(ref) !== after.refs.get(ref))
       const typeName = (ref: string) => ref.slice(ref.lastIndexOf(':') + 1)
+      // As `sort()` orders the names, so the details come in the order of the names shown.
+      const order = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
       const via = changed
         .map(typeName)
         .filter((ref, index, all) => all.indexOf(ref) === index)
@@ -446,10 +448,7 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
           // By reference, not by name: two types of one name in two files each keep their change,
           // told apart by their file.
           viaDetails: [...changed]
-            .sort(
-              (x, y) =>
-                typeName(x).localeCompare(typeName(y)) || x.localeCompare(y),
-            )
+            .sort((x, y) => order(typeName(x), typeName(y)) || order(x, y))
             .slice(0, MAX_VIA_DETAILS)
             .map((ref) => ({
               name:

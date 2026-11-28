@@ -123,6 +123,12 @@ describe('diffApi', async () => {
         after: 'export interface Options {\n    retries: number;\n}',
       },
     ])
+    // The details follow the order of the names they are shown after.
+    expect(find('cased')?.via).toEqual(['Zed', 'alpha'])
+    expect(find('cased')?.viaDetails?.map((v) => v.name)).toEqual([
+      'Zed',
+      'alpha',
+    ])
     // The accepted literal changed by a space: the two sides stay different.
     expect(find('spaced')?.viaDetails).toEqual([
       {
