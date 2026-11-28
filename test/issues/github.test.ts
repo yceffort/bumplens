@@ -192,6 +192,55 @@ describe('fetchUpstream', () => {
     expect(search.searchParams.get('q')).toBe('repo:o/r is:issue "1.1.0"')
   })
 
+  it('asks only for issues opened since the target was published, and leaves out requests, docs and questions', async () => {
+    clearReleaseCache()
+    const issue = (number: number, title: string, labels: string[] = []) => ({
+      number,
+      title,
+      state: 'open',
+      labels: labels.map((name) => ({name})),
+      comments: 0,
+      html_url: `https://github.com/o/r/issues/${number}`,
+      body: '',
+    })
+    const {fetch, calls} = fakeFetch({
+      releases,
+      search: {
+        incomplete_results: false,
+        items: [
+          issue(1, 'crash on start in 1.1.0', ['bug']),
+          issue(2, 'Support streaming', ['enhancement']),
+          issue(3, 'Feature request: a partial() that keeps keys'),
+          issue(4, 'docs: broken logo in the README'),
+          issue(5, 'How do I configure the retry?', ['question']),
+          issue(6, 'Typo in guide', ['type: documentation']),
+          // A report that happens to start with one of those words is still a report.
+          issue(7, 'feature flags crash after upgrading to 1.1.0'),
+          issue(8, 'regression: wrong header in 1.1.0', [
+            'kind/bug',
+            'needs triage',
+          ]),
+        ],
+      },
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      publishedAt: '2026-11-10T08:30:00.000Z',
+      fetchImpl: fetch,
+    })
+    expect(result.issues.map((i) => i.number)).toEqual([1, 7, 8])
+    const search = new URL(calls.find((c) => c.includes('/search/issues'))!)
+    expect(search.searchParams.get('q')).toBe(
+      'repo:o/r is:issue "1.1.0" created:>=2026-11-10',
+    )
+    // More than it keeps is asked for, so what is left out does not empty the list.
+    expect(Number(search.searchParams.get('per_page'))).toBeGreaterThan(10)
+  })
+
   it('fetches releases for a repository once', async () => {
     clearReleaseCache()
     const {fetch, calls} = fakeFetch({releases})
