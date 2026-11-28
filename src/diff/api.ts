@@ -350,23 +350,27 @@ function diffMembers(
 }
 
 /**
- * Both declarations from a little before where they first differ, whitespace collapsed: a whole
- * interface can run to thousands of characters, and the difference is what a reader needs.
+ * Both declarations from a little before where they first differ: a whole interface can run to
+ * thousands of characters, and the difference is what a reader needs. The text stays as printed,
+ * since whitespace can be the difference (a string literal type).
  */
 function around(
   before: string | undefined,
   after: string | undefined,
 ): {before?: string; after?: string} {
-  const a = before?.replace(/\s+/g, ' ').trim()
-  const b = after?.replace(/\s+/g, ' ').trim()
   let same = 0
-  if (a !== undefined && b !== undefined)
-    while (same < a.length && same < b.length && a[same] === b[same]) same++
+  if (before !== undefined && after !== undefined)
+    while (
+      same < before.length &&
+      same < after.length &&
+      before[same] === after[same]
+    )
+      same++
   const start = Math.max(0, same - VIA_LEAD)
   const cut = (text: string) => text.slice(start, start + VIA_WINDOW)
   return {
-    ...(a === undefined ? {} : {before: cut(a)}),
-    ...(b === undefined ? {} : {after: cut(b)}),
+    ...(before === undefined ? {} : {before: cut(before)}),
+    ...(after === undefined ? {} : {after: cut(after)}),
   }
 }
 
@@ -439,13 +443,21 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
           before: before.text,
           after: after.text,
           via,
-          viaDetails: via.slice(0, MAX_VIA_DETAILS).map((type) => {
-            const ref = changed.find((r) => typeName(r) === type) as string
-            return {
-              name: type,
+          // By reference, not by name: two types of one name in two files each keep their change,
+          // told apart by their file.
+          viaDetails: [...changed]
+            .sort(
+              (x, y) =>
+                typeName(x).localeCompare(typeName(y)) || x.localeCompare(y),
+            )
+            .slice(0, MAX_VIA_DETAILS)
+            .map((ref) => ({
+              name:
+                changed.filter((r) => typeName(r) === typeName(ref)).length > 1
+                  ? ref
+                  : typeName(ref),
               ...around(before.refs.get(ref), after.refs.get(ref)),
-            }
-          }),
+            })),
         })
     }
     if (after.deprecated && !before.deprecated)

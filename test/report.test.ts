@@ -548,8 +548,8 @@ describe('package details', () => {
     e.usage = {
       ...e.usage,
       total: 1,
-      sites: [site('src/a.ts', 1, ['create'])],
-      usedBySpecifier: {p: ['create']},
+      sites: [site('src/a.ts', 1, ['create', 'spaced'])],
+      usedBySpecifier: {p: ['create', 'spaced']},
     }
     e.api.diffs = [
       {
@@ -588,10 +588,26 @@ describe('package details', () => {
               },
             ],
           },
+          {
+            name: 'spaced',
+            kind: 'changed',
+            via: ['Spaced'],
+            // The sides differ by whitespace alone, which a code span cannot show: no "x → x".
+            viaDetails: [
+              {
+                name: 'Spaced',
+                before: "type Spaced = 'a  b'",
+                after: "type Spaced = 'a b'",
+              },
+            ],
+          },
         ],
       },
     ]
     const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      '- `spaced` 선언은 같고 참조하는 타입(Spaced)이 바뀌었습니다. 쓰는 곳: `src/a.ts:1`.',
+    )
     expect(md).toContain(
       '- `create` 선언은 같고 참조하는 타입(Added, Instance, Options 외 2건)이 바뀌었습니다: `Instance` (`interface Instance { addresses(): AddressInfo[]; }` → `interface Instance { addresses(): (AddressInfo | string)[]; }`), `Options` (`interface Options { timeout: number; }` → `interface Options { timeout: number | string; }`), `Other` (`type Other = 1` → `type Other = 2`). 쓰는 곳: `src/a.ts:1`.',
     )
