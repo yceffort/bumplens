@@ -451,7 +451,7 @@ The comment is updated in place on every run. bumplens only edits comments writt
 - Packages without bundled types get no API diff; the LLM falls back to the file diff.
 - Usage is read from the tracked `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` files: imports, re-exports, `require()` and `import()`. A package used only from `.vue`, `.svelte` or `.astro` files, named as a string in a configuration (a plugin or a preset), or run as a command from `package.json` scripts shows no usage, and the rules that need usage do not apply to it.
 - The install script rule reads the `preinstall`, `install` and `postinstall` commands in `package.json`. It does not fire when an unchanged command runs a file that changed (the file diff and the LLM still see that file), or for the `node-gyp rebuild` npm runs on a `binding.gyp` when the package has no `install` or `preinstall` script.
-- Issue search results are candidates. A mention of the version does not prove the defect.
+- Issue search results are candidates: issues opened since the day the target version was published that mention it, without those whose label or title marks a feature request, documentation or a question (label names differ between repositories, so some get through). A mention of the version does not prove the defect.
 - The comment is capped at 60,000 characters and 100 table rows. The GitHub comment limit is 65,536 characters; the limit on a given GHES instance was not checked.
 
 ## Development

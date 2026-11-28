@@ -227,6 +227,9 @@ export async function collectEvidence(
           from,
           to,
           versions: registry.versions,
+          ...(registry.toPublishedAt
+            ? {publishedAt: registry.toPublishedAt}
+            : {}),
           ...(ctx.upstreamToken ? {token: ctx.upstreamToken} : {}),
           ...(ctx.fetchImpl ? {fetchImpl: ctx.fetchImpl} : {}),
         })

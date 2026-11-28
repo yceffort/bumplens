@@ -28,7 +28,10 @@ export interface UpstreamResult {
   range: Release[]
   /** Stable releases after `to` in the same major. */
   later: Release[]
-  /** Issue search results mentioning `to`; candidates, not confirmed defects. */
+  /**
+   * Issues that mention `to`, opened since it was published and not marked as a request, docs or a
+   * question; candidates, not confirmed defects.
+   */
   issues: IssueRef[]
   issuesStatus: EvidenceStatus
   repo?: string
@@ -37,6 +40,14 @@ export interface UpstreamResult {
 const GITHUB_API = 'https://api.github.com'
 const RELEASE_PAGES = 3
 const MAX_ISSUES = 10
+/** Asked for per search: more than are kept, since requests, docs and questions are left out. */
+const ISSUE_SEARCH = 30
+/** Labels that say an issue is not a defect report: `enhancement`, `type: documentation`, `question`. */
+const NOT_A_REPORT_LABEL =
+  /\b(enhancement|feature|documentation|docs?|question|discussion|proposal)\b/i
+/** Titles written as one: `Feature request: …`, `docs: …`. The colon keeps `feature flags crash` a report. */
+const NOT_A_REPORT_TITLE =
+  /^\s*\[?(feature request|feat(ure)?|docs?|documentation|question|proposal|rfc)\]?\s*:/i
 const ISSUE_BODY_CHARS = 500
 const RELEASE_BODY_CHARS = 8000
 
@@ -147,6 +158,8 @@ export async function fetchUpstream(opts: {
   from?: string
   to?: string
   versions: string[]
+  /** When `to` was published: an issue opened before that is not about it. */
+  publishedAt?: string
   token?: string
   fetchImpl?: typeof fetch
 }): Promise<UpstreamResult> {
@@ -210,8 +223,8 @@ export async function fetchUpstream(opts: {
 
   try {
     const query = new URLSearchParams({
-      q: `repo:${repo} is:issue "${opts.to}"`,
-      per_page: String(MAX_ISSUES),
+      q: `repo:${repo} is:issue "${opts.to}"${opts.publishedAt ? ` created:>=${opts.publishedAt.slice(0, 10)}` : ''}`,
+      per_page: String(ISSUE_SEARCH),
     })
     const data = (await getJson(
       fetchImpl,
@@ -229,17 +242,24 @@ export async function fetchUpstream(opts: {
         body?: string | null
       }[]
     }
-    result.issues = (data.items ?? []).slice(0, MAX_ISSUES).map((item) => ({
-      number: item.number,
-      title: item.title,
-      state: item.state,
-      labels: (item.labels ?? [])
-        .map((l) => (typeof l === 'string' ? l : (l.name ?? '')))
-        .filter(Boolean),
-      comments: item.comments ?? 0,
-      url: item.html_url,
-      body: (item.body ?? '').slice(0, ISSUE_BODY_CHARS),
-    }))
+    result.issues = (data.items ?? [])
+      .map((item) => ({
+        number: item.number,
+        title: item.title,
+        state: item.state,
+        labels: (item.labels ?? [])
+          .map((l) => (typeof l === 'string' ? l : (l.name ?? '')))
+          .filter(Boolean),
+        comments: item.comments ?? 0,
+        url: item.html_url,
+        body: (item.body ?? '').slice(0, ISSUE_BODY_CHARS),
+      }))
+      .filter(
+        (issue) =>
+          !NOT_A_REPORT_TITLE.test(issue.title) &&
+          !issue.labels.some((label) => NOT_A_REPORT_LABEL.test(label)),
+      )
+      .slice(0, MAX_ISSUES)
     result.issuesStatus = data.incomplete_results ? 'partial' : 'ok'
   } catch {
     result.issuesStatus = 'failed'
