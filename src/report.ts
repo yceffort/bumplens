@@ -801,6 +801,9 @@ function axes(p: PackageReport, m: Messages): string[] {
               new Set(e.usage.sites.map((s) => s.file)).size,
               hits,
             ),
+            ...(e.usage.scripts?.length
+              ? [m.scriptsScope(e.usage.scripts.length)]
+              : []),
             ...note(m.sources.usage, e.usage.status),
           ]
   }
@@ -1163,8 +1166,21 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     )
   }
   if (e.bump.direct) {
-    if (e.usage.total === 0) out.push(`- ${m.usageNone}`)
-    else {
+    const scripts = e.usage.scripts ?? []
+    // Run from a script, it is used though nothing imports it.
+    if (e.usage.total === 0 && scripts.length === 0)
+      out.push(`- ${m.usageNone}`)
+    if (scripts.length > 0)
+      out.push(
+        `- **${m.scriptUses(scripts.length)}**`,
+        ...scripts
+          .slice(0, MAX_LIST)
+          .map(
+            (s) =>
+              `  - ${code(s.file)} ${code(s.name)}: ${code(clip(s.command, MAX_ENTRY))}`,
+          ),
+      )
+    if (e.usage.total > 0) {
       const shown = Math.min(e.usage.sites.length, MAX_LIST)
       out.push(`- **${m.usage(shown, e.usage.total)}**`)
       out.push(

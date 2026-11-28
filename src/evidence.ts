@@ -23,7 +23,7 @@ import {
   makeWorkdir,
 } from './registry.ts'
 import type {Bump, EvidenceStatus} from './types.ts'
-import {type Usage, scanUsage} from './usage.ts'
+import {type Usage, binNames, scanScripts, scanUsage} from './usage.ts'
 
 export interface PackageEvidence {
   bump: Bump
@@ -133,7 +133,7 @@ export async function collectEvidence(
       ? queryOsv(name, from, to, ctx.fetchImpl)
       : Promise.resolve(disabledOsv)
 
-    const usage = await usagePromise
+    let usage = await usagePromise
     const specifiers = [
       ...new Set(
         usage.specifiers.map((s) => realSpecifier(s, bump.importNames, name)),
@@ -169,7 +169,17 @@ export async function collectEvidence(
       const [dirA, dirB] = settled.map(
         (r) => (r as PromiseFulfilledResult<string>).value,
       ) as [string, string]
-      manifest = diffManifest(readManifest(dirA), readManifest(dirB))
+      const target = readManifest(dirB)
+      manifest = diffManifest(readManifest(dirA), target)
+      // A compiler or a test runner is run, not imported: its use is in the scripts.
+      if (bump.direct && usage.status !== 'disabled') {
+        const scripts = scanScripts({
+          cwd: ctx.cwd,
+          importers: bump.importers,
+          bins: binNames(target),
+        })
+        if (scripts.length > 0) usage = {...usage, scripts}
+      }
       try {
         // The newer of the two versions is the one whose changelog covers the range.
         changelog = readChangelog(semver.gt(to, from) ? dirB : dirA, from, to)

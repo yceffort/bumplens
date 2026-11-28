@@ -5,7 +5,7 @@ import {dirname, join} from 'node:path'
 import {beforeAll, describe, expect, it} from 'vitest'
 
 import {runOk} from '../src/exec.ts'
-import {scanUsage} from '../src/usage.ts'
+import {binNames, scanScripts, scanUsage} from '../src/usage.ts'
 
 let repo: string
 
@@ -725,5 +725,66 @@ describe('scanUsage follows values that come from the package', () => {
       // A chain is one call: the options of each call in it are what our code passes.
       ['method', 'query', 'query.a'],
     ])
+  })
+})
+
+describe('scripts that run a package as a command', () => {
+  it('reads the command names from bin', () => {
+    expect(
+      binNames({
+        name: 'typescript',
+        bin: {tsc: './bin/tsc', tsserver: './bin/tsserver'},
+      }),
+    ).toEqual(['tsc', 'tsserver'])
+    // A bin given as a path installs the command under the package's name, without its scope.
+    expect(binNames({name: '@scope/tool', bin: './cli.js'})).toEqual(['tool'])
+    expect(binNames({name: 'lib'})).toEqual([])
+  })
+
+  it('finds the scripts of the importers that run one of the commands', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-scripts-'))
+    mkdirSync(join(dir, 'apps/web'), {recursive: true})
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          typecheck: 'tsc --noEmit',
+          check:
+            'pnpm typecheck && ./node_modules/.bin/tsc -p tsconfig.build.json',
+          // Not the command: a longer name, a file named after it, a path through a folder.
+          lint: 'tsc-watch && node scripts/tsc.config.js && cat docs/tsc/readme',
+          test: 'vitest run',
+        },
+      }),
+    )
+    writeFileSync(
+      join(dir, 'apps/web/package.json'),
+      JSON.stringify({scripts: {build: 'tsc && vite build'}}),
+    )
+    expect(
+      scanScripts({cwd: dir, importers: ['.', 'apps/web'], bins: ['tsc']}),
+    ).toEqual([
+      {file: 'package.json', name: 'typecheck', command: 'tsc --noEmit'},
+      {
+        file: 'package.json',
+        name: 'check',
+        command:
+          'pnpm typecheck && ./node_modules/.bin/tsc -p tsconfig.build.json',
+      },
+      {
+        file: 'apps/web/package.json',
+        name: 'build',
+        command: 'tsc && vite build',
+      },
+    ])
+    // Only the importers the bump is in are read, and a package without commands matches nothing.
+    expect(
+      scanScripts({cwd: dir, importers: ['apps/web'], bins: ['vitest']}),
+    ).toEqual([])
+    expect(scanScripts({cwd: dir, importers: ['.'], bins: []})).toEqual([])
+    // An importer without a readable package.json is passed over.
+    expect(
+      scanScripts({cwd: dir, importers: ['missing'], bins: ['tsc']}),
+    ).toEqual([])
   })
 })

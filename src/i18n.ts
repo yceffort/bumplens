@@ -227,6 +227,8 @@ export interface Messages {
   viaTypes: (list: string) => string
   usage: (shown: number, total: number) => string
   usageNone: string
+  scriptUses: (count: number) => string
+  scriptsScope: (count: number) => string
   vulnResolved: string
   vulnRemaining: string
   vulnIntroduced: string
@@ -535,6 +537,8 @@ const ko: Messages = {
       ? `참조 지점 ${total}개 (${shown}개 표시)`
       : `참조 지점 ${total}개`,
   usageNone: '우리 코드에서 이 패키지를 참조하는 곳을 찾지 못했습니다.',
+  scriptUses: (count) => `\`package.json\` scripts에서 실행 ${count}곳`,
+  scriptsScope: (count) => `scripts에서 실행 ${count}곳`,
   vulnResolved: '이번 변경으로 벗어나는 취약점',
   vulnRemaining: '여전히 남는 취약점',
   vulnIntroduced: '이번 변경으로 새로 생기는 취약점',
@@ -923,6 +927,8 @@ const en: Messages = {
       ? `${n(total, 'reference')} (${shown} shown)`
       : n(total, 'reference'),
   usageNone: 'No reference to this package was found in our code.',
+  scriptUses: (count) => `Run in \`package.json\` scripts: ${count}`,
+  scriptsScope: (count) => `run in ${n(count, 'script')}`,
   vulnResolved: 'Vulnerabilities this change moves out of',
   vulnRemaining: 'Vulnerabilities still present',
   vulnIntroduced: 'Vulnerabilities introduced by this change',

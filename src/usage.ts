@@ -36,6 +36,14 @@ export interface UsageCall {
   options: string[]
 }
 
+/** A package.json script that runs the package as a command (`tsc --noEmit`), not by importing it. */
+export interface ScriptUse {
+  /** The package.json the script is in, from the repository directory. */
+  file: string
+  name: string
+  command: string
+}
+
 export interface Usage {
   status: EvidenceStatus
   /** At most `MAX_SITES` sites, for display. */
@@ -46,6 +54,11 @@ export interface Usage {
   usedNames: string[]
   /** Names used per specifier (`pkg`, `pkg/sub`), across all sites. */
   usedBySpecifier: Record<string, string[]>
+  /**
+   * Scripts of the importers' package.json that run a command the package installs: how a compiler
+   * or a test runner is used, which no import shows. For the report; no rule reads it.
+   */
+  scripts?: ScriptUse[]
 }
 
 export const MAX_SITES = 30
@@ -818,4 +831,55 @@ export async function scanUsage(opts: {
   }
   all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
   return result(failed ? 'failed' : 'ok', all)
+}
+
+const MAX_SCRIPTS = 10
+const SCRIPT_TEXT = 200
+
+/** The commands a package installs: the keys of `bin`, or its own name without the scope for a path. */
+export function binNames(manifest: Record<string, unknown>): string[] {
+  const {bin, name} = manifest
+  if (typeof bin === 'string')
+    return typeof name === 'string'
+      ? [name.slice(name.lastIndexOf('/') + 1)]
+      : []
+  return bin && typeof bin === 'object' ? Object.keys(bin) : []
+}
+
+/**
+ * Scripts in the importers' package.json files that run one of `bins`. A command is a word of its
+ * own: `tsc --noEmit` and `./node_modules/.bin/tsc` run it, `tsc-watch`, `tsc.config.js` and
+ * `docs/tsc/readme` do not.
+ */
+export function scanScripts(opts: {
+  cwd: string
+  importers: string[]
+  bins: string[]
+}): ScriptUse[] {
+  if (opts.bins.length === 0) return []
+  const command = new RegExp(
+    `(?<![\\w.@-])(?:${opts.bins.map((bin) => bin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w./-])`,
+  )
+  const found: ScriptUse[] = []
+  for (const importer of opts.importers) {
+    const file = importer === '.' ? 'package.json' : `${importer}/package.json`
+    let scripts: unknown
+    try {
+      scripts = (
+        JSON.parse(readFileSync(join(opts.cwd, file), 'utf8')) as {
+          scripts?: unknown
+        }
+      ).scripts
+    } catch {
+      // No package.json to read here: there is nothing to find in it.
+      continue
+    }
+    if (!scripts || typeof scripts !== 'object') continue
+    for (const [name, text] of Object.entries(scripts)) {
+      if (typeof text !== 'string' || !command.test(text)) continue
+      if (found.length >= MAX_SCRIPTS) return found
+      found.push({file, name, command: text.slice(0, SCRIPT_TEXT)})
+    }
+  }
+  return found
 }
