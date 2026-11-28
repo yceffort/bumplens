@@ -11,6 +11,7 @@ import {
   DEP_FIELDS,
   emptySnapshot,
   isRegistryVersion,
+  platformOnly,
   setImporterDep,
   splitNameVersion,
 } from './shared.ts'
@@ -20,7 +21,11 @@ interface PnpmDoc {
   importers?: Record<string, Record<string, unknown>>
   packages?: Record<
     string,
-    {resolution?: {tarball?: string; type?: string}} | null
+    {
+      resolution?: {tarball?: string; type?: string}
+      os?: unknown
+      cpu?: unknown
+    } | null
   >
   snapshots?: Record<string, Record<string, unknown> | null>
 }
@@ -90,6 +95,7 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
       continue
     }
     addVersion(snap, parsed.name, parsed.version)
+    if (platformOnly(entry)) snap.platform.add(key)
   }
 
   for (const [importer, section] of Object.entries(doc.importers ?? {})) {

@@ -25,6 +25,8 @@ export interface Bump {
    * the base one when the package was removed.
    */
   paths?: string[][]
+  /** The lockfile limits the package to some `os` or `cpu`: one of a set of per-platform builds. */
+  platform?: boolean
 }
 
 export interface ResolvedDep {
@@ -41,6 +43,8 @@ export interface LockfileSnapshot {
   dependents: Map<string, Set<string>>
   /** `name@spec` of entries that do not come from a registry. */
   unsupported: Set<string>
+  /** `name@version` of packages with an `os` or `cpu` constraint. */
+  platform: Set<string>
 }
 
 export class UnsupportedLockfileError extends Error {

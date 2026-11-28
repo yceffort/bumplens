@@ -8,7 +8,17 @@ export function emptySnapshot(): LockfileSnapshot {
     importers: new Map(),
     dependents: new Map(),
     unsupported: new Set(),
+    platform: new Set(),
   }
+}
+
+/** Whether a lockfile entry is limited to some `os` or `cpu`, as the per-platform builds of a binary are. */
+export function platformOnly(
+  entry: {os?: unknown; cpu?: unknown} | null | undefined,
+): boolean {
+  return [entry?.os, entry?.cpu].some(
+    (value) => Array.isArray(value) && value.length > 0,
+  )
 }
 
 /** Splits `name@version` at the last `@` that is not the scope marker. */

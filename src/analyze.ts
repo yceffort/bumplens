@@ -45,7 +45,7 @@ export interface Report {
   language: Language
   model?: string
   packages: PackageReport[]
-  /** Bumps listed without analysis: additions, removals and those over `maxPackages`. */
+  /** Bumps listed without analysis: additions, removals, platform-specific ones and those over `maxPackages`. */
   listed: Bump[]
   skipped: string[]
 }
@@ -151,7 +151,11 @@ export async function analyzeBumps(
   },
   opts: AnalyzeOptions,
 ): Promise<Report> {
-  const analyzable = input.bumps.filter((b) => b.from && b.to)
+  // A per-platform build of a transitive package (`@esbuild/linux-x64`) changes with its parent and
+  // ships a binary: the parent is the one to analyze, and the builds must not fill the limit.
+  const analyzed = (b: Bump) =>
+    Boolean(b.from && b.to) && (b.direct || !b.platform)
+  const analyzable = input.bumps.filter(analyzed)
   const selected = analyzable.slice(0, opts.maxPackages)
   const packages = await mapLimit(selected, 2, (bump) =>
     analyzePackage(bump, opts),
@@ -165,7 +169,7 @@ export async function analyzeBumps(
     ...(opts.provider ? {model: opts.provider.label} : {}),
     packages,
     listed: [
-      ...input.bumps.filter((b) => !b.from || !b.to),
+      ...input.bumps.filter((b) => !analyzed(b)),
       ...analyzable.slice(opts.maxPackages),
     ],
     skipped: input.skipped,
