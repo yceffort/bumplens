@@ -31,6 +31,8 @@ export interface PackageReport {
   llmError?: string
   /** The LLM answer came from the cache: the same provider was given the same prompt before. */
   llmCached?: boolean
+  /** An LLM is configured, but this package was past `maxLlmPackages` and was not asked about. */
+  llmSkipped?: boolean
   refs: EvidenceRef[]
   /** Diff excerpts the LLM was given; the collected ones can be more when the prompt was trimmed. */
   promptExcerpts: number
@@ -76,6 +78,11 @@ export interface AnalyzeOptions {
   maxPackages: number
   /** Directory of LLM answers kept by prompt; an answer is reused when the same prompt comes again. */
   llmCache?: string
+  /**
+   * Ask the LLM about at most this many of the analyzed packages; the rest get the deterministic
+   * verdict and the collected evidence. No limit when absent.
+   */
+  maxLlmPackages?: number
 }
 
 const RETRY_HINT =
@@ -84,32 +91,34 @@ const RETRY_HINT =
 async function mapLimit<T, R>(
   items: T[],
   limit: number,
-  fn: (item: T) => Promise<R>,
+  fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   const results: R[] = Array.from({length: items.length})
   let next = 0
   const worker = async () => {
     while (next < items.length) {
       const index = next++
-      results[index] = await fn(items[index]!)
+      results[index] = await fn(items[index]!, index)
     }
   }
   await Promise.all(Array.from({length: Math.min(limit, items.length)}, worker))
   return results
 }
 
-async function analyzePackage(
-  bump: Bump,
+/** The verdict for one package from its evidence, with the LLM's reading when `ask` allows it. */
+async function judge(
+  evidence: PackageEvidence,
   opts: AnalyzeOptions,
+  ask: boolean,
 ): Promise<PackageReport> {
-  const evidence = await collectEvidence(bump, opts.ctx)
+  const bump = evidence.bump
   const floor = floorFor(evidence)
   const {system, user, refs, excerpts, excerptsCut, usageComplete} =
     buildPrompt(evidence, opts.language)
   let llm: LlmResult | undefined
   let llmError: string | undefined
   let llmCached = false
-  if (opts.provider) {
+  if (opts.provider && ask) {
     const provider = opts.provider
     const cache = opts.llmCache
       ? answerCache(opts.llmCache, provider.id ?? provider.label, system, user)
@@ -154,6 +163,7 @@ async function analyzePackage(
     ...(llm ? {llm} : {}),
     ...(llmError ? {llmError} : {}),
     ...(llmCached ? {llmCached} : {}),
+    ...(opts.provider && !ask ? {llmSkipped: true} : {}),
     refs: [...refs.values()],
     promptExcerpts: excerpts,
     promptExcerptsCut: excerptsCut,
@@ -176,8 +186,21 @@ export async function analyzeBumps(
     Boolean(b.from && b.to) && (b.direct || !b.platform)
   const analyzable = input.bumps.filter(analyzed)
   const selected = analyzable.slice(0, opts.maxPackages)
-  const packages = await mapLimit(selected, 2, (bump) =>
-    analyzePackage(bump, opts),
+  const collected = await mapLimit(selected, 2, (bump) =>
+    collectEvidence(bump, opts.ctx),
+  )
+  // The LLM is the costly part. With a limit on its calls they go where a reader decides first: a
+  // direct dependency our code uses, then the other direct ones, then transitive ones.
+  const rank = (e: PackageEvidence) =>
+    e.bump.direct ? (e.usage.total > 0 ? 0 : 1) : 2
+  const asked = new Set(
+    collected
+      .map((_, index) => index)
+      .sort((a, b) => rank(collected[a]!) - rank(collected[b]!) || a - b)
+      .slice(0, opts.maxLlmPackages ?? collected.length),
+  )
+  const packages = await mapLimit(collected, 2, (evidence, index) =>
+    judge(evidence, opts, asked.has(index)),
   )
   // A new package has no older version to diff, but its known vulnerabilities, its deprecation and
   // its install script weigh on merging as much as an upgrade's do: one OSV batch, no LLM.
@@ -237,6 +260,7 @@ export interface RepoOptions {
   language: Language
   maxPackages: number
   llmCache?: string
+  maxLlmPackages?: number
 }
 
 /** Diffs the lockfile between `base` and the checked-out HEAD and analyzes every bump. */
@@ -270,6 +294,9 @@ export async function analyzeRepo(opts: RepoOptions): Promise<Report> {
       language: opts.language,
       maxPackages: opts.maxPackages,
       ...(opts.llmCache ? {llmCache: opts.llmCache} : {}),
+      ...(opts.maxLlmPackages === undefined
+        ? {}
+        : {maxLlmPackages: opts.maxLlmPackages}),
     },
   )
 }

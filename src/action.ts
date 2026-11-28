@@ -139,6 +139,11 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   const command = input(env, 'llm-command')
   const lockfile = input(env, 'lockfile')
   const llmCache = input(env, 'llm-cache')
+  const maxLlmPackages = input(env, 'max-llm-packages')
+  // A wrong value must stop the run: read loosely, `-1` would ask about all but one package and a
+  // word about none, spending or skipping the LLM without a sign of it.
+  if (maxLlmPackages && !/^\d+$/.test(maxLlmPackages))
+    throw new Error('max-llm-packages must be a whole number')
 
   await ensureCommit(cwd, pr.base.sha)
   const report = await analyzeRepo({
@@ -159,6 +164,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     language: parseLanguage(input(env, 'language') || 'ko'),
     maxPackages: Number(input(env, 'max-packages') || '20'),
     ...(llmCache ? {llmCache: resolve(llmCache)} : {}),
+    ...(maxLlmPackages ? {maxLlmPackages: Number(maxLlmPackages)} : {}),
   })
 
   // A directory per run, so two bumplens steps in one job keep separate reports.

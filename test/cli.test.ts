@@ -1,4 +1,4 @@
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -175,6 +175,44 @@ describe('main', () => {
         deps,
       ),
     ).toBe(2)
+  })
+
+  it('holds the LLM back with --max-llm-packages and rejects a value that is not a whole number', async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), 'bumplens-llm-')), 'called')
+    const {out, io} = capture()
+    const code = await main(
+      [
+        'pkg',
+        'fixture-api',
+        '1.0.0',
+        '2.0.0',
+        '--cwd',
+        repo,
+        '--format',
+        'json',
+        '--no-github',
+        '--llm-command',
+        `touch ${marker}`,
+        '--max-llm-packages',
+        '0',
+      ],
+      io,
+      deps,
+    )
+    expect(code).toBe(0)
+    expect(JSON.parse(out.stdout).packages[0].llmSkipped).toBe(true)
+    expect(existsSync(marker)).toBe(false)
+    const bad = capture()
+    expect(
+      await main(
+        ['pkg', 'fixture-api', '1.0.0', '2.0.0', '--max-llm-packages', 'two'],
+        bad.io,
+        deps,
+      ),
+    ).toBe(2)
+    expect(bad.out.stderr).toContain(
+      '--max-llm-packages must be a whole number',
+    )
   })
 
   it('records the commits it compared', async () => {

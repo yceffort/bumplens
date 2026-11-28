@@ -67,6 +67,7 @@ export interface Messages {
   noLlmChanges: string
   llmChangesFailed: string
   llmChangesNone: string
+  llmChangesSkipped: string
   sourcesTitle: string
   changelogTitle: (file: string, versions: string) => string
   moreEntries: (count: number, truncated: boolean) => string
@@ -111,7 +112,8 @@ export interface Messages {
   sourceDeterministic: string
   leadLlm: (reason: string | null, blocked: string | null) => string
   leadBlocked: (sources: string) => string
-  leadNone: (blocked: string | null) => string
+  leadNone: (blocked: string | null, skipped: boolean) => string
+  llmLimited: (asked: number, analyzed: number) => string
   more: (count: number) => string
   security: (resolved: number, introduced: number, remaining: number) => string
   securityTotal: (
@@ -239,6 +241,7 @@ export interface Messages {
   recommendation: string
   llmFailed: string
   llmNone: string
+  llmSkipped: string
   unsupported: string
   listedTitle: (n: number) => string
   listedAddedBy: (pkg: string) => string
@@ -303,6 +306,8 @@ const ko: Messages = {
     'LLM 변경 요약 중 근거 검증을 통과한 항목이 없어, 수집한 변경 근거를 그대로 보여 줍니다. 변경이 없다는 뜻이 아닙니다.',
   llmChangesFailed: 'LLM 분석이 실패해 수집한 변경 근거를 그대로 보여 줍니다.',
   llmChangesNone: 'LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.',
+  llmChangesSkipped:
+    'LLM 호출 한도 밖이라 LLM에 묻지 않고, 수집한 변경 근거를 그대로 보여 줍니다.',
   sourcesTitle: '변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)',
   changelogTitle: (file, versions) => `${file}의 ${versions} 항목`,
   moreEntries: (count, truncated) =>
@@ -383,10 +388,14 @@ const ko: Messages = {
   leadLlm: (reason, blocked) =>
     `${reason ? `LLM 판정, 결정론적 사유는 ${reason}` : 'LLM 판정 (결정론적 사유 없음)'}${blocked ? `, 수집 실패: ${blocked}` : ''}`,
   leadBlocked: (sources) => `수집 실패로 안전 판정 불가: ${sources}`,
-  leadNone: (blocked) =>
+  leadNone: (blocked, skipped) =>
     blocked
       ? `판정 근거 없음, 수집 실패: ${blocked}`
-      : 'LLM과 결정론적 규칙 모두 판정하지 못함',
+      : skipped
+        ? '규칙에 걸린 것이 없고, LLM 호출 한도 밖이라 묻지 않음'
+        : 'LLM과 결정론적 규칙 모두 판정하지 못함',
+  llmLimited: (asked, analyzed) =>
+    `분석한 ${analyzed}개 중 ${asked}개만 LLM에 물었습니다 (LLM 호출 한도).`,
   more: (count) => ` 외 ${count}건`,
   security: (resolved, introduced, remaining) =>
     `보안 변화: 해소 ${resolved}, 신규 ${introduced}, 남음 ${remaining}.`,
@@ -547,6 +556,7 @@ const ko: Messages = {
   recommendation: '권장 조치',
   llmFailed: 'LLM 분석 실패',
   llmNone: 'LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.',
+  llmSkipped: 'LLM 호출 한도 밖이라 결정론적 근거로만 판정했습니다.',
   unsupported: '지원하지 않는 출처라 건너뜀',
   listedTitle: (n) => `분석하지 않은 변경 ${n}개:`,
   listedAddedBy: (pkg) => `${pkg} 업그레이드로 새로 들어옴`,
@@ -662,6 +672,8 @@ const en: Messages = {
     'The LLM analysis failed, so the collected change evidence is shown as is.',
   llmChangesNone:
     'No LLM is configured, so the collected change evidence is shown as is.',
+  llmChangesSkipped:
+    'Past the LLM call limit, so the LLM was not asked and the collected change evidence is shown as is.',
   sourcesTitle:
     'Change evidence (changelog, release notes, changed files, package.json)',
   changelogTitle: (file, versions) => `${file} entries for ${versions}`,
@@ -750,10 +762,14 @@ const en: Messages = {
   leadLlm: (reason, blocked) =>
     `${reason ? `LLM verdict; the deterministic reason is ${reason}` : 'LLM verdict (no deterministic reason)'}${blocked ? `, collection failed: ${blocked}` : ''}`,
   leadBlocked: (sources) => `cannot be safe, collection failed: ${sources}`,
-  leadNone: (blocked) =>
+  leadNone: (blocked, skipped) =>
     blocked
       ? `no verdict, collection failed: ${blocked}`
-      : 'neither the LLM nor the deterministic rules gave a verdict',
+      : skipped
+        ? 'nothing matched the rules, and the LLM was not asked: past the LLM call limit'
+        : 'neither the LLM nor the deterministic rules gave a verdict',
+  llmLimited: (asked, analyzed) =>
+    `The LLM was asked about only ${asked} of the ${analyzed} analyzed (LLM call limit).`,
   more: (count) => ` and ${count} more`,
   security: (resolved, introduced, remaining) =>
     `Security change: ${resolved} resolved, ${introduced} introduced, ${remaining} remaining.`,
@@ -928,6 +944,8 @@ const en: Messages = {
   recommendation: 'Recommendation',
   llmFailed: 'LLM analysis failed',
   llmNone: 'No LLM configured; the verdict uses deterministic evidence only.',
+  llmSkipped:
+    'Past the LLM call limit; the verdict uses deterministic evidence only.',
   unsupported: 'Skipped unsupported sources',
   listedTitle: (n) => `${n} ${n === 1 ? 'change' : 'changes'} not analyzed:`,
   listedAddedBy: (pkg) => `Added with the ${pkg} upgrade`,

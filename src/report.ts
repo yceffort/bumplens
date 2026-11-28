@@ -331,6 +331,8 @@ interface Lead {
   /** Other deterministic reasons. */
   more: number
   blocked: BlockedSource[]
+  /** The LLM was not asked: the package was past the limit on LLM calls. */
+  skipped: boolean
 }
 
 const levelOf = (r: FloorReason) =>
@@ -347,6 +349,7 @@ function leadOf(p: PackageReport): Lead | null {
     ...(reason ? {reason} : {}),
     more: Math.max(0, p.reasons.length - 1),
     blocked: p.safeBlocked,
+    skipped: Boolean(p.llmSkipped),
   }
   if (p.verdict === 'unknown') return {source: 'none', ...base}
   if (reason && levelOf(reason) === p.verdict)
@@ -379,7 +382,7 @@ function leadText(lead: Lead, m: Messages, short: boolean): string {
     case 'blocked':
       return m.leadBlocked(blocked as string)
     case 'none':
-      return m.leadNone(blocked)
+      return m.leadNone(blocked, lead.skipped)
   }
 }
 
@@ -1223,7 +1226,11 @@ function interpretation(
 ): string[] {
   if (!p.llm)
     return [
-      p.llmError ? `${m.llmFailed}: ${escapeText(p.llmError)}` : m.llmNone,
+      p.llmError
+        ? `${m.llmFailed}: ${escapeText(p.llmError)}`
+        : p.llmSkipped
+          ? m.llmSkipped
+          : m.llmNone,
     ]
   const refs = new Map(p.refs.map((r) => [r.id, r]))
   const cite = (id: string) => {
@@ -1528,7 +1535,9 @@ function openChanges(
       ? m.noLlmChanges
       : p.llmError
         ? m.llmChangesFailed
-        : m.llmChangesNone
+        : p.llmSkipped
+          ? m.llmChangesSkipped
+          : m.llmChangesNone
     const out = [
       ...head,
       note,
@@ -1777,9 +1786,10 @@ function summaryBox(
     resolved + introduced + remaining > 0 && !onlyOne
       ? ` ${m.securityTotal(resolved, introduced, remaining)}`
       : ''
+  const held = packages.filter((p) => p.llmSkipped).length
   const lines = [
     `> [!${ALERT[worst]}]`,
-    `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}${overall}`,
+    `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}${held > 0 ? ` ${m.llmLimited(packages.length - held, packages.length)}` : ''}${overall}`,
   ]
   const flagged = packages.filter((p) => p.verdict !== 'safe')
   if (flagged.length > 0 || findings.length > 0 || lookupFailed) lines.push('>')

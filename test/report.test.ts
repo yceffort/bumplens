@@ -2639,6 +2639,46 @@ describe('what changed', () => {
     expect(clean).not.toContain('확인할 것이 있습니다')
   })
 
+  it('says when a package went without the LLM because of the limit on LLM calls', () => {
+    const asked = pkg('axios', 'review', {
+      llm: {
+        verdict: 'review',
+        headline: 'h',
+        changes: [],
+        checks: [],
+        knownIssues: [],
+        impact: [],
+        recommendation: 'r',
+      },
+    })
+    const held = pkg('ms', 'unknown', {llmSkipped: true})
+    const md = renderMarkdown(report([asked, held], {model: 'gpt'}))
+    expect(md).toContain(
+      '분석 2개: 🟡 검토 필요 1, ⚪ 판정 없음 1. 분석한 2개 중 1개만 LLM에 물었습니다 (LLM 호출 한도).',
+    )
+    expect(md).toContain(
+      '| ⚪ 판정 없음 | 규칙에 걸린 것이 없고, LLM 호출 한도 밖이라 묻지 않음 |',
+    )
+    expect(md).toContain(
+      'LLM 호출 한도 밖이라 LLM에 묻지 않고, 수집한 변경 근거를 그대로 보여 줍니다.',
+    )
+    expect(md).toContain('LLM 호출 한도 밖이라 결정론적 근거로만 판정했습니다.')
+    expect(md).not.toContain('LLM이 설정되지 않아')
+    const en = renderMarkdown(
+      report([asked, held], {model: 'gpt', language: 'en'}),
+    )
+    expect(en).toContain(
+      'The LLM was asked about only 1 of the 2 analyzed (LLM call limit).',
+    )
+    expect(en).toContain(
+      'nothing matched the rules, and the LLM was not asked: past the LLM call limit',
+    )
+    // Nothing held back: the counts say nothing about a limit.
+    expect(renderMarkdown(report([asked], {model: 'gpt'}))).not.toContain(
+      'LLM 호출 한도',
+    )
+  })
+
   it('escapes a pipe in code only inside a table cell', () => {
     const p = pkg('p', 'review')
     p.evidence.usage = {

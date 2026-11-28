@@ -222,6 +222,18 @@ describe('runAction', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('rejects a max-llm-packages input that is not a whole number before analyzing anything', async () => {
+    for (const value of ['-1', 'two', '1.5']) {
+      await expect(
+        runAction(deps({...env(), 'INPUT_MAX-LLM-PACKAGES': value})),
+      ).rejects.toThrow('max-llm-packages must be a whole number')
+    }
+    expect(calls).toHaveLength(0)
+    // A whole number, zero included, is taken.
+    await runAction(deps({...env(), 'INPUT_MAX-LLM-PACKAGES': '0'}))
+    expect(calls.length).toBeGreaterThan(0)
+  })
+
   it('comments when only unsupported sources changed', async () => {
     const lock = (ref: string) =>
       JSON.stringify({
