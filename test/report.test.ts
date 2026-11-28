@@ -2156,6 +2156,17 @@ describe('what changed', () => {
     expect(renderMarkdown(report([p]))).toContain(
       '1. **check the trailers**: d 근거: `src/my_plugins/a (1).ts:6`',
     )
+    // The compact details are measured against a cap to choose between the LLM list and the
+    // collected sources: links must not push the LLM list over it, so they stay code spans there.
+    const compact = renderMarkdown(report([p]), {
+      codeUrl: 'https://github.com/o/r/blob/abc/',
+      budget: md.length - 1,
+    })
+    expect(compact).toContain('댓글 길이 예산 때문에')
+    expect(compact).toContain(`1. **check the trailers**: d 근거: ${site}`)
+    expect(compact).toContain(
+      '- **trailers: no chunked on HTTP/2**: s _(우리 코드 해당: `src/my_plugins/a (1).ts:6`)_ 근거: `lib/adapters/fetch.js:10-80` (일부만 봄), `src/my_plugins/a (1).ts:6`',
+    )
   })
 
   it('marks a change only the notes back, and names the evidence never mentions in the details only', () => {

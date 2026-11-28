@@ -1643,7 +1643,14 @@ function details(
   const lead = leadOf(p)
   const lines = [
     `<details><summary><b>${html(p.bump.name)}</b> ${html(versions(p.bump))}: ${m.verdict[p.verdict]}${lead ? `, ${summaryHtml(leadText(lead, m, true))}` : ''}</summary>`,
-    ...changesSection(p, m, opts.compact, opts.tight, opts.codeUrl),
+    // The compact list is measured against a cap: links would push it over, so it keeps code spans.
+    ...changesSection(
+      p,
+      m,
+      opts.compact,
+      opts.tight,
+      opts.compact ? undefined : opts.codeUrl,
+    ),
     // A blank line ends the HTML block of the folded sources, so the table renders as a table.
     '',
     ...axes(p, m),
