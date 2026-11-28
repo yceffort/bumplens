@@ -1749,7 +1749,7 @@ const ALERT: Record<Verdict | 'none', string> = {
  * The verdict of the whole report, as the summary box opens with it and the Action gives it out:
  * the most severe one among the analyzed packages, `none` when nothing was analyzed. New packages
  * get no verdict, but one with a finding, or a lookup of them that failed, is something to look at:
- * over it the report is not safe, nor empty, but at least `review`.
+ * over it the report is not safe, nor empty, nor without a verdict, but at least `review`.
  */
 export function overallVerdict(
   report: Pick<Report, 'packages' | 'added'>,
@@ -1760,9 +1760,8 @@ export function overallVerdict(
       .sort((a, b) => SEVERITY[a] - SEVERITY[b])[0] ?? 'none'
   const attention =
     (report.added?.findings.length ?? 0) > 0 || report.added?.osv === 'failed'
-  return attention && (analyzed === 'none' || analyzed === 'safe')
-    ? 'review'
-    : analyzed
+  // An unknown verdict beside it is no verdict: it does not stand in for the finding either.
+  return attention && analyzed !== 'risky' ? 'review' : analyzed
 }
 
 /** The opening box: overall outcome, counts, and for each non-safe package what the verdict rests on. */
