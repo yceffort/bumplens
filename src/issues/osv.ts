@@ -37,7 +37,11 @@ export interface LaterOsv {
 export const MAX_LATER = 30
 
 const OSV_API = 'https://api.osv.dev/v1'
-const MAX_DETAILS = 10
+/**
+ * Detail lookups per package. Enough for every id of a wide bump (axios 1.12.0 matched 36), so the
+ * ids that stay after the change keep their severity; the cap is for a package with hundreds.
+ */
+const MAX_DETAILS = 50
 /** Follow-up pages per lookup; a server that keeps paging is treated as a failure. */
 const MAX_PAGES = 10
 const TIMEOUT_MS = 30_000
