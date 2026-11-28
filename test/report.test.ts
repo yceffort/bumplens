@@ -2609,6 +2609,25 @@ describe('what changed', () => {
     expect(failed).toContain(
       '새로 들어오는 패키지 42개의 취약점 조회가 실패했습니다. 다시 실행하거나 직접 확인하세요.',
     )
+    // The list is bounded like the one above it: a small budget drops whole entries and says so.
+    const many = {
+      total: 10,
+      osv: 'ok' as const,
+      findings: Array.from({length: 10}, (_, i) => ({
+        name: `package-with-a-long-name-${i}`,
+        version: '1.0.0',
+        direct: false,
+        vulns: [vuln('GHSA-b'), vuln('GHSA-c'), vuln('GHSA-d')],
+        deprecated: 'no longer supported, move to the replacement. '.repeat(4),
+      })),
+    }
+    const small = renderMarkdown(
+      report([], {added: many, skipped: ['x@git+ssh://y']}),
+      {budget: 5000},
+    )
+    expect(small.length).toBeLessThanOrEqual(5000)
+    expect(small).toContain('- `package-with-a-long-name-0` 1.0.0: ')
+    expect(small).toMatch(/- … \+\d+ \(bumplens-report\.json에 전체 목록\)/)
     // Nothing found: the comment says nothing more than it did.
     const clean = renderMarkdown(
       report([], {

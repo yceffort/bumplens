@@ -1831,37 +1831,44 @@ function addedSection(
   added: Report['added'],
   m: Messages,
   reportPath: string,
+  room: number,
 ): string[] {
   if (!added) return []
   const out: string[] = []
-  if (added.findings.length > 0) {
-    out.push(m.addedTitle(added.findings.length, added.total), '')
-    for (const f of added.findings.slice(0, MAX_LIST)) {
-      const vulns = f.vulns
-        .slice(0, MAX_ADDED_VULNS)
-        .map(
-          (v) =>
-            `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}`,
-        )
-      if (f.vulns.length > MAX_ADDED_VULNS)
-        vulns[vulns.length - 1] += m.more(f.vulns.length - MAX_ADDED_VULNS)
-      const parts = [
-        ...(f.vulns.length > 0
-          ? [m.addedVulns(f.vulns.length, vulns.join(', '))]
-          : []),
-        ...(f.deprecated
-          ? [m.addedDeprecated(escapeText(clip(f.deprecated, MAX_ENTRY)))]
-          : []),
-        ...(f.installScript ? [m.addedScript] : []),
-      ]
-      out.push(
-        `- ${code(clip(f.name, MAX_NAME))} ${escapeText(f.version)}${f.direct ? ` (${m.direct})` : ''}: ${parts.join(', ')}`,
+  const lines = added.findings.map((f) => {
+    const vulns = f.vulns
+      .slice(0, MAX_ADDED_VULNS)
+      .map(
+        (v) =>
+          `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}`,
       )
+    if (f.vulns.length > MAX_ADDED_VULNS)
+      vulns[vulns.length - 1] += m.more(f.vulns.length - MAX_ADDED_VULNS)
+    const parts = [
+      ...(f.vulns.length > 0
+        ? [m.addedVulns(f.vulns.length, vulns.join(', '))]
+        : []),
+      ...(f.deprecated
+        ? [m.addedDeprecated(escapeText(clip(f.deprecated, MAX_ENTRY)))]
+        : []),
+      ...(f.installScript ? [m.addedScript] : []),
+    ]
+    return `- ${code(clip(f.name, MAX_NAME))} ${escapeText(f.version)}${f.direct ? ` (${m.direct})` : ''}: ${parts.join(', ')}`
+  })
+  if (lines.length > 0) {
+    // Bounded in lines and characters like the list above it: whole entries go, never part of one.
+    const shown: string[] = []
+    let size = 0
+    for (const line of lines.slice(0, MAX_LIST)) {
+      if (size + line.length + 1 > room) break
+      shown.push(line)
+      size += line.length + 1
     }
-    if (added.findings.length > MAX_LIST)
-      out.push(
-        `- ${m.listedMore(added.findings.length - MAX_LIST, escapeText(reportPath))}`,
+    if (shown.length < lines.length)
+      shown.push(
+        `- ${m.listedMore(lines.length - shown.length, escapeText(reportPath))}`,
       )
+    out.push(m.addedTitle(lines.length, added.total), '', ...shown)
   }
   if (added.osv === 'failed')
     out.push(...(out.length > 0 ? [''] : []), m.addedOsvFailed(added.total))
@@ -2055,7 +2062,12 @@ export function renderMarkdown(
     reportPath,
     Math.min(LISTED_CHARS, Math.floor(budget / 10)),
   )
-  const newPackages = addedSection(report.added, m, reportPath)
+  const newPackages = addedSection(
+    report.added,
+    m,
+    reportPath,
+    Math.min(LISTED_CHARS, Math.floor(budget / 10)),
+  )
   const fixed =
     [...header, ...tableHead, ...hint, ...notAnalyzed, ...newPackages].join(
       '\n',
