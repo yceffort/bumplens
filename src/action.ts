@@ -7,7 +7,7 @@ import {run} from './exec.ts'
 import {parseLanguage} from './i18n.ts'
 import {selectProvider} from './llm/provider.ts'
 import {defaultNpmDeps, type NpmDeps} from './registry.ts'
-import {encodePath, MARKER, renderMarkdown} from './report.ts'
+import {encodePath, MARKER, overallVerdict, renderMarkdown} from './report.ts'
 
 export interface ActionDeps {
   env: NodeJS.ProcessEnv
@@ -144,6 +144,9 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   // word about none, spending or skipping the LLM without a sign of it.
   if (maxLlmPackages && !/^\d+$/.test(maxLlmPackages))
     throw new Error('max-llm-packages must be a whole number')
+  const failOn = input(env, 'fail-on')
+  if (failOn && failOn !== 'risky' && failOn !== 'review')
+    throw new Error('fail-on must be risky or review')
 
   await ensureCommit(cwd, pr.base.sha)
   const report = await analyzeRepo({
@@ -171,8 +174,16 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   const reportDir = mkdtempSync(join(env.RUNNER_TEMP ?? tmpdir(), 'bumplens-'))
   const reportPath = join(reportDir, 'bumplens-report.json')
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`)
+  const verdict = overallVerdict(report)
   if (env.GITHUB_OUTPUT)
-    appendFileSync(env.GITHUB_OUTPUT, `report-path=${reportPath}\n`)
+    appendFileSync(
+      env.GITHUB_OUTPUT,
+      `report-path=${reportPath}\nverdict=${verdict}\n`,
+    )
+  // `fail-on: review` fails on risky too. No verdict (unknown, or nothing analyzed) never fails.
+  const failing =
+    failOn !== '' &&
+    (verdict === 'risky' || (failOn === 'review' && verdict === 'review'))
   const repo = env.GITHUB_REPOSITORY ?? pr.base.repo.full_name
   const codeUrl = codeUrlFor({
     serverUrl: env.GITHUB_SERVER_URL,
@@ -235,5 +246,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     })
     log('bumplens: posted a new comment')
   }
-  return 0
+  // Only once the comment is written: a failing step says why there.
+  if (failing) log(`bumplens: verdict ${verdict}, failing (fail-on: ${failOn})`)
+  return failing ? 1 : 0
 }

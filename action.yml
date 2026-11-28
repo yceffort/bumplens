@@ -31,6 +31,9 @@ inputs:
   max-llm-packages:
     description: Ask the LLM about at most this many of the analyzed bumps, those the code uses first; the rest get the deterministic verdict. All of them when empty
     default: ''
+  fail-on:
+    description: Fail the step when the overall verdict is this or worse, risky or review. Never fails when empty
+    default: ''
   lockfile:
     description: Lockfile path relative to working-directory (pnpm-lock.yaml or package-lock.json by default)
     default: ''
@@ -52,6 +55,8 @@ inputs:
 outputs:
   report-path:
     description: Path of the full JSON report
+  verdict:
+    description: The overall verdict, the most severe one of the analyzed packages (risky, review, unknown, safe), or none when nothing was analyzed. At least review when a package new to the lockfile has a finding
 runs:
   using: node24
   main: dist/action.js

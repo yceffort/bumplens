@@ -1745,6 +1745,26 @@ const ALERT: Record<Verdict | 'none', string> = {
   none: 'NOTE',
 }
 
+/**
+ * The verdict of the whole report, as the summary box opens with it and the Action gives it out:
+ * the most severe one among the analyzed packages, `none` when nothing was analyzed. New packages
+ * get no verdict, but one with a finding, or a lookup of them that failed, is something to look at:
+ * over it the report is not safe, nor empty, but at least `review`.
+ */
+export function overallVerdict(
+  report: Pick<Report, 'packages' | 'added'>,
+): Verdict | 'none' {
+  const analyzed =
+    [...report.packages]
+      .map((p) => p.verdict)
+      .sort((a, b) => SEVERITY[a] - SEVERITY[b])[0] ?? 'none'
+  const attention =
+    (report.added?.findings.length ?? 0) > 0 || report.added?.osv === 'failed'
+  return attention && (analyzed === 'none' || analyzed === 'safe')
+    ? 'review'
+    : analyzed
+}
+
 /** The opening box: overall outcome, counts, and for each non-safe package what the verdict rests on. */
 function summaryBox(
   packages: PackageReport[],
@@ -1753,16 +1773,9 @@ function summaryBox(
   leads: number,
   added?: Report['added'],
 ): string[] {
-  const analyzed = packages[0]?.verdict ?? 'none'
-  // New packages get no verdict, but one with a finding, or a lookup that failed, is something to
-  // look at: the box must not say all is safe, or that there is nothing here, over it.
   const findings = added?.findings ?? []
   const lookupFailed = added?.osv === 'failed'
-  const worst =
-    (findings.length > 0 || lookupFailed) &&
-    (analyzed === 'none' || analyzed === 'safe')
-      ? 'review'
-      : analyzed
+  const worst = overallVerdict({packages, ...(added ? {added} : {})})
   const byVerdict = (['risky', 'review', 'unknown', 'safe'] as const)
     .map((v) => {
       const count = packages.filter((p) => p.verdict === v).length

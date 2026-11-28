@@ -140,7 +140,9 @@ describe('runAction', () => {
     expect(post?.url).toBe('/repos/o/r/issues/7/comments')
     expect(post?.body?.body.startsWith(MARKER)).toBe(true)
     const output = readFileSync(e.GITHUB_OUTPUT!, 'utf8')
-    expect(output).toMatch(/^report-path=.*bumplens-report\.json\n$/)
+    expect(output).toMatch(
+      /^report-path=.*bumplens-report\.json\nverdict=unknown\n$/,
+    )
     expect(readFileSync(e.GITHUB_STEP_SUMMARY!, 'utf8')).toContain(
       'bumplens dependency change analysis',
     )
@@ -175,7 +177,10 @@ describe('runAction', () => {
     const e = env()
     await runAction(deps(e))
     await runAction(deps(e))
-    const paths = readFileSync(e.GITHUB_OUTPUT!, 'utf8').trim().split('\n')
+    const paths = readFileSync(e.GITHUB_OUTPUT!, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => line.startsWith('report-path='))
     expect(paths).toHaveLength(2)
     expect(paths[0]).not.toBe(paths[1])
   })
@@ -232,6 +237,40 @@ describe('runAction', () => {
     // A whole number, zero included, is taken.
     await runAction(deps({...env(), 'INPUT_MAX-LLM-PACKAGES': '0'}))
     expect(calls.length).toBeGreaterThan(0)
+  })
+
+  it('fails the step on the verdict fail-on names, after the comment is written', async () => {
+    // The fixture bump matches no rule, so the verdict is the LLM's; without one it is unknown.
+    const run = async (failOn: string, llm?: 'risky' | 'review') => {
+      calls = []
+      const e: NodeJS.ProcessEnv = {
+        ...env(),
+        'INPUT_FAIL-ON': failOn,
+        ...(llm
+          ? {
+              'INPUT_LLM-COMMAND': `cat >/dev/null; echo '${JSON.stringify({verdict: llm, headline: 'h', changes: [], checks: [], knownIssues: [], impact: [], recommendation: 'r'})}'`,
+            }
+          : {}),
+      }
+      const code = await runAction(deps(e))
+      return [
+        code,
+        readFileSync(e.GITHUB_OUTPUT!, 'utf8').match(/verdict=(\w+)/)?.[1],
+        calls.some((c) => c.method === 'POST'),
+      ]
+    }
+    // Without fail-on the step never fails, whatever the verdict.
+    expect(await run('', 'risky')).toEqual([0, 'risky', true])
+    expect(await run('risky', 'risky')).toEqual([1, 'risky', true])
+    expect(await run('risky', 'review')).toEqual([0, 'review', true])
+    // review fails on risky too.
+    expect(await run('review', 'review')).toEqual([1, 'review', true])
+    expect(await run('review', 'risky')).toEqual([1, 'risky', true])
+    // No verdict is not a failing verdict.
+    expect(await run('review')).toEqual([0, 'unknown', true])
+    await expect(run('unknown')).rejects.toThrow(
+      'fail-on must be risky or review',
+    )
   })
 
   it('comments when only unsupported sources changed', async () => {
