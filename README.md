@@ -346,6 +346,8 @@ Pick one:
 
 With neither, bumplens still runs and reports the deterministic verdict.
 
+**Fewer LLM calls.** The LLM is called once per analyzed package, with a prompt of some 40,000 characters of instructions and evidence each. When the LLM quota is small, set how many packages it is asked about with `--max-llm-packages <n>` (`max-llm-packages` in the Action). They are chosen in this order: direct dependencies your code imports, the other direct ones, then transitive ones. A package that is not chosen still gets the deterministic analysis (vulnerabilities, install scripts and the rest), and the comment says it was past the LLM call limit. With `0` the LLM is not called.
+
 The LLM receives the collected evidence, including snippets of your code around each usage site. Point it at an endpoint you trust with that code.
 
 ## CLI
@@ -370,6 +372,7 @@ node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 | `--out <file>` | stdout | Write the report to a file |
 | `--language ko\|en` | `ko` | Report language |
 | `--max-packages <n>` | `20` | Analyze at most n bumps; the rest are listed |
+| `--max-llm-packages <n>` | all | Ask the LLM about at most n of the analyzed ones; the rest show the deterministic verdict and the collected evidence |
 | `--llm-base-url`, `--llm-model` | | OpenAI-compatible endpoint |
 | `--llm-command <cmd>` | | Command backend |
 | `--llm-cache <dir>` | | Keep LLM answers in dir and reuse one when the same model gets the same prompt again |
@@ -411,7 +414,7 @@ jobs:
           language: en
 ```
 
-Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Output: `report-path` (the full JSON report, useful with `actions/upload-artifact`).
+Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `max-llm-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Output: `report-path` (the full JSON report, useful with `actions/upload-artifact`).
 
 - **GitHub Enterprise Server**: GitHub Connect only brings public github.com actions to GHES, and this repository is private. Mirror it into your GHES instance with its tags (an authenticated `git push --mirror`; `actions-sync` only fetches public repositories) and use `<your-org>/bumplens@v0`. In the mirror's Settings, under Actions, allow access from repositories in your organization (Access: accessible from repositories owned by the organization), or other repositories cannot use it. `dist/` is committed, so the mirror needs nothing else. The comment goes to `GITHUB_API_URL` with `github-token`; upstream lookups go to api.github.com with `upstream-github-token`, because a GHES token does not work on github.com. The runner needs version 2.327.1 or later for the `node24` runtime, and network access to your npm registry, api.osv.dev and api.github.com.
 - **Dependabot**: workflows triggered by Dependabot only see Dependabot secrets. Add the LLM key under Dependabot secrets and keep `pull-requests: write` in `permissions`.

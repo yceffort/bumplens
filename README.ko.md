@@ -345,6 +345,8 @@ npm 6 이하(lockfileVersion 1), pnpm 8 이하(lockfileVersion 6 이하), yarn, 
 
 둘 다 없어도 동작하며, 결정론적 판정만 냅니다.
 
+**LLM 호출 줄이기.** 분석한 패키지마다 LLM을 한 번 호출하고, 프롬프트는 패키지마다 지시문과 근거를 합쳐 4만여 자입니다. LLM 한도가 작으면 `--max-llm-packages <n>`(Action은 `max-llm-packages`)으로 LLM에 물을 패키지 수를 정하세요. 우리 코드가 import하는 직접 의존성, 그 밖의 직접 의존성, 전이 의존성 순으로 고릅니다. 고르지 않은 패키지도 취약점, 설치 스크립트 같은 결정론적 분석은 그대로 받고, 댓글에는 LLM 호출 한도 밖이라고 표시됩니다. `0`이면 LLM을 부르지 않습니다.
+
 LLM에는 수집한 근거가 그대로 넘어갑니다. 사용처 주변의 우리 코드 발췌도 들어가므로, 그 코드를 맡겨도 되는 엔드포인트를 쓰세요.
 
 ## CLI
@@ -369,6 +371,7 @@ node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 | `--out <file>` | stdout | 결과를 파일로 저장 |
 | `--language ko\|en` | `ko` | 리포트 언어 |
 | `--max-packages <n>` | `20` | 분석할 최대 개수, 나머지는 표에만 표시 |
+| `--max-llm-packages <n>` | 전부 | 분석한 것 중 LLM에 물을 최대 개수. 나머지는 결정론적 판정과 수집한 근거만 표시 |
 | `--llm-base-url`, `--llm-model` | | OpenAI 호환 엔드포인트 |
 | `--llm-command <cmd>` | | 명령 실행 방식 |
 | `--llm-cache <dir>` | | LLM 답을 이 폴더에 저장하고, 같은 모델에 같은 프롬프트가 다시 오면 재사용 |
@@ -409,7 +412,7 @@ jobs:
           llm-model: gpt-5
 ```
 
-입력: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. 출력: `report-path`(전체 JSON 결과 경로. `actions/upload-artifact`와 함께 쓰면 좋습니다).
+입력: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `max-llm-packages`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. 출력: `report-path`(전체 JSON 결과 경로. `actions/upload-artifact`와 함께 쓰면 좋습니다).
 
 - **GitHub Enterprise Server**: GitHub Connect는 github.com의 공개 Action만 GHES로 가져오고, 이 저장소는 private입니다. 태그까지 포함해 사내 GHES로 미러링(인증된 `git push --mirror`. `actions-sync`는 공개 저장소만 받아 쓸 수 없습니다)한 뒤 `<사내 org>/bumplens@v0`로 쓰세요. 미러 저장소의 Settings > Actions에서 Access를 조직의 다른 저장소가 쓸 수 있도록 열어야 다른 저장소의 workflow가 이 Action을 내려받을 수 있습니다. `dist/`가 커밋돼 있어 그 밖의 준비는 필요 없습니다. 댓글은 `GITHUB_API_URL`로 `github-token`을 써서 달고, upstream 조회는 api.github.com으로 `upstream-github-token`을 써서 합니다. GHES 토큰은 github.com에서 쓸 수 없기 때문입니다. `node24` 런타임 때문에 runner는 2.327.1 이상이어야 하고, npm registry, api.osv.dev, api.github.com에 접근할 수 있어야 합니다.
 - **Dependabot**: Dependabot이 띄운 workflow는 Dependabot 시크릿만 읽습니다. LLM 키를 Dependabot 시크릿에도 넣고, `permissions`에 `pull-requests: write`를 유지하세요.

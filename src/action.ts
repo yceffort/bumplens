@@ -139,6 +139,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   const command = input(env, 'llm-command')
   const lockfile = input(env, 'lockfile')
   const llmCache = input(env, 'llm-cache')
+  const maxLlmPackages = input(env, 'max-llm-packages')
 
   await ensureCommit(cwd, pr.base.sha)
   const report = await analyzeRepo({
@@ -159,6 +160,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
     language: parseLanguage(input(env, 'language') || 'ko'),
     maxPackages: Number(input(env, 'max-packages') || '20'),
     ...(llmCache ? {llmCache: resolve(llmCache)} : {}),
+    ...(maxLlmPackages ? {maxLlmPackages: Number(maxLlmPackages)} : {}),
   })
 
   // A directory per run, so two bumplens steps in one job keep separate reports.

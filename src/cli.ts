@@ -38,6 +38,7 @@ Options:
   --out <file>            Write the report to a file instead of stdout
   --language ${LANGUAGES.join('|')}        Report language (default: ko)
   --max-packages <n>      Analyze at most n bumps (default: 20)
+  --max-llm-packages <n>  Ask the LLM about at most n of them, those our code uses first (default: all)
   --llm-base-url <url>    OpenAI-compatible endpoint, for example a LiteLLM proxy
   --llm-model <model>     Model name for the endpoint
   --llm-command <cmd>     Command that reads the prompt on stdin, for example "claude -p --tools ''"
@@ -60,6 +61,7 @@ const COMMON = {
   out: {type: 'string'},
   language: {type: 'string', default: 'ko'},
   'max-packages': {type: 'string', default: '20'},
+  'max-llm-packages': {type: 'string'},
   'llm-base-url': {type: 'string'},
   'llm-model': {type: 'string'},
   'llm-command': {type: 'string'},
@@ -75,6 +77,7 @@ type CommonValues = {
   out?: string
   language?: string
   'max-packages'?: string
+  'max-llm-packages'?: string
   'llm-base-url'?: string
   'llm-model'?: string
   'llm-command'?: string
@@ -101,6 +104,15 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
   const maxPackages = Number(values['max-packages'] ?? '20')
   if (!Number.isInteger(maxPackages) || maxPackages < 0)
     throw new UsageError('--max-packages must be a whole number')
+  const maxLlmPackages =
+    values['max-llm-packages'] === undefined
+      ? undefined
+      : Number(values['max-llm-packages'])
+  if (
+    maxLlmPackages !== undefined &&
+    (!Number.isInteger(maxLlmPackages) || maxLlmPackages < 0)
+  )
+    throw new UsageError('--max-llm-packages must be a whole number')
   const baseUrl = values['llm-base-url'] ?? env.BUMPLENS_LLM_BASE_URL
   const model = values['llm-model'] ?? env.BUMPLENS_LLM_MODEL
   const command = values['llm-command'] ?? env.BUMPLENS_LLM_COMMAND
@@ -120,6 +132,7 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
     github: !values['no-github'],
     diagrams: !values['no-diagrams'],
     ...(values['llm-cache'] ? {llmCache: resolve(values['llm-cache'])} : {}),
+    ...(maxLlmPackages === undefined ? {} : {maxLlmPackages}),
     ...(env.BUMPLENS_UPSTREAM_GITHUB_TOKEN
       ? {upstreamToken: env.BUMPLENS_UPSTREAM_GITHUB_TOKEN}
       : {}),
@@ -240,6 +253,9 @@ async function pkg(args: string[], io: Io, deps: CliDeps): Promise<number> {
       language: opts.language,
       maxPackages: opts.maxPackages,
       ...(opts.llmCache ? {llmCache: opts.llmCache} : {}),
+      ...(opts.maxLlmPackages === undefined
+        ? {}
+        : {maxLlmPackages: opts.maxLlmPackages}),
     },
   )
   emit(report, opts, values.out, io)

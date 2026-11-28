@@ -28,6 +28,9 @@ inputs:
   max-packages:
     description: Analyze at most this many bumps
     default: '20'
+  max-llm-packages:
+    description: Ask the LLM about at most this many of the analyzed bumps, those the code uses first; the rest get the deterministic verdict. All of them when empty
+    default: ''
   lockfile:
     description: Lockfile path relative to working-directory (pnpm-lock.yaml or package-lock.json by default)
     default: ''

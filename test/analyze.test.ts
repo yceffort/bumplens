@@ -185,6 +185,59 @@ describe('analyzeBumps', () => {
     expect(report.listed.map((b) => b.name)).toEqual(['new-one', 'extra'])
   })
 
+  it('asks the LLM about at most maxLlmPackages packages, those our code uses first', async () => {
+    // In the order the lockfile diff gives them: a direct dependency nothing imports, the one our
+    // code imports, and a transitive one.
+    const unused: Bump = {...bump, importNames: ['never-imported']}
+    const transitive: Bump = {...bump, direct: false, importNames: []}
+    const llm = provider([answer, answer, answer])
+    const report = await analyzeBumps(input([unused, bump, transitive]), {
+      ...options(llm),
+      maxLlmPackages: 1,
+    })
+    expect(llm.calls).toHaveLength(1)
+    expect(JSON.parse(llm.calls[0]!).usage.total).toBe(1)
+    // Every package is still analyzed by the rules; only the LLM is held back.
+    expect(
+      report.packages.map((p) => [Boolean(p.llm), p.llmSkipped ?? false]),
+    ).toEqual([
+      [false, true],
+      [true, false],
+      [false, true],
+    ])
+    expect(
+      report.packages.every((p) => p.evidence.tarball.status === 'ok'),
+    ).toBe(true)
+    // With room for two, the other direct dependency comes before the transitive one.
+    const two = provider([answer, answer, answer])
+    const second = await analyzeBumps(input([transitive, unused, bump]), {
+      ...options(two),
+      maxLlmPackages: 2,
+    })
+    expect(second.packages.map((p) => Boolean(p.llm))).toEqual([
+      false,
+      true,
+      true,
+    ])
+    // Zero asks nothing; no limit asks about all, and nothing is marked as held back.
+    const none = provider([answer])
+    await analyzeBumps(input([bump]), {...options(none), maxLlmPackages: 0})
+    expect(none.calls).toEqual([])
+    const all = provider([answer, answer, answer])
+    const whole = await analyzeBumps(
+      input([unused, bump, transitive]),
+      options(all),
+    )
+    expect(all.calls).toHaveLength(3)
+    expect(whole.packages.some((p) => p.llmSkipped)).toBe(false)
+    // Without an LLM at all, nothing was held back by the limit.
+    const off = await analyzeBumps(input([bump]), {
+      ...options(null),
+      maxLlmPackages: 0,
+    })
+    expect(off.packages[0]?.llmSkipped).toBeUndefined()
+  })
+
   it('looks up the packages new to the lockfile on OSV and reports those with something to check', async () => {
     const fresh = (name: string, extra: Partial<Bump> = {}): Bump => {
       const added: Bump = {
