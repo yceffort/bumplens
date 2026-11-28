@@ -185,6 +185,90 @@ describe('analyzeBumps', () => {
     expect(report.listed.map((b) => b.name)).toEqual(['new-one', 'extra'])
   })
 
+  it('looks up the packages new to the lockfile on OSV and reports those with something to check', async () => {
+    const fresh = (name: string, extra: Partial<Bump> = {}): Bump => {
+      const added: Bump = {
+        ...bump,
+        name,
+        kind: 'added',
+        direct: false,
+        ...extra,
+      }
+      delete (added as Partial<Bump>).from
+      return added
+    }
+    const fetchImpl = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input)
+      if (url.endsWith('/querybatch')) {
+        const {queries} = JSON.parse(String(init?.body)) as {
+          queries: {package: {name: string}}[]
+        }
+        return Response.json({
+          results: queries.map((q) =>
+            q.package.name === 'vulnerable' ? {vulns: [{id: 'GHSA-x'}]} : {},
+          ),
+        })
+      }
+      return Response.json({database_specific: {severity: 'HIGH'}})
+    }) as typeof fetch
+    const base = options(null)
+    const report = await analyzeBumps(
+      input([
+        fresh('vulnerable', {direct: true}),
+        fresh('old', {deprecated: 'use new instead'}),
+        fresh('native', {installScript: true}),
+        fresh('clean'),
+      ]),
+      {...base, ctx: {...base.ctx, fetchImpl}},
+    )
+    expect(report.packages).toEqual([])
+    expect(report.added).toEqual({
+      total: 4,
+      osv: 'ok',
+      findings: [
+        {
+          name: 'vulnerable',
+          version: '2.0.0',
+          direct: true,
+          vulns: [
+            {
+              id: 'GHSA-x',
+              aliases: [],
+              severity: 'HIGH',
+              url: 'https://osv.dev/vulnerability/GHSA-x',
+            },
+          ],
+        },
+        {
+          name: 'old',
+          version: '2.0.0',
+          direct: false,
+          vulns: [],
+          deprecated: 'use new instead',
+        },
+        {
+          name: 'native',
+          version: '2.0.0',
+          direct: false,
+          vulns: [],
+          installScript: true,
+        },
+      ],
+    })
+    // With OSV off the lockfile's own findings still stand, and nothing is asked.
+    const off = await analyzeBumps(
+      input([fresh('vulnerable'), fresh('native', {installScript: true})]),
+      {...base, ctx: {...base.ctx, osv: false, fetchImpl}},
+    )
+    expect(off.added?.osv).toBe('disabled')
+    expect(off.added?.findings.map((f) => f.name)).toEqual(['native'])
+    // No new package, nothing to report.
+    expect((await analyzeBumps(input([bump]), base)).added).toBeUndefined()
+  })
+
   it('lists a transitive platform-specific package without analyzing it, so it takes no place under the limit', async () => {
     const binary: Bump = {
       ...bump,

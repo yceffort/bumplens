@@ -26,6 +26,7 @@ interface PnpmDoc {
       resolution?: {tarball?: string; type?: string}
       os?: unknown
       cpu?: unknown
+      deprecated?: unknown
     } | null
   >
   snapshots?: Record<string, Record<string, unknown> | null>
@@ -97,6 +98,8 @@ export function parsePnpmLock(text: string): LockfileSnapshot {
     }
     addVersion(snap, parsed.name, parsed.version)
     if (platformOnly(entry)) snap.platform.add(key)
+    if (typeof entry?.deprecated === 'string')
+      snap.deprecated.set(key, entry.deprecated)
   }
 
   // What importers depend on directly, by what it is for. A project's own peers that pnpm installs

@@ -95,14 +95,24 @@ function validResult(result: unknown): {
   }
 }
 
-async function idsFor(
+function idsFor(
   fetchImpl: typeof fetch,
   name: string,
   versions: string[],
 ): Promise<Set<string>[]> {
-  const ids = versions.map(() => new Set<string>())
-  let pending: {index: number; query: Query}[] = versions.map(
-    (version, index) => ({
+  return idsForAll(
+    fetchImpl,
+    versions.map((version) => ({name, version})),
+  )
+}
+
+async function idsForAll(
+  fetchImpl: typeof fetch,
+  packages: {name: string; version: string}[],
+): Promise<Set<string>[]> {
+  const ids = packages.map(() => new Set<string>())
+  let pending: {index: number; query: Query}[] = packages.map(
+    ({name, version}, index) => ({
       index,
       query: {package: {ecosystem: 'npm', name}, version},
     }),
@@ -183,6 +193,54 @@ export async function queryLater(
     }
   } catch {
     return {status: 'failed', checked: [], total: later.length}
+  }
+}
+
+/** Queries per batch request; OSV takes at most 1000. */
+const BATCH = 1000
+
+/**
+ * OSV matches of several packages, looked up in batches: for packages new to the lockfile, which
+ * have no older version to compare with. Keyed by `name@version`; a package without a match is left
+ * out. The lookup succeeds or fails as a whole, so a failure never reads as no vulnerabilities.
+ */
+export async function queryMany(
+  packages: {name: string; version: string}[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{status: EvidenceStatus; vulns: Map<string, Vuln[]>}> {
+  try {
+    const sets: Set<string>[] = []
+    for (let i = 0; i < packages.length; i += BATCH)
+      sets.push(...(await idsForAll(fetchImpl, packages.slice(i, i + BATCH))))
+    const details = new Map<string, Partial<Vuln>>()
+    let detailFailed = false
+    await Promise.all(
+      [...new Set(sets.flatMap((ids) => [...ids]))]
+        .sort()
+        .slice(0, MAX_DETAILS)
+        .map(async (id) => {
+          const found = await detail(fetchImpl, id).catch(() => null)
+          if (found) details.set(id, found)
+          else detailFailed = true
+        }),
+    )
+    const vulns = new Map<string, Vuln[]>()
+    packages.forEach(({name, version}, i) => {
+      const ids = [...(sets[i] as Set<string>)].sort()
+      if (ids.length === 0) return
+      vulns.set(
+        `${name}@${version}`,
+        ids.map((id) => ({
+          id,
+          aliases: [],
+          ...details.get(id),
+          url: `https://osv.dev/vulnerability/${id}`,
+        })),
+      )
+    })
+    return {status: detailFailed ? 'partial' : 'ok', vulns}
+  } catch {
+    return {status: 'failed', vulns: new Map()}
   }
 }
 

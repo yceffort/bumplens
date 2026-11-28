@@ -11,6 +11,8 @@ interface Spec {
   unsupported?: string[]
   platform?: string[]
   dev?: string[]
+  deprecated?: Record<string, string>
+  installScripts?: string[]
 }
 
 function snap(spec: Spec): LockfileSnapshot {
@@ -32,6 +34,9 @@ function snap(spec: Spec): LockfileSnapshot {
   for (const u of spec.unsupported ?? []) s.unsupported.add(u)
   for (const key of spec.platform ?? []) s.platform.add(key)
   for (const key of spec.dev ?? []) s.dev.add(key)
+  for (const [key, message] of Object.entries(spec.deprecated ?? {}))
+    s.deprecated.set(key, message)
+  for (const key of spec.installScripts ?? []) s.installScripts.add(key)
   return s
 }
 
@@ -281,6 +286,31 @@ describe('diffSnapshots', () => {
     expect(
       Object.fromEntries(bumps.map((b) => [b.name, b.dev ?? false])),
     ).toEqual({app: false, tool: true, 'tool-helper': true})
+  })
+
+  it('carries what the lockfile says about a package that is new to it', () => {
+    const base = snap({
+      versions: {app: ['1.0.0']},
+      importers: {'.': {app: 'app@1.0.0'}},
+    })
+    const head = snap({
+      versions: {app: ['1.0.0'], old: ['2.0.0'], native: ['3.0.0']},
+      importers: {'.': {app: 'app@1.0.0', old: 'old@2.0.0'}},
+      dependents: {'native@3.0.0': ['old@2.0.0']},
+      deprecated: {'old@2.0.0': 'use new instead', 'app@1.0.0': 'unchanged'},
+      installScripts: ['native@3.0.0'],
+    })
+    expect(
+      diffSnapshots(base, head).bumps.map((b) => [
+        b.name,
+        b.kind,
+        b.deprecated,
+        b.installScript,
+      ]),
+    ).toEqual([
+      ['old', 'added', 'use new instead', undefined],
+      ['native', 'added', undefined, true],
+    ])
   })
 
   it('reports newly appearing unsupported sources as skipped', () => {
