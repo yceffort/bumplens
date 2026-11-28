@@ -1654,6 +1654,18 @@ function packageBlock(
 ): string {
   const tight = opts.tight ?? false
   const {lines, rules} = mergeChecks(p, m, tight, opts.codeUrl)
+  // Nothing to read without opening anything: no LLM reading (and none that failed, which is worth
+  // seeing), no check from the rules, no changelog entry. An open block would be three headings
+  // that say so, for every such package of a wide pull request; its table row and its fold say it.
+  if (
+    !p.llm &&
+    !p.llmError &&
+    rules &&
+    lines.length === 1 &&
+    lines[0] === m.noChecks &&
+    p.evidence.changelog.entries.length === 0
+  )
+    return details(p, m, opts)
   return [
     `### ${code(p.bump.name)} ${escapeText(versions(p.bump))}`,
     '',

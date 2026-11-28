@@ -2657,6 +2657,14 @@ describe('what changed', () => {
       },
     })
     const held = pkg('ms', 'unknown', {llmSkipped: true})
+    // A changelog entry keeps it open, where the note about the limit is.
+    held.evidence.changelog = {
+      status: 'ok',
+      file: 'CHANGELOG.md',
+      versions: ['1.1.0'],
+      truncated: false,
+      entries: [{version: '1.1.0', text: 'fix the colors'}],
+    }
     const md = renderMarkdown(report([asked, held], {model: 'gpt'}))
     expect(md).toContain(
       '분석 2개: 🟡 검토 필요 1, ⚪ 판정 없음 1. 분석한 2개 중 1개만 LLM에 물었습니다 (LLM 호출 한도).',
@@ -2715,6 +2723,40 @@ describe('what changed', () => {
     expect(of(['unknown', 'safe'], finding)).toBe('review')
     expect(of(['unknown'], failed)).toBe('review')
     expect(of(['risky'], finding)).toBe('risky')
+  })
+
+  it('folds a package that has nothing to read open: no LLM reading, no check, no changelog entry', () => {
+    const quiet = pkg('ms', 'unknown')
+    const withEntry = pkg('debug', 'unknown')
+    withEntry.evidence.changelog = {
+      status: 'ok',
+      file: 'CHANGELOG.md',
+      versions: ['1.1.0'],
+      truncated: false,
+      entries: [{version: '1.1.0', text: 'fix the colors'}],
+    }
+    const withCheck = pkg('lodash', 'review', {
+      reasons: [{code: 'deprecated', message: 'use another'}],
+    })
+    withCheck.evidence.registry.deprecated = 'use another'
+    const failed = pkg('qs', 'unknown', {llmError: 'timed out'})
+    const md = renderMarkdown(report([withCheck, quiet, withEntry, failed]))
+    // Its row in the table and its folded details are all there is to say of it.
+    expect(md).toContain('| `ms` | 1.0.0 → 1.1.0 |')
+    expect(md).toContain(
+      '<details><summary><b>ms</b> 1.0.0 → 1.1.0: ⚪ 판정 없음',
+    )
+    expect(md).not.toContain('### `ms` 1.0.0 → 1.1.0')
+    // The rules' checks, which the open part would have shown, are in the fold.
+    const fold = md.slice(md.indexOf('<details><summary><b>ms</b>'))
+    expect(fold.slice(0, fold.indexOf('</details>'))).toContain(
+      '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
+    )
+    // Anything to read keeps the package open: a changelog entry, a check, a failed LLM call.
+    expect(md).toContain('### `debug` 1.0.0 → 1.1.0')
+    expect(md).toContain('### `lodash` 1.0.0 → 1.1.0')
+    expect(md).toContain('### `qs` 1.0.0 → 1.1.0')
+    expect(md.match(/#### 올리기 전에 확인할 것/g)).toHaveLength(3)
   })
 
   it('escapes a pipe in code only inside a table cell', () => {
