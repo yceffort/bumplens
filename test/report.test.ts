@@ -2110,6 +2110,54 @@ describe('what changed', () => {
     )
   })
 
+  it('links the usage sites the LLM cites into the analyzed commit, as the rules do', () => {
+    const answer = llm([
+      {
+        kind: 'fix',
+        breaking: false,
+        applies: 'yes',
+        title: 'trailers: no chunked on HTTP/2',
+        summary: 's',
+        refs: ['F1', 'U7'],
+      },
+    ])
+    const p = pkg('fastify', 'review', {
+      refs: [
+        ...refs,
+        {
+          id: 'U7',
+          kind: 'usage',
+          label: 'src/my_plugins/a (1).ts:6',
+          short: 'src/my_plugins/a (1).ts:6',
+          location: 'src/my_plugins/a (1).ts:6',
+        },
+      ],
+      llm: {
+        ...answer,
+        checks: [{title: 'check the trailers', detail: 'd', refs: ['U7']}],
+        impact: [{ref: 'U7', note: 'n'}],
+      },
+    })
+    const site =
+      '[`src/my_plugins/a (1).ts:6`](https://github.com/o/r/blob/abc/src/my_plugins/a%20%281%29.ts#L6)'
+    const md = renderMarkdown(report([p]), {
+      codeUrl: 'https://github.com/o/r/blob/abc/',
+    })
+    // The check a reader starts from, the open change list, the change details and the LLM's notes.
+    expect(md).toContain(`1. **check the trailers**: d 근거: ${site}`)
+    expect(md).toContain(
+      `  - trailers: no chunked on HTTP/2 _(우리 코드 해당: ${site})_\n`,
+    )
+    expect(md).toContain(
+      `- **trailers: no chunked on HTTP/2**: s _(우리 코드 해당: ${site})_ 근거: \`lib/adapters/fetch.js:10-80\` (일부만 봄), ${site}`,
+    )
+    expect(md).toContain(`- ${site}: n`)
+    // Without a commit to link into (the CLI), the location stays a code span.
+    expect(renderMarkdown(report([p]))).toContain(
+      '1. **check the trailers**: d 근거: `src/my_plugins/a (1).ts:6`',
+    )
+  })
+
   it('marks a change only the notes back, and names the evidence never mentions in the details only', () => {
     const p = pkg('axios', 'review', {
       refs,

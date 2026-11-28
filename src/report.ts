@@ -240,10 +240,23 @@ export function encodePath(path: string): string {
     .join('/')
 }
 
-function siteLink(site: UsageSite, codeUrl?: string): string {
+function siteLink(
+  site: Pick<UsageSite, 'file' | 'line'>,
+  codeUrl?: string,
+): string {
   const label = code(`${site.file}:${site.line}`)
   if (!codeUrl) return label
   return `[${label}](${codeUrl}${encodePath(site.file)}#L${site.line})`
+}
+
+/** A usage site the LLM cited, by its evidence ref: linked like the sites the rules name. */
+function usageCite(ref: EvidenceRef, codeUrl?: string): string {
+  const location = ref.location ?? ref.short
+  const at = location.lastIndexOf(':')
+  const line = Number(location.slice(at + 1))
+  return at > 0 && Number.isInteger(line)
+    ? siteLink({file: location.slice(0, at), line}, codeUrl)
+    : code(location)
 }
 
 function where(sites: UsageSite[], m: Messages, codeUrl?: string): string {
@@ -1170,7 +1183,11 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   return out
 }
 
-function interpretation(p: PackageReport, m: Messages): string[] {
+function interpretation(
+  p: PackageReport,
+  m: Messages,
+  codeUrl?: string,
+): string[] {
   if (!p.llm)
     return [
       p.llmError ? `${m.llmFailed}: ${escapeText(p.llmError)}` : m.llmNone,
@@ -1178,7 +1195,7 @@ function interpretation(p: PackageReport, m: Messages): string[] {
   const refs = new Map(p.refs.map((r) => [r.id, r]))
   const cite = (id: string) => {
     const ref = refs.get(id) as EvidenceRef
-    return ref.location ? code(ref.location) : link(ref.label, ref.url)
+    return ref.location ? usageCite(ref, codeUrl) : link(ref.label, ref.url)
   }
   const out: string[] = []
   if (p.llm.knownIssues.length > 0) {
@@ -1208,7 +1225,7 @@ const MAX_CODE_FILES = 10
 const MAX_CHANGELOG = 15
 
 /** A cited piece of evidence, in the reader's terms: a file, an export, a field, a changelog version, a release. */
-function citeRef(ref: EvidenceRef, m: Messages): string {
+function citeRef(ref: EvidenceRef, m: Messages, codeUrl?: string): string {
   switch (ref.kind) {
     case 'file':
       return `${code(ref.lines ? `${ref.short}:${ref.lines}` : ref.short)}${ref.cut ? ` ${m.partialDiff}` : ''}`
@@ -1217,7 +1234,7 @@ function citeRef(ref: EvidenceRef, m: Messages): string {
     case 'manifest':
       return code(ref.label)
     case 'usage':
-      return code(ref.location ?? ref.short)
+      return usageCite(ref, codeUrl)
     case 'release':
     case 'release-later':
     case 'vuln':
@@ -1333,11 +1350,12 @@ function appliesTag(
   c: ChangeItem,
   refs: Map<string, EvidenceRef>,
   m: Messages,
+  codeUrl?: string,
 ): string | null {
   if (c.applies === 'no') return m.appliesNo
   if (c.applies !== 'yes') return null
   const site = c.refs.map((id) => refs.get(id)).find((r) => r?.kind === 'usage')
-  return m.appliesYes(site ? code(site.location ?? site.short) : '')
+  return m.appliesYes(site ? usageCite(site, codeUrl) : '')
 }
 
 /**
@@ -1370,6 +1388,7 @@ function changesSection(
   m: Messages,
   compact: boolean,
   tight = false,
+  codeUrl?: string,
 ): string[] {
   const head = ['', `### ${m.changeDetails(escapeText(versions(p.bump)))}`, '']
   const changes = p.llm?.changes ?? []
@@ -1382,7 +1401,7 @@ function changesSection(
       .map((id) => refs.get(id))
       .filter((r) => r !== undefined)
     const ours = cited.some((r) => r.kind === 'api' && r.used)
-    const applies = appliesTag(c, refs, m)
+    const applies = appliesTag(c, refs, m, codeUrl)
     const tags = [
       ...(c.breaking ? [m.changeKind[c.kind]] : []),
       ...(ours ? [m.ourApi] : []),
@@ -1390,7 +1409,7 @@ function changesSection(
       ...evidenceTags(c, refs, m, true),
     ]
     // The same export changed under import and require reads the same; cite it once.
-    const shown = [...new Set(cited.map((r) => citeRef(r, m)))].slice(
+    const shown = [...new Set(cited.map((r) => citeRef(r, m, codeUrl)))].slice(
       0,
       compact ? MAX_WHERE : undefined,
     )
@@ -1460,7 +1479,12 @@ function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
  * The change titles, grouped and not folded, above a package's details: what changed is readable
  * without opening anything. Without LLM changes, the changelog entries in the range.
  */
-function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
+function openChanges(
+  p: PackageReport,
+  m: Messages,
+  tight: boolean,
+  codeUrl?: string,
+): string[] {
   const head = [`#### ${m.changesTitle}`, '']
   const limit = tight ? MAX_CHANGES_COMPACT : Number.POSITIVE_INFINITY
   const changes = p.llm?.changes ?? []
@@ -1502,7 +1526,7 @@ function openChanges(p: PackageReport, m: Messages, tight: boolean): string[] {
         return r?.kind === 'api' && r.used
       })
       // Where our code meets the condition says more than which API it touches.
-      const applies = appliesTag(c, refs, m)
+      const applies = appliesTag(c, refs, m, codeUrl)
       const tags = [
         ...(ours && c.applies !== 'yes' ? [m.ourApi] : []),
         ...(applies ? [applies] : []),
@@ -1564,7 +1588,7 @@ function mergeChecks(
           c.refs
             .map((id) => refs.get(id))
             .filter((r) => r !== undefined)
-            .map((r) => citeRef(r, m)),
+            .map((r) => citeRef(r, m, codeUrl)),
         ),
       ]
       const basis =
@@ -1597,7 +1621,7 @@ function packageBlock(
     '',
     ...lines,
     '',
-    ...openChanges(p, m, tight),
+    ...openChanges(p, m, tight, opts.codeUrl),
     '',
     details(p, m, {...opts, rulesShown: rules}),
   ].join('\n')
@@ -1619,7 +1643,7 @@ function details(
   const lead = leadOf(p)
   const lines = [
     `<details><summary><b>${html(p.bump.name)}</b> ${html(versions(p.bump))}: ${m.verdict[p.verdict]}${lead ? `, ${summaryHtml(leadText(lead, m, true))}` : ''}</summary>`,
-    ...changesSection(p, m, opts.compact, opts.tight),
+    ...changesSection(p, m, opts.compact, opts.tight, opts.codeUrl),
     // A blank line ends the HTML block of the folded sources, so the table renders as a table.
     '',
     ...axes(p, m),
@@ -1644,7 +1668,12 @@ function details(
     if (p.raised) lines.push(`- ${m.raised}`)
   }
   lines.push('', `### ${m.facts}`, '', ...facts(p, m, opts.codeUrl))
-  lines.push('', `### ${m.interpretation}`, '', ...interpretation(p, m))
+  lines.push(
+    '',
+    `### ${m.interpretation}`,
+    '',
+    ...interpretation(p, m, opts.codeUrl),
+  )
   if (p.evidence.warnings.length > 0) {
     lines.push(
       '',
