@@ -2,7 +2,12 @@ import {parse} from 'pele'
 import {describe, expect, it} from 'vitest'
 
 import type {PackageReport, Report} from '../src/analyze.ts'
-import {escapeText, MARKER, renderMarkdown} from '../src/report.ts'
+import {
+  escapeText,
+  MARKER,
+  overallVerdict,
+  renderMarkdown,
+} from '../src/report.ts'
 import type {Verdict} from '../src/verdict.ts'
 import {makeEvidence, excerpt} from './helpers.ts'
 
@@ -2677,6 +2682,39 @@ describe('what changed', () => {
     expect(renderMarkdown(report([asked], {model: 'gpt'}))).not.toContain(
       'LLM 호출 한도',
     )
+  })
+
+  it('gives the whole report the most severe verdict, at least review when new packages need a look', () => {
+    const finding = {
+      total: 1,
+      osv: 'ok' as const,
+      findings: [
+        {
+          name: 'x',
+          version: '1.0.0',
+          direct: false,
+          vulns: [],
+          installScript: true,
+        },
+      ],
+    }
+    const failed = {total: 1, osv: 'failed' as const, findings: []}
+    const clean = {total: 1, osv: 'ok' as const, findings: []}
+    const of = (verdicts: Verdict[], added?: Report['added']) =>
+      overallVerdict({
+        packages: verdicts.map((v) => pkg('p', v)),
+        ...(added ? {added} : {}),
+      })
+    expect(of([])).toBe('none')
+    expect(of(['safe', 'unknown', 'review'])).toBe('review')
+    expect(of(['safe', 'risky', 'review'])).toBe('risky')
+    expect(of(['safe'], clean)).toBe('safe')
+    // Nothing analyzed, all safe, or no verdict at all: a finding among new packages still stands.
+    expect(of([], finding)).toBe('review')
+    expect(of(['safe'], finding)).toBe('review')
+    expect(of(['unknown', 'safe'], finding)).toBe('review')
+    expect(of(['unknown'], failed)).toBe('review')
+    expect(of(['risky'], finding)).toBe('risky')
   })
 
   it('escapes a pipe in code only inside a table cell', () => {
