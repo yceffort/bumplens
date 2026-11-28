@@ -251,6 +251,17 @@ export interface Messages {
   listedOtherAdded: string
   listedOtherRemoved: string
   listedMore: (n: number, path: string) => string
+  addedTitle: (flagged: number, total: number) => string
+  addedLead: (
+    flagged: number,
+    vulns: number,
+    deprecated: number,
+    scripts: number,
+  ) => string
+  addedVulns: (count: number, list: string) => string
+  addedDeprecated: (message: string) => string
+  addedScript: string
+  addedOsvFailed: (total: number) => string
   listedFull: (path: string) => string
   compactNote: (path: string) => string
   omittedDetails: (count: number) => string
@@ -548,6 +559,15 @@ const ko: Messages = {
   listedOtherAdded: '그 밖에 새로 들어옴',
   listedOtherRemoved: '그 밖에 빠짐',
   listedMore: (n, path) => `… +${n} (${path}에 전체 목록)`,
+  addedTitle: (flagged, total) =>
+    `새로 들어오는 패키지 ${total}개 중 ${flagged}개에 확인할 것이 있습니다:`,
+  addedLead: (flagged, vulns, deprecated, scripts) =>
+    `새로 들어오는 패키지 ${flagged}개에 확인할 것이 있습니다 (알려진 취약점 ${vulns}, deprecated ${deprecated}, 설치 스크립트 ${scripts}). 표 아래 목록을 보세요.`,
+  addedVulns: (count, list) => `알려진 취약점 ${count}건 (${list})`,
+  addedDeprecated: (message) => `deprecated: ${message}`,
+  addedScript: '설치할 때 실행되는 스크립트 있음',
+  addedOsvFailed: (total) =>
+    `새로 들어오는 패키지 ${total}개의 취약점 조회가 실패했습니다. 다시 실행하거나 직접 확인하세요.`,
   listedFull: (path) => `전체 목록: ${path}`,
   compactNote: (path) =>
     `댓글 길이 예산 때문에 수집된 사실과 LLM 해석을 생략했습니다. 전체 결과: \`${path}\``,
@@ -564,6 +584,7 @@ const ko: Messages = {
     '**근거 수집**: 수집됨은 조회가 성공했다는 뜻이지 문제가 없다는 뜻이 아닙니다. 일부만은 결과 일부가 빠졌다는 뜻입니다.',
     '**참조 지점**: git이 추적하는 JS, TS 파일에서 이 패키지를 가리키는 `import`, `export from`, `require()`, `import()` 문의 수입니다. 실제 실행 경로나 취약점 도달 가능성을 뜻하지 않습니다.',
     '**취약점**: OSV ID 단위로 셉니다. 해소는 이번 변경으로 벗어나는 것, 남음은 두 버전 모두 해당하는 것, 신규는 대상 버전에만 해당하는 것입니다.',
+    '**새로 들어오는 패키지**: lockfile에 새로 생긴 패키지는 비교할 이전 버전이 없어 분석하지 않습니다. 알려진 취약점(OSV), deprecated, 설치할 때 실행되는 스크립트(npm lockfile에만 적혀 있음)만 확인해 목록으로 보여 주고, 판정에는 넣지 않습니다.',
     '**이슈 후보**: 대상 버전이 언급된 upstream 이슈입니다. 그 버전의 결함으로 확인된 것이 아니고, closed가 해결을 뜻하지도 않습니다.',
     '**LLM 해석**: 수집한 근거를 LLM이 읽고 쓴 추정입니다. 링크와 코드 위치는 bumplens가 근거 ID로 직접 만듭니다.',
   ],
@@ -920,6 +941,16 @@ const en: Messages = {
   listedOtherAdded: 'Other additions',
   listedOtherRemoved: 'Other removals',
   listedMore: (n, path) => `… +${n} (full list in ${path})`,
+  addedTitle: (flagged, total) =>
+    `${flagged} of ${n(total, 'new package')} need a look:`,
+  addedLead: (flagged, vulns, deprecated, scripts) =>
+    `${n(flagged, 'new package')} ${flagged === 1 ? 'needs' : 'need'} a look (known vulnerabilities ${vulns}, deprecated ${deprecated}, install scripts ${scripts}): see the list below the table.`,
+  addedVulns: (count, list) =>
+    `${n(count, 'known vulnerability', 'known vulnerabilities')} (${list})`,
+  addedDeprecated: (message) => `deprecated: ${message}`,
+  addedScript: 'runs a script on install',
+  addedOsvFailed: (total) =>
+    `The vulnerability lookup for the ${n(total, 'new package')} failed. Run again or check them yourself.`,
   listedFull: (path) => `Full list: ${path}`,
   compactNote: (path) =>
     `Collected facts and the LLM interpretation were left out to fit the comment. Full result: \`${path}\``,
@@ -937,6 +968,7 @@ const en: Messages = {
     '**Evidence collection**: collected means the lookup succeeded, not that nothing is wrong. Partial means some results are missing.',
     '**References**: the number of `import`, `export from`, `require()` and `import()` statements that point at this package in git-tracked JS and TS files. They do not mean the code runs or that a vulnerability is reachable.',
     '**Vulnerabilities**: counted by OSV id. Resolved ones affect only the old version, remaining ones affect both, and introduced ones affect only the target version.',
+    '**New packages**: a package new to the lockfile has no older version to compare with and is not analyzed. Only its known vulnerabilities (OSV), its deprecation and a script it runs on install (which only npm lockfiles record) are checked and listed; they do not enter a verdict.',
     '**Issue candidates**: upstream issues that mention the target version. They are not confirmed defects of that version, and closed does not mean fixed.',
     '**LLM interpretation**: the LLM reading of the collected evidence, which includes guesses. Links and code locations are built by bumplens from evidence ids.',
   ],

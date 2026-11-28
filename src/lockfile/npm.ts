@@ -20,6 +20,8 @@ interface NpmEntry {
   link?: boolean
   /** Only devDependencies reach this install; npm works it out with peers and non-registry parents. */
   dev?: boolean
+  deprecated?: string
+  hasInstallScript?: boolean
   os?: string[]
   cpu?: string[]
   dependencies?: Record<string, string>
@@ -131,6 +133,9 @@ export function parseNpmLock(text: string): LockfileSnapshot {
     if (platformOnly(entry)) snap.platform.add(installed)
     if (entry.dev === true) snap.dev.add(installed)
     else runtime.add(installed)
+    if (typeof entry.deprecated === 'string')
+      snap.deprecated.set(installed, entry.deprecated)
+    if (entry.hasInstallScript === true) snap.installScripts.add(installed)
     // npm 7+ installs peers, so an installed peer is a real edge too.
     for (const dep of depNames(entry, [
       'dependencies',

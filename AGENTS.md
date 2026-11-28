@@ -56,6 +56,7 @@ CI runs `pnpm check`, fails when `dist/` differs from a fresh `pnpm build`, then
 
 - `floorFor()` sets a deterministic floor from the evidence (a used export removed or changed, the type entry of a used path removed, vulnerabilities introduced or remaining, deprecation, a `preinstall`, `install` or `postinstall` script added or changed, a repository that differs once its URL is normalized). The install script and repository rules apply to transitive bumps too, since the scripts run and the upstream notes are read either way. The target version's age in days goes to the LLM and sets no floor. `combine()` lets the LLM raise the verdict above the floor, never lower it.
 - When collecting the tarball, the file diff, the API diff, the usage scan or OSV failed, the verdict cannot be safe: it becomes review. Keep both rules when changing either function.
+- A package new to the lockfile is listed, not analyzed, and gets no verdict. `Report.added` holds the ones OSV matches (one batch lookup), the lockfile marks deprecated, or an npm lockfile says run an install script; with one of them, or when that lookup failed, the summary box is at least a warning. No LLM is called for them.
 
 ## The comment (src/report.ts)
 

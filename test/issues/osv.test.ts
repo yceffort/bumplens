@@ -1,6 +1,11 @@
 import {describe, expect, it} from 'vitest'
 
-import {MAX_LATER, queryLater, queryOsv} from '../../src/issues/osv.ts'
+import {
+  MAX_LATER,
+  queryLater,
+  queryMany,
+  queryOsv,
+} from '../../src/issues/osv.ts'
 
 type Route = (url: string, body: unknown) => {status?: number; json: unknown}
 
@@ -215,6 +220,68 @@ describe('queryOsv', () => {
     const result = await queryOsv('pkg', undefined, '1.0.0', impl)
     expect(result.status).toBe('partial')
     expect(result.toOnly.map((v) => v.id)).toEqual(['X'])
+  })
+})
+
+describe('queryMany', () => {
+  it('looks up several packages in one batch and keeps those with a match, with their details', async () => {
+    const {fetch, calls} = fakeFetch((url, body) => {
+      if (url.endsWith('/querybatch')) {
+        const queries = (
+          body as {queries: {package: {name: string}; version: string}[]}
+        ).queries
+        return {
+          json: {
+            results: queries.map((q) =>
+              q.package.name === 'clean' ? {} : {vulns: [{id: 'GHSA-1'}]},
+            ),
+          },
+        }
+      }
+      return {
+        json: detail(url.split('/').pop()!, {
+          database_specific: {severity: 'HIGH'},
+        }),
+      }
+    })
+    const result = await queryMany(
+      [
+        {name: 'request', version: '2.88.2'},
+        {name: 'clean', version: '1.0.0'},
+        {name: '@scope/other', version: '3.0.0'},
+      ],
+      fetch,
+    )
+    expect(result.status).toBe('ok')
+    expect([...result.vulns.keys()]).toEqual([
+      'request@2.88.2',
+      '@scope/other@3.0.0',
+    ])
+    expect(result.vulns.get('request@2.88.2')).toEqual([
+      {
+        id: 'GHSA-1',
+        summary: 'GHSA-1 summary',
+        severity: 'HIGH',
+        aliases: ['CVE-GHSA-1'],
+        url: 'https://osv.dev/vulnerability/GHSA-1',
+      },
+    ])
+    // One batch for the three packages, one detail lookup for the id they share.
+    expect(calls.filter((c) => c.endsWith('/querybatch'))).toHaveLength(1)
+    expect(calls.filter((c) => c.includes('/vulns/'))).toHaveLength(1)
+  })
+
+  it('fails as a whole rather than reading a failed lookup as no vulnerabilities', async () => {
+    const {fetch} = fakeFetch(() => ({status: 500, json: {}}))
+    const result = await queryMany([{name: 'a', version: '1.0.0'}], fetch)
+    expect(result.status).toBe('failed')
+    expect(result.vulns.size).toBe(0)
+  })
+
+  it('asks nothing when there is nothing to look up', async () => {
+    const {fetch, calls} = fakeFetch(() => ({json: {}}))
+    expect((await queryMany([], fetch)).status).toBe('ok')
+    expect(calls).toEqual([])
   })
 })
 

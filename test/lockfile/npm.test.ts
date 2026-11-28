@@ -98,6 +98,24 @@ describe('parseNpmLock', () => {
     expect([...lock.dev]).toEqual(['tool@1.0.0'])
   })
 
+  it('keeps what the lockfile says about a deprecated package and one that runs an install script', () => {
+    const lock = parseNpmLock(
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': {
+            dependencies: {old: '^1.0.0', native: '^1.0.0', plain: '^1.0.0'},
+          },
+          'node_modules/old': {version: '1.0.0', deprecated: 'use new instead'},
+          'node_modules/native': {version: '1.0.0', hasInstallScript: true},
+          'node_modules/plain': {version: '1.0.0'},
+        },
+      }),
+    )
+    expect([...lock.deprecated]).toEqual([['old@1.0.0', 'use new instead']])
+    expect([...lock.installScripts]).toEqual(['native@1.0.0'])
+  })
+
   it('marks packages with an os or cpu constraint as platform-specific', () => {
     const lock = parseNpmLock(
       JSON.stringify({

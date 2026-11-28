@@ -4,13 +4,14 @@ import {
   type PackageEvidence,
 } from './evidence.ts'
 import type {Language} from './i18n.ts'
+import {queryMany, type Vuln} from './issues/osv.ts'
 import {answerCache} from './llm/cache.ts'
 import {type LlmResult, parseLlmResponse} from './llm/parse.ts'
 import {buildPrompt, type EvidenceRef} from './llm/prompt.ts'
 import type {LlmProvider} from './llm/provider.ts'
 import {collectBumps} from './lockfile/index.ts'
 import {defaultNpmDeps, type NpmDeps} from './registry.ts'
-import type {Bump} from './types.ts'
+import type {Bump, EvidenceStatus} from './types.ts'
 import {
   type BlockedSource,
   combine,
@@ -37,6 +38,19 @@ export interface PackageReport {
   promptExcerptsCut?: number
 }
 
+/** A package new to the lockfile with something to look at before merging. */
+export interface AddedFinding {
+  name: string
+  version: string
+  direct: boolean
+  /** OSV matches of this version. */
+  vulns: Vuln[]
+  /** The deprecation message the lockfile records. */
+  deprecated?: string
+  /** It runs a script on install; only npm lockfiles say so. */
+  installScript?: boolean
+}
+
 export interface Report {
   lockfile: string
   base: string
@@ -47,6 +61,11 @@ export interface Report {
   packages: PackageReport[]
   /** Bumps listed without analysis: additions, removals, platform-specific ones and those over `maxPackages`. */
   listed: Bump[]
+  /**
+   * What is known about the packages new to the lockfile, which are listed and not analyzed: how
+   * many there are, whether OSV could be asked, and those with a finding. Absent when none is new.
+   */
+  added?: {total: number; osv: EvidenceStatus; findings: AddedFinding[]}
   skipped: string[]
 }
 
@@ -160,6 +179,32 @@ export async function analyzeBumps(
   const packages = await mapLimit(selected, 2, (bump) =>
     analyzePackage(bump, opts),
   )
+  // A new package has no older version to diff, but its known vulnerabilities, its deprecation and
+  // its install script weigh on merging as much as an upgrade's do: one OSV batch, no LLM.
+  const fresh = input.bumps.filter(
+    (b): b is Bump & {to: string} =>
+      b.kind === 'added' && Boolean(b.to) && !b.alreadyInstalled,
+  )
+  const osv = opts.ctx.osv
+    ? await queryMany(
+        fresh.map((b) => ({name: b.name, version: b.to})),
+        opts.ctx.fetchImpl,
+      )
+    : {status: 'disabled' as const, vulns: new Map<string, Vuln[]>()}
+  const findings = fresh.flatMap((b): AddedFinding[] => {
+    const vulns = osv.vulns.get(`${b.name}@${b.to}`) ?? []
+    if (vulns.length === 0 && !b.deprecated && !b.installScript) return []
+    return [
+      {
+        name: b.name,
+        version: b.to,
+        direct: b.direct,
+        vulns,
+        ...(b.deprecated ? {deprecated: b.deprecated} : {}),
+        ...(b.installScript ? {installScript: true} : {}),
+      },
+    ]
+  })
   return {
     lockfile: input.lockfile,
     base: input.base,
@@ -172,6 +217,9 @@ export async function analyzeBumps(
       ...input.bumps.filter((b) => !analyzed(b)),
       ...analyzable.slice(opts.maxPackages),
     ],
+    ...(fresh.length > 0
+      ? {added: {total: fresh.length, osv: osv.status, findings}}
+      : {}),
     skipped: input.skipped,
   }
 }

@@ -1742,8 +1742,18 @@ function summaryBox(
   listed: number,
   m: Messages,
   leads: number,
+  added?: Report['added'],
 ): string[] {
-  const worst = packages[0]?.verdict ?? 'none'
+  const analyzed = packages[0]?.verdict ?? 'none'
+  // New packages get no verdict, but one with a finding, or a lookup that failed, is something to
+  // look at: the box must not say all is safe, or that there is nothing here, over it.
+  const findings = added?.findings ?? []
+  const lookupFailed = added?.osv === 'failed'
+  const worst =
+    (findings.length > 0 || lookupFailed) &&
+    (analyzed === 'none' || analyzed === 'safe')
+      ? 'review'
+      : analyzed
   const byVerdict = (['risky', 'review', 'unknown', 'safe'] as const)
     .map((v) => {
       const count = packages.filter((p) => p.verdict === v).length
@@ -1772,7 +1782,7 @@ function summaryBox(
     `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}${overall}`,
   ]
   const flagged = packages.filter((p) => p.verdict !== 'safe')
-  if (flagged.length > 0) lines.push('>')
+  if (flagged.length > 0 || findings.length > 0 || lookupFailed) lines.push('>')
   for (const p of flagged.slice(0, leads)) {
     const lead = leadOf(p) as Lead
     const osv = p.evidence.osv
@@ -1797,7 +1807,72 @@ function summaryBox(
   }
   if (flagged.length > leads)
     lines.push(`> - ${m.moreInTable(flagged.length - leads)}`)
+  if (findings.length > 0)
+    lines.push(
+      `> - ${m.addedLead(
+        findings.length,
+        findings.filter((f) => f.vulns.length > 0).length,
+        findings.filter((f) => f.deprecated).length,
+        findings.filter((f) => f.installScript).length,
+      )}`,
+    )
+  if (added && lookupFailed) lines.push(`> - ${m.addedOsvFailed(added.total)}`)
   return lines
+}
+
+const MAX_ADDED_VULNS = 3
+
+/**
+ * What the packages new to the lockfile bring that weighs on merging: known vulnerabilities, a
+ * deprecation, a script run on install. They are not analyzed, there being no older version to
+ * compare with, so this is all the comment says of them beyond their names.
+ */
+function addedSection(
+  added: Report['added'],
+  m: Messages,
+  reportPath: string,
+  room: number,
+): string[] {
+  if (!added) return []
+  const out: string[] = []
+  const lines = added.findings.map((f) => {
+    const vulns = f.vulns
+      .slice(0, MAX_ADDED_VULNS)
+      .map(
+        (v) =>
+          `${link(v.id, v.url)}${v.severity ? ` (${escapeText(v.severity)})` : ''}`,
+      )
+    if (f.vulns.length > MAX_ADDED_VULNS)
+      vulns[vulns.length - 1] += m.more(f.vulns.length - MAX_ADDED_VULNS)
+    const parts = [
+      ...(f.vulns.length > 0
+        ? [m.addedVulns(f.vulns.length, vulns.join(', '))]
+        : []),
+      ...(f.deprecated
+        ? [m.addedDeprecated(escapeText(clip(f.deprecated, MAX_ENTRY)))]
+        : []),
+      ...(f.installScript ? [m.addedScript] : []),
+    ]
+    return `- ${code(clip(f.name, MAX_NAME))} ${escapeText(f.version)}${f.direct ? ` (${m.direct})` : ''}: ${parts.join(', ')}`
+  })
+  if (lines.length > 0) {
+    // Bounded in lines and characters like the list above it: whole entries go, never part of one.
+    const shown: string[] = []
+    let size = 0
+    for (const line of lines.slice(0, MAX_LIST)) {
+      if (size + line.length + 1 > room) break
+      shown.push(line)
+      size += line.length + 1
+    }
+    if (shown.length < lines.length)
+      shown.push(
+        `- ${m.listedMore(lines.length - shown.length, escapeText(reportPath))}`,
+      )
+    out.push(m.addedTitle(lines.length, added.total), '', ...shown)
+  }
+  if (added.osv === 'failed')
+    out.push(...(out.length > 0 ? [''] : []), m.addedOsvFailed(added.total))
+  return out
 }
 
 /**
@@ -1987,15 +2062,23 @@ export function renderMarkdown(
     reportPath,
     Math.min(LISTED_CHARS, Math.floor(budget / 10)),
   )
+  const newPackages = addedSection(
+    report.added,
+    m,
+    reportPath,
+    Math.min(LISTED_CHARS, Math.floor(budget / 10)),
+  )
   const fixed =
-    [...header, ...tableHead, ...hint, ...notAnalyzed].join('\n').length +
+    [...header, ...tableHead, ...hint, ...notAnalyzed, ...newPackages].join(
+      '\n',
+    ).length +
     footer.length +
     skippedLine.length +
     400
   // The box names at most MAX_LEADS packages, fewer when the budget is small; the table lists all.
   let box: string[] = []
   for (let leads = MAX_LEADS; leads >= 0; leads--) {
-    box = summaryBox(packages, report.listed.length, m, leads)
+    box = summaryBox(packages, report.listed.length, m, leads, report.added)
     if (fixed + box.join('\n').length <= budget) break
   }
   // Then the table, row by row while rows fit.
@@ -2011,6 +2094,7 @@ export function renderMarkdown(
     table.push('', m.omittedRows(rows.length - shown.length, reportPath))
   }
   if (notAnalyzed.length > 0) table.push('', ...notAnalyzed)
+  if (newPackages.length > 0) table.push('', ...newPackages)
   if (skippedLine) table.push('', skippedLine)
 
   let used =

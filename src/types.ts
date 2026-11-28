@@ -32,6 +32,17 @@ export interface Bump {
    * when a runtime dependency reaches it, or when the lockfile does not say what it is for.
    */
   dev?: boolean
+  /**
+   * For a package new to the lockfile, what the lockfile records about it: npm's deprecation
+   * message, and that it runs a script on install (npm lockfiles only).
+   */
+  deprecated?: string
+  installScript?: boolean
+  /**
+   * For an addition: the base lockfile already had this version, installed by another path (a
+   * transitive dependency made direct, or one another importer added). It is not new to the lockfile.
+   */
+  alreadyInstalled?: boolean
 }
 
 export interface ResolvedDep {
@@ -52,6 +63,10 @@ export interface LockfileSnapshot {
   platform: Set<string>
   /** `name@version` of packages installed only for development: no runtime dependency reaches them. */
   dev: Set<string>
+  /** `name@version` to the deprecation message the lockfile records. */
+  deprecated: Map<string, string>
+  /** `name@version` of packages that run a script on install; only npm lockfiles record it. */
+  installScripts: Set<string>
 }
 
 export class UnsupportedLockfileError extends Error {

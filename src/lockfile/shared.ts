@@ -10,6 +10,8 @@ export function emptySnapshot(): LockfileSnapshot {
     unsupported: new Set(),
     platform: new Set(),
     dev: new Set(),
+    deprecated: new Map(),
+    installScripts: new Set(),
   }
 }
 

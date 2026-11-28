@@ -2530,6 +2530,115 @@ describe('what changed', () => {
     )
   })
 
+  it('lists what the packages new to the lockfile bring, and warns in the box for it', () => {
+    const vuln = (id: string, severity?: string) => ({
+      id,
+      aliases: [],
+      url: `https://osv.dev/vulnerability/${id}`,
+      ...(severity ? {severity} : {}),
+    })
+    const added = {
+      total: 42,
+      osv: 'ok' as const,
+      findings: [
+        {
+          name: 'request',
+          version: '2.88.2',
+          direct: true,
+          vulns: [vuln('GHSA-a', 'MODERATE')],
+          deprecated: 'request has been deprecated, see https://x.example',
+        },
+        {
+          name: 'tough-cookie',
+          version: '2.5.0',
+          direct: false,
+          vulns: [
+            vuln('GHSA-b'),
+            vuln('GHSA-c'),
+            vuln('GHSA-d'),
+            vuln('GHSA-e'),
+          ],
+        },
+        {
+          name: 'core-js',
+          version: '3.30.0',
+          direct: true,
+          vulns: [],
+          installScript: true,
+        },
+      ],
+    }
+    const md = renderMarkdown(report([], {added, skipped: ['x@git+ssh://y']}))
+    // Nothing was analyzed, but this is not the blue note that says so and nothing else.
+    expect(md).toContain('> [!WARNING]')
+    expect(md).toContain('> **사람이 검토할 항목이 있는 변경이 있습니다.**')
+    expect(md).toContain(
+      '> - 새로 들어오는 패키지 3개에 확인할 것이 있습니다 (알려진 취약점 2, deprecated 1, 설치 스크립트 1). 표 아래 목록을 보세요.',
+    )
+    expect(md).toContain(
+      [
+        '새로 들어오는 패키지 42개 중 3개에 확인할 것이 있습니다:',
+        '',
+        '- `request` 2.88.2 (직접): 알려진 취약점 1건 ([GHSA-a](https://osv.dev/vulnerability/GHSA-a) (MODERATE)), deprecated: request has been deprecated, see https:\u200b//x.example',
+        '- `tough-cookie` 2.5.0: 알려진 취약점 4건 ([GHSA-b](https://osv.dev/vulnerability/GHSA-b), [GHSA-c](https://osv.dev/vulnerability/GHSA-c), [GHSA-d](https://osv.dev/vulnerability/GHSA-d) 외 1건)',
+        '- `core-js` 3.30.0 (직접): 설치할 때 실행되는 스크립트 있음',
+      ].join('\n'),
+    )
+    const en = renderMarkdown(
+      report([], {added, skipped: ['x@git+ssh://y'], language: 'en'}),
+    )
+    expect(en).toContain(
+      '> - 3 new packages need a look (known vulnerabilities 2, deprecated 1, install scripts 1): see the list below the table.',
+    )
+    expect(en).toContain('3 of 42 new packages need a look:')
+    expect(en).toContain(
+      '- `core-js` 3.30.0 (direct): runs a script on install',
+    )
+    // A safe upgrade does not make the new packages' findings safe.
+    expect(renderMarkdown(report([pkg('axios', 'safe')], {added}))).toContain(
+      '> [!WARNING]',
+    )
+    // A lookup that failed is said, so silence is not read as clean.
+    const failed = renderMarkdown(
+      report([], {
+        added: {total: 42, osv: 'failed', findings: []},
+        skipped: ['x@git+ssh://y'],
+      }),
+    )
+    expect(failed).toContain('> [!WARNING]')
+    expect(failed).toContain(
+      '새로 들어오는 패키지 42개의 취약점 조회가 실패했습니다. 다시 실행하거나 직접 확인하세요.',
+    )
+    // The list is bounded like the one above it: a small budget drops whole entries and says so.
+    const many = {
+      total: 10,
+      osv: 'ok' as const,
+      findings: Array.from({length: 10}, (_, i) => ({
+        name: `package-with-a-long-name-${i}`,
+        version: '1.0.0',
+        direct: false,
+        vulns: [vuln('GHSA-b'), vuln('GHSA-c'), vuln('GHSA-d')],
+        deprecated: 'no longer supported, move to the replacement. '.repeat(4),
+      })),
+    }
+    const small = renderMarkdown(
+      report([], {added: many, skipped: ['x@git+ssh://y']}),
+      {budget: 5000},
+    )
+    expect(small.length).toBeLessThanOrEqual(5000)
+    expect(small).toContain('- `package-with-a-long-name-0` 1.0.0: ')
+    expect(small).toMatch(/- … \+\d+ \(bumplens-report\.json에 전체 목록\)/)
+    // Nothing found: the comment says nothing more than it did.
+    const clean = renderMarkdown(
+      report([], {
+        added: {total: 42, osv: 'ok', findings: []},
+        skipped: ['x@git+ssh://y'],
+      }),
+    )
+    expect(clean).toContain('> [!NOTE]')
+    expect(clean).not.toContain('확인할 것이 있습니다')
+  })
+
   it('escapes a pipe in code only inside a table cell', () => {
     const p = pkg('p', 'review')
     p.evidence.usage = {

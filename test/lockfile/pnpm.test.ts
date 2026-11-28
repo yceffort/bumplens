@@ -147,6 +147,30 @@ describe('parsePnpmLock', () => {
     expect([...lock.dev]).toEqual([])
   })
 
+  it('keeps the deprecation message the lockfile records', () => {
+    const lock = parsePnpmLock(
+      [
+        "lockfileVersion: '9.0'",
+        'importers:',
+        '  .:',
+        '    dependencies:',
+        '      old:',
+        '        specifier: ^1.0.0',
+        '        version: 1.0.0',
+        'packages:',
+        '  old@1.0.0:',
+        '    resolution: {integrity: sha512-x}',
+        '    deprecated: use new instead',
+        'snapshots:',
+        '  old@1.0.0: {}',
+        '',
+      ].join('\n'),
+    )
+    expect([...lock.deprecated]).toEqual([['old@1.0.0', 'use new instead']])
+    // pnpm 9 lockfiles do not record install scripts.
+    expect(lock.installScripts.size).toBe(0)
+  })
+
   it('marks packages with an os or cpu constraint as platform-specific', () => {
     const lock = parsePnpmLock(
       [

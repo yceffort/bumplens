@@ -81,12 +81,17 @@ export function fakeNpm(registries: Record<string, FakeRegistry>): NpmDeps {
 export function quietFetch(
   overrides: (url: string) => unknown = () => undefined,
 ): typeof fetch {
-  return (async (input: string | URL | Request) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     const custom = overrides(url)
     if (custom !== undefined) return Response.json(custom)
-    if (url.endsWith('/querybatch'))
-      return Response.json({results: [{vulns: []}, {vulns: []}]})
+    if (url.endsWith('/querybatch')) {
+      // One result per query, as OSV answers: a list of another length is a failed lookup.
+      const {queries = []} = JSON.parse(String(init?.body ?? '{}')) as {
+        queries?: unknown[]
+      }
+      return Response.json({results: queries.map(() => ({vulns: []}))})
+    }
     if (url.includes('/releases')) return Response.json([])
     if (url.includes('/search/issues'))
       return Response.json({items: [], incomplete_results: false})
