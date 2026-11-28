@@ -216,7 +216,7 @@ function versions(bump: Bump): string {
 }
 
 function kindCell(bump: Bump, m: Messages): string {
-  const scope = bump.direct ? m.direct : m.transitive
+  const scope = `${bump.direct ? m.direct : m.transitive}${bump.dev ? m.devMark : ''}`
   const change = bump.change === 'none' ? m.kind[bump.kind] : bump.change
   return `${scope}, ${change}`
 }
@@ -1792,7 +1792,7 @@ function summaryBox(
       : ''
     const change = changeHeadline(p, m, false)
     lines.push(
-      `> - ${code(p.bump.name)} ${versions(p.bump)}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}`,
+      `> - ${code(p.bump.name)} ${versions(p.bump)}${p.bump.dev ? ` (${m.devOnly})` : ''}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}`,
     )
   }
   if (flagged.length > leads)

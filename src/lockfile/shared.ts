@@ -9,7 +9,31 @@ export function emptySnapshot(): LockfileSnapshot {
     dependents: new Map(),
     unsupported: new Set(),
     platform: new Set(),
+    dev: new Set(),
   }
+}
+
+/** `name@version` of the roots and everything they depend on, by the snapshot's dependency edges. */
+export function reach(
+  snap: LockfileSnapshot,
+  roots: Iterable<string>,
+): Set<string> {
+  const children = new Map<string, string[]>()
+  for (const [child, parents] of snap.dependents)
+    for (const parent of parents) {
+      const list = children.get(parent)
+      if (list) list.push(child)
+      else children.set(parent, [child])
+    }
+  const seen = new Set(roots)
+  const queue = [...seen]
+  for (let key = queue.pop(); key; key = queue.pop())
+    for (const child of children.get(key) ?? []) {
+      if (seen.has(child)) continue
+      seen.add(child)
+      queue.push(child)
+    }
+  return seen
 }
 
 /**

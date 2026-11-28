@@ -91,6 +91,62 @@ describe('parsePnpmLock', () => {
     expect([...snap.importers.keys()].sort()).toEqual(['.', 'apps/docs'])
   })
 
+  const devLock = (extra: string[] = []) =>
+    [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .:',
+      '    dependencies:',
+      '      app:',
+      '        specifier: ^1.0.0',
+      '        version: 1.0.0',
+      '    devDependencies:',
+      '      tool:',
+      '        specifier: ^1.0.0',
+      '        version: 1.0.0(app@1.0.0)',
+      'packages:',
+      '  app@1.0.0:',
+      '    resolution: {integrity: sha512-a}',
+      '  shared@1.0.0:',
+      '    resolution: {integrity: sha512-b}',
+      '  tool-helper@1.0.0:',
+      '    resolution: {integrity: sha512-c}',
+      '  tool@1.0.0:',
+      '    resolution: {integrity: sha512-d}',
+      ...extra,
+      'snapshots:',
+      '  app@1.0.0:',
+      '    dependencies:',
+      '      shared: 1.0.0',
+      '  shared@1.0.0: {}',
+      '  tool-helper@1.0.0: {}',
+      '  tool@1.0.0(app@1.0.0):',
+      '    dependencies:',
+      '      app: 1.0.0',
+      '      shared: 1.0.0',
+      '      tool-helper: 1.0.0',
+      '',
+    ].join('\n')
+
+  it('marks what only devDependencies reach, and nothing a runtime dependency also reaches', () => {
+    expect([...parsePnpmLock(devLock()).dev].sort()).toEqual([
+      'tool-helper@1.0.0',
+      'tool@1.0.0',
+    ])
+  })
+
+  it('marks nothing as development only when a git or file package hides what it depends on', () => {
+    const lock = parsePnpmLock(
+      devLock([
+        '  gitdep@https://codeload.github.com/o/r/tar.gz/abc:',
+        '    resolution: {tarball: https://codeload.github.com/o/r/tar.gz/abc}',
+        '    version: 1.0.0',
+      ]),
+    )
+    expect(lock.unsupported.size).toBe(1)
+    expect([...lock.dev]).toEqual([])
+  })
+
   it('marks packages with an os or cpu constraint as platform-specific', () => {
     const lock = parsePnpmLock(
       [

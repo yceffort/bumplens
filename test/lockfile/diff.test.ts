@@ -10,6 +10,7 @@ interface Spec {
   dependents?: Record<string, string[]>
   unsupported?: string[]
   platform?: string[]
+  dev?: string[]
 }
 
 function snap(spec: Spec): LockfileSnapshot {
@@ -30,6 +31,7 @@ function snap(spec: Spec): LockfileSnapshot {
   }
   for (const u of spec.unsupported ?? []) s.unsupported.add(u)
   for (const key of spec.platform ?? []) s.platform.add(key)
+  for (const key of spec.dev ?? []) s.dev.add(key)
   return s
 }
 
@@ -265,6 +267,20 @@ describe('diffSnapshots', () => {
       ['tool', false],
       ['@tool/linux-x64', true],
     ])
+  })
+
+  it('marks a changed package the lockfile installs only for development', () => {
+    const lock = (v: string) =>
+      snap({
+        versions: {app: [v], tool: [v], 'tool-helper': [v]},
+        importers: {'.': {app: `app@${v}`, tool: `tool@${v}`}},
+        dependents: {[`tool-helper@${v}`]: [`tool@${v}`]},
+        dev: [`tool@${v}`, `tool-helper@${v}`],
+      })
+    const bumps = diffSnapshots(lock('1.0.0'), lock('1.1.0')).bumps
+    expect(
+      Object.fromEntries(bumps.map((b) => [b.name, b.dev ?? false])),
+    ).toEqual({app: false, tool: true, 'tool-helper': true})
   })
 
   it('reports newly appearing unsupported sources as skipped', () => {

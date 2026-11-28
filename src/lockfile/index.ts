@@ -405,6 +405,7 @@ export function diffSnapshots(
     const version = bump.to ?? bump.from
     const side = bump.to ? head : base
     if (side.platform.has(`${bump.name}@${version}`)) bump.platform = true
+    if (side.dev.has(`${bump.name}@${version}`)) bump.dev = true
     if (!bump.direct) {
       const paths = version
         ? dependencyPaths(side, `${bump.name}@${version}`)

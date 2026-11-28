@@ -2508,6 +2508,28 @@ describe('what changed', () => {
     )
   })
 
+  it('says in the table and the box when a package is only a development dependency', () => {
+    const tool = pkg('vitest', 'review')
+    tool.bump.dev = true
+    const lib = pkg('helper', 'review')
+    lib.bump.direct = false
+    lib.bump.dev = true
+    const md = renderMarkdown(report([tool, lib, pkg('axios', 'review')]))
+    expect(md).toContain('| `vitest` | 1.0.0 → 1.1.0 | 직접(dev), minor |')
+    expect(md).toContain('| `helper` | 1.0.0 → 1.1.0 | 전이(dev), minor |')
+    expect(md).toContain('| `axios` | 1.0.0 → 1.1.0 | 직접, minor |')
+    expect(md).toContain(
+      '> - `vitest` 1.0.0 → 1.1.0 (개발 의존성), 🟡 검토 필요',
+    )
+    expect(md).toContain('> - `axios` 1.0.0 → 1.1.0, 🟡 검토 필요')
+    expect(md).toContain('- **구분**: 직접은 ')
+    const en = renderMarkdown(report([tool], {language: 'en'}))
+    expect(en).toContain('| `vitest` | 1.0.0 → 1.1.0 | direct (dev), minor |')
+    expect(en).toContain(
+      '> - `vitest` 1.0.0 → 1.1.0 (development only), 🟡 review',
+    )
+  })
+
   it('escapes a pipe in code only inside a table cell', () => {
     const p = pkg('p', 'review')
     p.evidence.usage = {
