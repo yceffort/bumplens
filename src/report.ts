@@ -428,6 +428,14 @@ function signal(reason: FloorReason): string {
   return RISKY_CODES.has(reason.code) ? '🔴' : '🟡'
 }
 
+/**
+ * The conditions a change holds under. `both` means import and require read the same types, which
+ * leaves nothing to tell apart: it is not said.
+ */
+function conditionsText(conditions: string[]): string {
+  return conditions.filter((c) => c !== 'both').join(', ')
+}
+
 function importerName(importer: string, m: Messages, table = false): string {
   return importer === '.' ? m.rootImporter : code(importer, table)
 }
@@ -675,9 +683,20 @@ function axes(p: PackageReport, m: Messages): string[] {
   diffScope.push(...note(m.sources.files, e.files.status))
   const apiParts = e.api.diffs.flatMap((d) =>
     d.status === 'entry-removed'
-      ? [m.apiEntryRemoved(code(d.specifier, true), d.condition)]
+      ? [
+          m.apiEntryRemoved(
+            code(d.specifier, true),
+            conditionsText([d.condition]),
+          ),
+        ]
       : d.changes.length > 0
-        ? [m.apiScope(code(d.specifier, true), d.condition, d.changes.length)]
+        ? [
+            m.apiScope(
+              code(d.specifier, true),
+              conditionsText([d.condition]),
+              d.changes.length,
+            ),
+          ]
         : [],
   )
   if (apiParts.length > 0) {
@@ -975,7 +994,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       api.push(
         m.checkRemoved(
           name,
-          conditions.join(', '),
+          conditionsText(conditions),
           change.before
             ? code(clip(change.before.replace(/\s+/g, ' '), MAX_DECLARATION))
             : '',
@@ -986,7 +1005,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       api.push(
         m.checkVia(
           name,
-          conditions.join(', '),
+          conditionsText(conditions),
           escapeText(
             change.via.slice(0, MAX_WHERE).join(', ') +
               (change.via.length > MAX_WHERE
@@ -998,7 +1017,12 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       )
     else
       api.push(
-        m.checkChanged(name, conditions.join(', '), declaration(change, m), at),
+        m.checkChanged(
+          name,
+          conditionsText(conditions),
+          declaration(change, m),
+          at,
+        ),
       )
   }
   // Long API lists are capped on their own, so they never push vulnerabilities or failures out.
@@ -1010,7 +1034,7 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       out.push(
         m.checkEntry(
           code(clip(r.specifier, MAX_NAME)),
-          r.condition,
+          conditionsText([r.condition]),
           where(sitesFor(p, r.specifier), m, codeUrl),
         ),
       )
@@ -1096,7 +1120,16 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       continue
     const used = usedFor(e, diff.specifier) ?? new Set<string>()
     out.push(
-      `- **${m.apiChanges}** (${code(diff.specifier)}, ${diff.condition}, ${diff.status})`,
+      `- **${m.apiChanges}** (${[
+        code(diff.specifier),
+        conditionsText([diff.condition]),
+        // Types on both sides is the usual case and goes unsaid; an entry that came or went is said.
+        diff.status === 'entry-removed' || diff.status === 'entry-added'
+          ? m.apiStatus[diff.status]
+          : '',
+      ]
+        .filter(Boolean)
+        .join(', ')})`,
     )
     const ordered = [...diff.changes].sort(
       (a, b) => Number(used.has(b.name)) - Number(used.has(a.name)),
@@ -1104,10 +1137,10 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
     out.push(
       ...capped(ordered, (c) => {
         const members = c.members?.length
-          ? ` [${c.members.map((x) => `${x.name} ${x.kind}`).join(', ')}]`
+          ? ` [${c.members.map((x) => `${x.name} ${m.memberKind[x.kind]}`).join(', ')}]`
           : ''
-        const via = c.via?.length ? ` (via ${c.via.join(', ')})` : ''
-        return `  - ${used.has(c.name) ? '⚠️ ' : ''}${code(c.name)} ${c.kind}${escapeText(members)}${escapeText(via)}`
+        const via = c.via?.length ? ` (${m.viaTypes(c.via.join(', '))})` : ''
+        return `  - ${used.has(c.name) ? '⚠️ ' : ''}${code(c.name)} ${m.apiKind[c.kind]}${escapeText(members)}${escapeText(via)}`
       }),
     )
   }

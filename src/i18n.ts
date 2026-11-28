@@ -1,3 +1,4 @@
+import type {ApiChange} from './diff/api.ts'
 import type {FileCategory} from './diff/files.ts'
 import type {ChangeKind} from './llm/parse.ts'
 import type {BumpKind, EvidenceStatus} from './types.ts'
@@ -18,6 +19,11 @@ const MAX_IDS = 5
 function ids(list: string[]): string {
   const shown = list.slice(0, MAX_IDS).join(', ')
   return list.length > MAX_IDS ? `${shown} +${list.length - MAX_IDS}` : shown
+}
+
+/** A condition in parentheses after a sentence, or nothing when there is none to name. */
+function paren(text: string): string {
+  return text ? ` (${text})` : ''
 }
 
 /** English count with a noun: `1 file`, `2 files`. */
@@ -209,6 +215,9 @@ export interface Messages {
   raised: string
   manifest: string
   apiChanges: string
+  apiStatus: Record<'entry-removed' | 'entry-added', string>
+  apiKind: Record<ApiChange['kind'], string>
+  viaTypes: (list: string) => string
   usage: (shown: number, total: number) => string
   usageNone: string
   vulnResolved: string
@@ -399,9 +408,9 @@ const ko: Messages = {
   filesScope: (changed, added, removed) =>
     `파일 ${changed}개 변경 (추가 ${added}, 삭제 ${removed})`,
   apiScope: (specifier, condition, count) =>
-    `API ${specifier} ${condition} 조건 ${count}개 변경`,
+    `API ${specifier}${condition ? ` ${condition} 조건` : ''} ${count}개 변경`,
   apiEntryRemoved: (specifier, condition) =>
-    `API ${specifier} ${condition} 조건 타입 entry 사라짐`,
+    `API ${specifier}${condition ? ` ${condition} 조건` : ''} 타입 entry 사라짐`,
   apiNoChanges: '공개 API 변경 없음',
   apiNoTypes: '타입 선언이 없어 API 비교 안 함',
   manifestScope: (count) => `package.json ${count}건`,
@@ -429,13 +438,13 @@ const ko: Messages = {
   noChecks: '결정론적 규칙에서 확인할 항목을 찾지 못했습니다.',
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
   checkRemoved: (name, conditions, before, where) =>
-    `${name}이(가) 제거됐습니다 (${conditions})${before ? `. 이전 선언: ${before}` : ''}. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
+    `${name}이(가) 제거됐습니다${paren(conditions)}${before ? `. 이전 선언: ${before}` : ''}. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
   checkChanged: (name, conditions, detail, where) =>
-    `${name} 선언이 바뀌었습니다 (${conditions})${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 타입 검사와 이 경로의 동작을 확인하세요.`,
+    `${name} 선언이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 타입 검사와 이 경로의 동작을 확인하세요.`,
   checkVia: (name, conditions, via, where) =>
-    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다 (${conditions}). 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
+    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다${paren(conditions)}. 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
   checkEntry: (specifier, condition, where) =>
-    `${specifier}(${condition}) 타입 entry가 사라졌습니다. 쓰는 곳: ${where}. 빌드와 타입 검사를 확인하세요.`,
+    `${specifier}${condition ? `(${condition})` : ''} 타입 entry가 사라졌습니다. 쓰는 곳: ${where}. 빌드와 타입 검사를 확인하세요.`,
   checkIntroduced: (vuln) =>
     `새로 생기는 취약점 ${vuln}. 우리 사용 방식이 영향 조건에 해당하는지 확인하세요.`,
   checkRemaining: (count, breakdown) =>
@@ -483,6 +492,17 @@ const ko: Messages = {
   raised: '결정론적 근거로 판정을 올렸습니다.',
   manifest: 'package.json 변화',
   apiChanges: '공개 API 변화',
+  apiStatus: {
+    'entry-removed': '타입 entry 사라짐',
+    'entry-added': '타입 entry 생김',
+  },
+  apiKind: {
+    removed: '제거',
+    added: '추가',
+    changed: '변경',
+    deprecated: 'deprecated 표시',
+  },
+  viaTypes: (list) => `참조 타입: ${list}`,
   usage: (shown, total) =>
     shown < total
       ? `참조 지점 ${total}개 (${shown}개 표시)`
@@ -548,7 +568,7 @@ const ko: Messages = {
       case 'export-changed':
         return `사용 중인 \`${r.name}\` 선언 변경`
       case 'entry-removed':
-        return `\`${r.specifier}\`(${r.condition}) 타입 entry 사라짐`
+        return `\`${r.specifier}\`${r.condition === 'both' ? '' : `(${r.condition})`} 타입 entry 사라짐`
       case 'vuln-introduced':
         return `새로 생기는 취약점: ${ids(r.ids)}`
       case 'vuln-remaining':
@@ -747,9 +767,9 @@ const en: Messages = {
   filesScope: (changed, added, removed) =>
     `${n(changed, 'file')} changed (${added} added, ${removed} removed)`,
   apiScope: (specifier, condition, count) =>
-    `API ${specifier} ${condition}: ${n(count, 'change')}`,
+    `API ${specifier}${condition ? ` ${condition}` : ''}: ${n(count, 'change')}`,
   apiEntryRemoved: (specifier, condition) =>
-    `API ${specifier} ${condition}: type entry gone`,
+    `API ${specifier}${condition ? ` ${condition}` : ''}: type entry gone`,
   apiNoChanges: 'no public API changes',
   apiNoTypes: 'no type declarations, so the API was not compared',
   manifestScope: (count) => n(count, 'package.json change'),
@@ -782,13 +802,13 @@ const en: Messages = {
   noChecks: 'The deterministic rules found nothing to check.',
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
   checkRemoved: (name, conditions, before, where) =>
-    `${name} was removed (${conditions})${before ? `. It was declared as ${before}` : ''}. Used at ${where}. That code must change before this upgrade.`,
+    `${name} was removed${paren(conditions)}${before ? `. It was declared as ${before}` : ''}. Used at ${where}. That code must change before this upgrade.`,
   checkChanged: (name, conditions, detail, where) =>
-    `The declaration of ${name} changed (${conditions})${detail ? `: ${detail}` : ''}. Used at ${where}. Check type checking and the behavior of that path.`,
+    `The declaration of ${name} changed${paren(conditions)}${detail ? `: ${detail}` : ''}. Used at ${where}. Check type checking and the behavior of that path.`,
   checkVia: (name, conditions, via, where) =>
-    `${name} is declared the same, but types it references (${via}) changed (${conditions}). Used at ${where}. Check the parts that use those types.`,
+    `${name} is declared the same, but types it references (${via}) changed${paren(conditions)}. Used at ${where}. Check the parts that use those types.`,
   checkEntry: (specifier, condition, where) =>
-    `The type entry for ${specifier} (${condition}) is gone. Used at ${where}. Check the build and type checking.`,
+    `The type entry for ${specifier}${paren(condition)} is gone. Used at ${where}. Check the build and type checking.`,
   checkIntroduced: (vuln) =>
     `New vulnerability ${vuln}. Check whether our usage meets its conditions.`,
   checkRemaining: (count, breakdown) =>
@@ -840,6 +860,17 @@ const en: Messages = {
   raised: 'The verdict was raised by deterministic evidence.',
   manifest: 'package.json changes',
   apiChanges: 'Public API changes',
+  apiStatus: {
+    'entry-removed': 'type entry gone',
+    'entry-added': 'type entry added',
+  },
+  apiKind: {
+    removed: 'removed',
+    added: 'added',
+    changed: 'changed',
+    deprecated: 'deprecated',
+  },
+  viaTypes: (list) => `via ${list}`,
   usage: (shown, total) =>
     shown < total
       ? `${n(total, 'reference')} (${shown} shown)`
@@ -907,7 +938,7 @@ const en: Messages = {
       case 'export-changed':
         return `the declaration of \`${r.name}\`, which we use, changed`
       case 'entry-removed':
-        return `the type entry for \`${r.specifier}\` (${r.condition}) is gone`
+        return `the type entry for \`${r.specifier}\`${r.condition === 'both' ? '' : ` (${r.condition})`} is gone`
       case 'vuln-introduced':
         return `introduces ${ids(r.ids)}`
       case 'vuln-remaining':
