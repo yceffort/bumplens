@@ -1,10 +1,8 @@
 <!-- markdownlint-disable MD024 MD033 MD038 MD041 -->
 
-# Example report: react-server-dom-webpack 19.2.0 to 19.2.1 (the React2Shell fix, without an LLM)
+# Example report: react-server-dom-webpack 19.2.0 to 19.3.1 (from the React2Shell version to the latest, without an LLM)
 
-The comment bumplens leaves on a pull request that bumps `react`, `react-dom` and `react-server-dom-webpack` together from 19.2.0 to 19.2.1 in a pnpm 12 repository (`"type": "module"`). 19.2.1 is the version that fixed React2Shell (CVE-2025-55182, GHSA-fv66-9v8q-g76r, CRITICAL, published 2025-12-03). It ran without an LLM, so the verdicts come from the deterministic rules alone. It queried the real npm registry, OSV and GitHub.
-
-The analysis ran on 2026-11-29, almost a year after the fix. Seven advisories that match 19.2.1 were published in between, one of them another remote code execution: GHSA-xqc2-xf4c-x3h3 (CRITICAL, published 2026-11-10, fixed in 19.2.9). npm marks 19.2.1 as deprecated as well. So the report says the bump leaves React2Shell behind, and also names the seven advisories that remain and the lowest later version with no OSV match (19.2.9).
+The comment bumplens leaves on a pull request that bumps `react`, `react-dom` and `react-server-dom-webpack` together from 19.2.0 to 19.3.1, the latest at the time, in a pnpm 12 repository (`"type": "module"`). `react-server-dom-webpack` 19.2.0 is affected by eight advisories (two CRITICAL), React2Shell among them (CVE-2025-55182, GHSA-fv66-9v8q-g76r, CRITICAL, published 2025-12-03); 19.3.1 is affected by none. It ran without an LLM, so the verdicts come from the deterministic rules alone. It queried the real npm registry, OSV and GitHub on 2026-11-29.
 
 ```ts
 // src/rsc.ts
@@ -59,7 +57,9 @@ export async function callServer(id: string, args: unknown[]) {
 }
 ```
 
-Without an LLM, "What changed" holds only the collected evidence (how many files changed), and `react` and `react-dom`, which no deterministic rule flags, get no verdict. `react-server-dom-webpack` has no type declarations, so its API is not compared. All three packages show the issue lookup as failed: the `repository` of 19.2.1 points at `facebook/react`, which has moved to `react/react`, and GitHub's issue search failed for it. The release lookup follows the move, so the release note was collected.
+All four packages are rated review, not for a vulnerability but by the repository rule: between the two versions the `repository` in `package.json` changed from `facebook/react` to `react/react`, and bumplens asks to check whether the package changed hands. `scheduler` comes along as a transitive dependency of `react-dom`. That eight vulnerabilities are resolved shows in the security change of the summary box and in the folded "Collected facts".
+
+Without an LLM, "What changed" holds only the collected evidence (how many files changed). None of the four packages has type declarations, so no API is compared.
 
 The rest of this page is the pull request comment bumplens posts, unchanged.
 
@@ -69,72 +69,219 @@ The rest of this page is the pull request comment bumplens posts, unchanged.
 ## bumplens dependency change analysis
 
 > [!WARNING]
-> **Some changes have items a person should review.** Analyzed 3: 🟡 review 1, ⚪ unknown 2. Vulnerabilities overall: 1 resolved, 0 introduced, 7 remaining.
+> **Some changes have items a person should review.** Analyzed 4: 🟡 review 4. Vulnerabilities overall: 8 resolved, 0 introduced, 0 remaining.
 >
-> - `react-server-dom-webpack` 19.2.0 → 19.2.1, 🟡 review: still affected by GHSA-2m3v-v2m8-q956, GHSA-479c-33wc-g2pg, GHSA-83fc-fqcc-2hmg, GHSA-925w-6v3x-g4j4, GHSA-rv78-f8rc-xrxh +2 and 1 more (deterministic rule). Security change: 1 resolved, 0 introduced, 7 remaining. Lowest later version with no OSV match: `19.2.9` (10 of 10 later stable versions looked up, compatibility not checked). Main changes: 16 code files changed.
-> - `react` 19.2.0 → 19.2.1, ⚪ unknown: neither the LLM nor the deterministic rules gave a verdict. Main changes: 4 code files changed.
-> - `react-dom` 19.2.0 → 19.2.1, ⚪ unknown: neither the LLM nor the deterministic rules gave a verdict. Main changes: 10 code files changed.
+> - `react` 19.2.0 → 19.3.1, 🟡 review: the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule). Main changes: 8 code files changed.
+> - `react-dom` 19.2.0 → 19.3.1, 🟡 review: the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule). Main changes: 11 code files changed.
+> - `react-server-dom-webpack` 19.2.0 → 19.3.1, 🟡 review: the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule). Security change: 8 resolved, 0 introduced, 0 remaining. Main changes: 20 code files changed.
+> - `scheduler` 0.27.0 → 0.28.0, 🟡 review: the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule).
 >
 > How verdicts are made is explained in "How to read this report" at the end.
 
 | Package | Version | Type | Main changes | Verdict | Reason | Evidence |
 |---|---|---|---|---|---|---|
-| `react-server-dom-webpack` | 19.2.0 → 19.2.1 | direct, patch | 16 code files changed | 🟡 review | 7 remaining vulnerabilities and 1 more | issues failed |
-| `react` | 19.2.0 → 19.2.1 | direct, patch | 4 code files changed | ⚪ unknown | neither the LLM nor the deterministic rules gave a verdict | issues failed |
-| `react-dom` | 19.2.0 → 19.2.1 | direct, patch | 10 code files changed | ⚪ unknown | neither the LLM nor the deterministic rules gave a verdict | issues failed |
+| `react` | 19.2.0 → 19.3.1 | direct, minor | 8 code files changed | 🟡 review | repository changed | all collected |
+| `react-dom` | 19.2.0 → 19.3.1 | direct, minor | 11 code files changed | 🟡 review | repository changed | all collected |
+| `react-server-dom-webpack` | 19.2.0 → 19.3.1 | direct, minor | 20 code files changed | 🟡 review | repository changed | all collected |
+| `scheduler` | 0.27.0 → 0.28.0 | transitive, minor | - | 🟡 review | repository changed | releases partial |
 
-### `react-server-dom-webpack` 19.2.0 → 19.2.1
+### `react` 19.2.0 → 19.3.1
 
-**Verdict**: 🟡 review, still affected by GHSA-2m3v-v2m8-q956, GHSA-479c-33wc-g2pg, GHSA-83fc-fqcc-2hmg, GHSA-925w-6v3x-g4j4, GHSA-rv78-f8rc-xrxh +2 and 1 more (deterministic rule).
+**Verdict**: 🟡 review, the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule).
 
 #### Before merging, check
 
-- 7 vulnerabilities (CRITICAL 1, HIGH 5, MODERATE 1) remain in this version; this change does not resolve them.
-- Of the 10 later stable versions looked up, the lowest with no OSV match is `19.2.9`. Compatibility was not checked; retarget to it and analyze again.
-- The target version is deprecated: High Security Vulnerability in React Server Components. Consider another version.
+- The repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`. Check whether the package changed hands.
 
 #### What changed
 
 No LLM is configured, so the collected change evidence is shown as is.
 
-- 16 code files changed
+- 8 code files changed
 
-<details><summary><b>react-server-dom-webpack</b> 19.2.0 → 19.2.1: 🟡 review, 7 remaining vulnerabilities and 1 more</summary>
+<details><summary><b>react</b> 19.2.0 → 19.3.1: 🟡 review, repository changed</summary>
 
-### Changes in detail (19.2.0 → 19.2.1)
+### Changes in detail (19.2.0 → 19.3.1)
 
 - The package ships no changelog.
-- **Release notes in range**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
+- **Release notes in range (newest 10 of 11)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0) (body cut), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
 - **Changed code files**
-  - `cjs/react-server-dom-webpack-server.node.production.js` (modified, 676 lines)
-  - `cjs/react-server-dom-webpack-server.node.development.js` (modified, 675 lines)
-  - `cjs/react-server-dom-webpack-server.node.unbundled.production.js` (modified, 673 lines)
-  - `cjs/react-server-dom-webpack-server.node.unbundled.development.js` (modified, 672 lines)
-  - `cjs/react-server-dom-webpack-server.edge.development.js` (modified, 620 lines)
-  - `cjs/react-server-dom-webpack-server.edge.production.js` (modified, 615 lines)
-  - `cjs/react-server-dom-webpack-server.browser.production.js` (modified, 612 lines)
-  - `cjs/react-server-dom-webpack-server.browser.development.js` (modified, 607 lines)
-  - `cjs/react-server-dom-webpack-client.browser.development.js` (modified, 16 lines)
-  - `cjs/react-server-dom-webpack-client.browser.production.js` (modified, 15 lines)
-  - … +6
-- **package.json changes**
-  - `peerDependencies.react`: `"^19.2.0"` → `"^19.2.1"`
-  - `peerDependencies.react-dom`: `"^19.2.0"` → `"^19.2.1"`
+  - `cjs/react.production.js` (modified, 159 lines)
+  - `cjs/react.development.js` (modified, 66 lines)
+  - `cjs/react.react-server.development.js` (modified, 48 lines)
+  - `cjs/react-jsx-dev-runtime.react-server.development.js` (modified, 33 lines)
+  - `cjs/react-jsx-runtime.react-server.development.js` (modified, 33 lines)
+  - `cjs/react.react-server.production.js` (modified, 29 lines)
+  - `cjs/react-jsx-runtime.development.js` (modified, 23 lines)
+  - `cjs/react-jsx-dev-runtime.development.js` (modified, 13 lines)
 
 | Area | Verdict signals | What was collected |
 |---|---|---|
-| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 17 files changed (0 added, 0 removed), code 16, no type declarations, so the API was not compared, 2 package.json changes, diff excerpts 58,221 chars collected (16 files) |
-| 🛡️ Known issues | 🟡 7 remaining vulnerabilities, 🟡 target version deprecated | 8 OSV ids (8 with details), 1 resolved, 10 of 10 later versions looked up, lowest without a match `19.2.9`, issues failed, 1 release note in range |
+| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 9 files changed (0 added, 0 removed), code 8, no type declarations, so the API was not compared, diff excerpts 31,075 chars collected (8 files) |
+| 🛡️ Known issues | 🟡 repository changed | 0 OSV ids (0 with details), 0 resolved, 10 upstream issue candidates (unconfirmed), 11 release notes in range, not deprecated |
 | 🎯 Our code | none | 2 references (2 files), 0 use a changed declaration |
 
 ### Verdict floor
 
-- still affected by GHSA-2m3v-v2m8-q956, GHSA-479c-33wc-g2pg, GHSA-83fc-fqcc-2hmg, GHSA-925w-6v3x-g4j4, GHSA-rv78-f8rc-xrxh +2
-- target version is deprecated: High Security Vulnerability in React Server Components
+- the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`
 
 ### Collected facts
 
-**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues failed
+**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
+
+- **2 references**
+  - `src/app.ts:1` `react`
+  - `src/rsc.ts:3` `react`
+- Target version published 45 days ago
+- **Release notes in range (newest 10 of 11)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **Related issue candidates**
+  - [#​38161 Bug: \DEV\ "ReferenceError: window is not defined" from Scheduler tasks after DOM environment teardown — still present in 19.3.1](https://github.com/react/react/issues/38161) (open)
+  - [#​38119 Bug: encodeReply silently drops null-prototype objects when temporaryReferences is set](https://github.com/react/react/issues/38119) (open)
+  - [#​38408 Bug: A queued no-op useState update can roll back a guarded render-phase update.](https://github.com/react/react/issues/38408) (open)
+  - [#​38330 Bug: credentialless="" is dropped](https://github.com/react/react/issues/38330) (open)
+  - [#​38000 Bug: Fizz leaves a Suspense boundary unresolved when a nested boundary's fallback suspends after the shell](https://github.com/react/react/issues/38000) (open)
+  - [#​37967 Bug: State update made during render is lost when an earlier same-value setState is still queued at a different priority](https://github.com/react/react/issues/37967) (open)
+  - [#​38183 Bug: Replacing a submit button during onSubmit aborts the form action](https://github.com/react/react/issues/38183) (open)
+  - [#​38389 Bug: a portal that mounts in a transition with a not-yet-settled node as its own child throws when it is replayed (\`stateNode\` was reset to null), and the unwind then pops the fiber stack twice: a context's default value becomes \`null\` for the rest of the page's life](https://github.com/react/react/issues/38389) (open)
+  - [#​38177 Bug: destroying an unread Node prerender prelude leaves its abort listener attached](https://github.com/react/react/issues/38177) (open)
+  - [#​38042 Bug: shapeImageThreshold and mathDepth have 'px' erroneously appended](https://github.com/react/react/issues/38042) (open)
+- diff excerpts 31,075 chars collected, 0 files omitted
+
+### LLM interpretation
+
+No LLM configured; the verdict uses deterministic evidence only.
+
+</details>
+
+### `react-dom` 19.2.0 → 19.3.1
+
+**Verdict**: 🟡 review, the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule).
+
+#### Before merging, check
+
+- The repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`. Check whether the package changed hands.
+
+#### What changed
+
+No LLM is configured, so the collected change evidence is shown as is.
+
+- 11 code files changed
+
+<details><summary><b>react-dom</b> 19.2.0 → 19.3.1: 🟡 review, repository changed</summary>
+
+### Changes in detail (19.2.0 → 19.3.1)
+
+- The package ships no changelog.
+- **Release notes in range (newest 10 of 11)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0) (body cut), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **Changed code files**
+  - `cjs/react-dom-server.bun.production.js` (modified, 2644 lines)
+  - `cjs/react-dom-server.node.production.js` (modified, 2179 lines)
+  - `cjs/react-dom-server.edge.production.js` (modified, 2135 lines)
+  - `cjs/react-dom-server.browser.production.js` (modified, 2120 lines)
+  - `cjs/react-dom-server-legacy.node.production.js` (modified, 1894 lines)
+  - `cjs/react-dom-server-legacy.browser.production.js` (modified, 1887 lines)
+  - `cjs/react-dom.development.js` (modified, 55 lines)
+  - `cjs/react-dom.production.js` (modified, 29 lines)
+  - `cjs/react-dom.react-server.production.js` (modified, 15 lines)
+  - `cjs/react-dom.react-server.development.js` (modified, 13 lines)
+  - … +1
+- Other changed files: bundle 10
+- **package.json changes**
+  - `dependencies.scheduler`: `"^0.27.0"` → `"^0.28.0"`
+  - `peerDependencies.react`: `"^19.2.0"` → `"^19.3.1"`
+  - `exports["./server"]`: `{"react-server":"./server.react-server.js","workerd":"./server.edge.js","bun":"./server.bun.js","deno":"./server.browser.js","worker":"./server.browser.js","node":"./server.node.js","edge-light":"./s…` → `{"react-server":"./server.react-server.js","workerd":"./server.edge.js","bun":"./server.bun.js","deno":"./server.node.js","worker":"./server.browser.js","node":"./server.node.js","edge-light":"./serv…`
+
+| Area | Verdict signals | What was collected |
+|---|---|---|
+| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 22 files changed (0 added, 0 removed), code 11, bundle 10, no type declarations, so the API was not compared, 3 package.json changes, diff excerpts 54,482 chars collected (11 files) |
+| 🛡️ Known issues | 🟡 repository changed | 0 OSV ids (0 with details), 0 resolved, 10 upstream issue candidates (unconfirmed), 11 release notes in range, not deprecated |
+| 🎯 Our code | none | 0 references (0 files), 0 use a changed declaration |
+
+### Verdict floor
+
+- the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`
+
+### Collected facts
+
+**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
+
+- No reference to this package was found in our code.
+- Target version published 45 days ago
+- **Release notes in range (newest 10 of 11)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **Related issue candidates**
+  - [#​38161 Bug: \DEV\ "ReferenceError: window is not defined" from Scheduler tasks after DOM environment teardown — still present in 19.3.1](https://github.com/react/react/issues/38161) (open)
+  - [#​38119 Bug: encodeReply silently drops null-prototype objects when temporaryReferences is set](https://github.com/react/react/issues/38119) (open)
+  - [#​38408 Bug: A queued no-op useState update can roll back a guarded render-phase update.](https://github.com/react/react/issues/38408) (open)
+  - [#​38330 Bug: credentialless="" is dropped](https://github.com/react/react/issues/38330) (open)
+  - [#​38000 Bug: Fizz leaves a Suspense boundary unresolved when a nested boundary's fallback suspends after the shell](https://github.com/react/react/issues/38000) (open)
+  - [#​37967 Bug: State update made during render is lost when an earlier same-value setState is still queued at a different priority](https://github.com/react/react/issues/37967) (open)
+  - [#​38183 Bug: Replacing a submit button during onSubmit aborts the form action](https://github.com/react/react/issues/38183) (open)
+  - [#​38389 Bug: a portal that mounts in a transition with a not-yet-settled node as its own child throws when it is replayed (\`stateNode\` was reset to null), and the unwind then pops the fiber stack twice: a context's default value becomes \`null\` for the rest of the page's life](https://github.com/react/react/issues/38389) (open)
+  - [#​38177 Bug: destroying an unread Node prerender prelude leaves its abort listener attached](https://github.com/react/react/issues/38177) (open)
+  - [#​38042 Bug: shapeImageThreshold and mathDepth have 'px' erroneously appended](https://github.com/react/react/issues/38042) (open)
+- diff excerpts 54,482 chars collected, 0 files omitted
+
+### LLM interpretation
+
+No LLM configured; the verdict uses deterministic evidence only.
+
+</details>
+
+### `react-server-dom-webpack` 19.2.0 → 19.3.1
+
+**Verdict**: 🟡 review, the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule).
+
+#### Before merging, check
+
+- The repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`. Check whether the package changed hands.
+
+#### What changed
+
+No LLM is configured, so the collected change evidence is shown as is.
+
+- 20 code files changed
+
+<details><summary><b>react-server-dom-webpack</b> 19.2.0 → 19.3.1: 🟡 review, repository changed</summary>
+
+### Changes in detail (19.2.0 → 19.3.1)
+
+- The package ships no changelog.
+- **Release notes in range (newest 10 of 11)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0) (body cut), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **Changed code files**
+  - `cjs/react-server-dom-webpack-server.node.unbundled.development.js` (removed, 6135 lines)
+  - `cjs/react-server-dom-webpack-client.node.unbundled.development.js` (removed, 5058 lines)
+  - `cjs/react-server-dom-webpack-server.node.unbundled.production.js` (removed, 3256 lines)
+  - `cjs/react-server-dom-webpack-server.node.development.js` (modified, 2949 lines)
+  - `cjs/react-server-dom-webpack-server.edge.development.js` (modified, 2383 lines)
+  - `cjs/react-server-dom-webpack-server.browser.development.js` (modified, 2328 lines)
+  - `cjs/react-server-dom-webpack-client.node.unbundled.production.js` (removed, 2180 lines)
+  - `cjs/react-server-dom-webpack-server.node.production.js` (modified, 2090 lines)
+  - `cjs/react-server-dom-webpack-server.browser.production.js` (modified, 2050 lines)
+  - `cjs/react-server-dom-webpack-server.edge.production.js` (modified, 1969 lines)
+  - … +10
+- **package.json changes**
+  - `peerDependencies.react`: `"^19.2.0"` → `"^19.3.1"`
+  - `peerDependencies.react-dom`: `"^19.2.0"` → `"^19.3.1"`
+  - `exports["./client"]`: `{"workerd":"./client.edge.js","deno":"./client.edge.js","worker":"./client.edge.js","node":{"webpack":"./client.node.js","default":"./client.node.unbundled.js"},"edge-light":"./client.edge.js","brows…` → `{"workerd":"./client.edge.js","deno":"./client.edge.js","worker":"./client.edge.js","node":"./client.node.js","edge-light":"./client.edge.js","browser":"./client.browser.js","default":"./client.brows…`
+  - `exports["./client.node.unbundled"]`: `"./client.node.unbundled.js"` → -
+  - `exports["./server"]`: `{"react-server":{"workerd":"./server.edge.js","deno":"./server.browser.js","node":{"webpack":"./server.node.js","default":"./server.node.unbundled.js"},"edge-light":"./server.edge.js","browser":"./se…` → `{"react-server":{"workerd":"./server.edge.js","deno":"./server.browser.js","node":"./server.node.js","edge-light":"./server.edge.js","browser":"./server.browser.js"},"default":"./server.js"}`
+  - `exports["./server.node.unbundled"]`: `"./server.node.unbundled.js"` → -
+  - `exports["./static"]`: `{"react-server":{"workerd":"./static.edge.js","deno":"./static.browser.js","node":{"webpack":"./static.node.js","default":"./static.node.unbundled.js"},"edge-light":"./static.edge.js","browser":"./st…` → `{"react-server":{"workerd":"./static.edge.js","deno":"./static.browser.js","node":"./static.node.js","edge-light":"./static.edge.js","browser":"./static.browser.js"},"default":"./static.js"}`
+  - `exports["./static.node.unbundled"]`: `"./static.node.unbundled.js"` → -
+
+| Area | Verdict signals | What was collected |
+|---|---|---|
+| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 21 files changed (0 added, 7 removed), code 20, no type declarations, so the API was not compared, 8 package.json changes, diff excerpts 59,952 chars collected (20 files) |
+| 🛡️ Known issues | 🟡 repository changed | 8 OSV ids (8 with details), 8 resolved, 10 upstream issue candidates (unconfirmed), 11 release notes in range, not deprecated |
+| 🎯 Our code | none | 2 references (2 files), 0 use a changed declaration |
+
+### Verdict floor
+
+- the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`
+
+### Collected facts
+
+**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues collected
 
 - **2 references**
   - `src/client.ts:1` `react-server-dom-webpack/client`
@@ -143,25 +290,31 @@ No LLM is configured, so the collected change evidence is shown as is.
 
   | Group | CRITICAL | HIGH | MODERATE | LOW | Unknown |
   |---|---|---|---|---|---|
-  | remaining | 1 | 5 | 1 | 0 | 0 |
-  | resolved | 1 | 0 | 0 | 0 | 0 |
+  | resolved | 2 | 5 | 1 | 0 | 0 |
 
-- **Vulnerabilities still present**
+- **Vulnerabilities this change moves out of**
   - [GHSA-2m3v-v2m8-q956](https://osv.dev/vulnerability/GHSA-2m3v-v2m8-q956) (HIGH): Denial of Service Vulnerability in React Server Components
   - [GHSA-479c-33wc-g2pg](https://osv.dev/vulnerability/GHSA-479c-33wc-g2pg) (HIGH): React Server Components have a Denial of Service Vulnerability
   - [GHSA-83fc-fqcc-2hmg](https://osv.dev/vulnerability/GHSA-83fc-fqcc-2hmg) (HIGH): React Server Components have multiple Denial of Service Vulnerabilities
   - [GHSA-925w-6v3x-g4j4](https://osv.dev/vulnerability/GHSA-925w-6v3x-g4j4) (MODERATE): Source Code Exposure Vulnerability in React Server Components
+  - [GHSA-fv66-9v8q-g76r](https://osv.dev/vulnerability/GHSA-fv66-9v8q-g76r) (CRITICAL): React Server Components are Vulnerable to RCE
   - [GHSA-rv78-f8rc-xrxh](https://osv.dev/vulnerability/GHSA-rv78-f8rc-xrxh) (HIGH): Facebook React has a Denial of Service Vulnerability in React Server Components
   - [GHSA-wx67-qw84-cm4g](https://osv.dev/vulnerability/GHSA-wx67-qw84-cm4g) (HIGH): react-server-dom: Denial of Service in Server Functions
   - [GHSA-xqc2-xf4c-x3h3](https://osv.dev/vulnerability/GHSA-xqc2-xf4c-x3h3) (CRITICAL): React: Unauthenticated Remote Code Execution in React Server Components
-- **Vulnerabilities this change moves out of**
-  - [GHSA-fv66-9v8q-g76r](https://osv.dev/vulnerability/GHSA-fv66-9v8q-g76r) (CRITICAL): React Server Components are Vulnerable to RCE
-- **Target version deprecated**: High Security Vulnerability in React Server Components
-- Target version published 360 days ago
-- **Later versions**: `19.2.2`, `19.2.3`, `19.2.4`, `19.2.5`, `19.2.6`, `19.2.7`, `19.2.8`, `19.2.9`, `19.3.0`, `19.3.1`
-- **OSV matches per later version**: `19.2.2` 6, `19.2.3` 5, `19.2.4` 4, `19.2.5` 3, `19.2.6` 2, `19.2.7` 2, `19.2.8` 1, `19.2.9` 0, `19.3.0` 1, `19.3.1` 0
-- **Release notes in range**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- diff excerpts 58,221 chars collected, 0 files omitted
+- Target version published 45 days ago
+- **Release notes in range (newest 10 of 11)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **Related issue candidates**
+  - [#​38161 Bug: \DEV\ "ReferenceError: window is not defined" from Scheduler tasks after DOM environment teardown — still present in 19.3.1](https://github.com/react/react/issues/38161) (open)
+  - [#​38119 Bug: encodeReply silently drops null-prototype objects when temporaryReferences is set](https://github.com/react/react/issues/38119) (open)
+  - [#​38408 Bug: A queued no-op useState update can roll back a guarded render-phase update.](https://github.com/react/react/issues/38408) (open)
+  - [#​38330 Bug: credentialless="" is dropped](https://github.com/react/react/issues/38330) (open)
+  - [#​38000 Bug: Fizz leaves a Suspense boundary unresolved when a nested boundary's fallback suspends after the shell](https://github.com/react/react/issues/38000) (open)
+  - [#​37967 Bug: State update made during render is lost when an earlier same-value setState is still queued at a different priority](https://github.com/react/react/issues/37967) (open)
+  - [#​38183 Bug: Replacing a submit button during onSubmit aborts the form action](https://github.com/react/react/issues/38183) (open)
+  - [#​38389 Bug: a portal that mounts in a transition with a not-yet-settled node as its own child throws when it is replayed (\`stateNode\` was reset to null), and the unwind then pops the fiber stack twice: a context's default value becomes \`null\` for the rest of the page's life](https://github.com/react/react/issues/38389) (open)
+  - [#​38177 Bug: destroying an unread Node prerender prelude leaves its abort listener attached](https://github.com/react/react/issues/38177) (open)
+  - [#​38042 Bug: shapeImageThreshold and mathDepth have 'px' erroneously appended](https://github.com/react/react/issues/38042) (open)
+- diff excerpts 59,952 chars collected, 0 files omitted
 
 ### LLM interpretation
 
@@ -169,86 +322,63 @@ No LLM configured; the verdict uses deterministic evidence only.
 
 </details>
 
-<details><summary><b>react</b> 19.2.0 → 19.2.1: ⚪ unknown, neither the LLM nor the deterministic rules gave a verdict</summary>
+### `scheduler` 0.27.0 → 0.28.0
 
-### Changes in detail (19.2.0 → 19.2.1)
+**Verdict**: 🟡 review, the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git` (deterministic rule).
+
+#### Before merging, check
+
+- The repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`. Check whether the package changed hands.
+
+#### What changed
+
+No LLM is configured, so the collected change evidence is shown as is.
+
+<details><summary><b>scheduler</b> 0.27.0 → 0.28.0: 🟡 review, repository changed</summary>
+
+### Changes in detail (0.27.0 → 0.28.0)
 
 - The package ships no changelog.
-- **Release notes in range**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- **Changed code files**
-  - `cjs/react.development.js` (modified, 2 lines)
-  - `cjs/react.production.js` (modified, 2 lines)
-  - `cjs/react.react-server.development.js` (modified, 2 lines)
-  - `cjs/react.react-server.production.js` (modified, 2 lines)
 
 | Area | Verdict signals | What was collected |
 |---|---|---|
-| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 5 files changed (0 added, 0 removed), code 4, no type declarations, so the API was not compared, diff excerpts 1,039 chars collected (4 files) |
-| 🛡️ Known issues | none | 0 OSV ids (0 with details), 0 resolved, issues failed, 1 release note in range, not deprecated |
-| 🎯 Our code | none | 2 references (2 files), 0 use a changed declaration |
+| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 1 file changed (0 added, 0 removed), no type declarations, so the API was not compared |
+| 🛡️ Known issues | 🟡 repository changed | 0 OSV ids (0 with details), 0 resolved, 0 upstream issue candidates (unconfirmed), releases partial, not deprecated |
+| 🎯 Our code | transitive, so usage is not scanned | shortest dependency path: root (.) → `react-dom@19.3.1` → `scheduler@0.28.0` |
 
-### What the rules flag
+### Dependency paths (from the lockfile)
 
-The deterministic rules found nothing to check.
+```mermaid
+flowchart LR
+  n1["root (.)"]:::importer
+  n2["react-dom@19.3.1"]
+  n3["scheduler 0.27.0 → 0.28.0"]:::target
+  n4["react-server-dom-webpack@19.3.1"]
+  n1 --> n2
+  n2 --> n3
+  n1 --> n4
+  n4 --> n2
+  classDef importer fill:#f6f8fa,stroke:#57606a,color:#24292f
+  classDef target fill:#fff8c5,stroke:#9a6700,color:#4d2d00
+  classDef removed fill:#ffebe9,stroke:#cf222e,color:#82071e
+  classDef changed fill:#fff8c5,stroke:#9a6700,color:#4d2d00
+  classDef via fill:#ddf4ff,stroke:#0969da,color:#0a3069
+```
 
-### Collected facts
+- root (.) → `react-dom@19.3.1` → `scheduler@0.28.0`
+- root (.) → `react-server-dom-webpack@19.3.1` → `react-dom@19.3.1` → `scheduler@0.28.0`
 
-**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues failed
+### Verdict floor
 
-- **2 references**
-  - `src/app.ts:1` `react`
-  - `src/rsc.ts:3` `react`
-- Target version published 360 days ago
-- **Later versions**: `19.2.2`, `19.2.3`, `19.2.4`, `19.2.5`, `19.2.6`, `19.2.7`, `19.2.8`, `19.2.9`, `19.3.0`, `19.3.1`
-- **Release notes in range**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- diff excerpts 1,039 chars collected, 0 files omitted
-
-### LLM interpretation
-
-No LLM configured; the verdict uses deterministic evidence only.
-
-</details>
-
-<details><summary><b>react-dom</b> 19.2.0 → 19.2.1: ⚪ unknown, neither the LLM nor the deterministic rules gave a verdict</summary>
-
-### Changes in detail (19.2.0 → 19.2.1)
-
-- The package ships no changelog.
-- **Release notes in range**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- **Changed code files**
-  - `cjs/react-dom-server.browser.production.js` (modified, 6 lines)
-  - `cjs/react-dom-server.bun.production.js` (modified, 6 lines)
-  - `cjs/react-dom-server.edge.production.js` (modified, 6 lines)
-  - `cjs/react-dom-server.node.production.js` (modified, 6 lines)
-  - `cjs/react-dom-server-legacy.browser.production.js` (modified, 2 lines)
-  - `cjs/react-dom-server-legacy.node.production.js` (modified, 2 lines)
-  - `cjs/react-dom.development.js` (modified, 2 lines)
-  - `cjs/react-dom.production.js` (modified, 2 lines)
-  - `cjs/react-dom.react-server.development.js` (modified, 2 lines)
-  - `cjs/react-dom.react-server.production.js` (modified, 2 lines)
-- Other changed files: bundle 10
-- **package.json changes**
-  - `peerDependencies.react`: `"^19.2.0"` → `"^19.2.1"`
-
-| Area | Verdict signals | What was collected |
-|---|---|---|
-| 📦 What changed | no install script added or changed (see the LLM interpretation for the rest) | 21 files changed (0 added, 0 removed), code 10, bundle 10, no type declarations, so the API was not compared, 1 package.json change, diff excerpts 5,094 chars collected (10 files) |
-| 🛡️ Known issues | none | 0 OSV ids (0 with details), 0 resolved, issues failed, 1 release note in range, not deprecated |
-| 🎯 Our code | none | 0 references (0 files), 0 use a changed declaration |
-
-### What the rules flag
-
-The deterministic rules found nothing to check.
+- the repository changed from `git+https://github.com/facebook/react.git` to `git+https://github.com/react/react.git`
 
 ### Collected facts
 
-**Evidence collection**: tarball collected, file diff collected, API collected, usage collected, vulnerabilities collected, registry collected, releases collected, issues failed
+**Evidence collection**: tarball collected, file diff collected, API collected, usage off, vulnerabilities collected, registry collected, releases partial, issues collected
 
-- No reference to this package was found in our code.
-- Target version published 360 days ago
-- **Later versions**: `19.2.2`, `19.2.3`, `19.2.4`, `19.2.5`, `19.2.6`, `19.2.7`, `19.2.8`, `19.2.9`, `19.3.0`, `19.3.1`
-- **Release notes in range**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- diff excerpts 5,094 chars collected, 0 files omitted
+- **Depended on by**: `react-dom@19.3.1`
+- Target version published 80 days ago
+- diff excerpts 0 chars collected, 0 files omitted
 
 ### LLM interpretation
 
@@ -270,4 +400,4 @@ No LLM configured; the verdict uses deterministic evidence only.
 
 </details>
 
-<sub>bumplens, pnpm-lock.yaml, ef5ede3..48fc108, analyzed 2026-11-29 05:45 UTC</sub>
+<sub>bumplens, pnpm-lock.yaml, e786bb3..15910a8, analyzed 2026-11-29 06:02 UTC</sub>

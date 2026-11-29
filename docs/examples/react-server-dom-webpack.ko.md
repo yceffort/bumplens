@@ -1,10 +1,8 @@
 <!-- markdownlint-disable MD024 MD033 MD038 MD041 -->
 
-# 예시 리포트: react-server-dom-webpack 19.2.0 → 19.2.1 (React2Shell 수정, LLM 없이)
+# 예시 리포트: react-server-dom-webpack 19.2.0 → 19.3.1 (React2Shell 버전에서 최신으로, LLM 없이)
 
-pnpm 12 저장소(`"type": "module"`)에서 `react`, `react-dom`, `react-server-dom-webpack`을 19.2.0에서 19.2.1로 함께 올린 PR에 bumplens가 남기는 댓글입니다. 19.2.1은 React2Shell(CVE-2025-55182, GHSA-fv66-9v8q-g76r, CRITICAL, 2025-12-03 공개)을 고친 버전입니다. LLM 없이 실행해서 판정은 결정론적 규칙에서만 나옵니다. 실제 npm registry, OSV, GitHub를 조회했습니다.
-
-분석한 날은 2026-11-29로, 수정이 나오고 1년 가까이 지난 뒤입니다. 그 사이 19.2.1에 해당하는 권고 7건이 공개됐고, 그중 GHSA-xqc2-xf4c-x3h3(CRITICAL, 2026-11-10 공개, 19.2.9에서 수정)은 또 다른 원격 코드 실행입니다. 19.2.1은 npm에서 deprecated로도 표시돼 있습니다. 그래서 리포트는 React2Shell에서 벗어난다는 것과 함께, 남는 취약점 7건과 OSV 매칭이 없는 가장 낮은 후속 버전(19.2.9)을 알려 줍니다.
+pnpm 12 저장소(`"type": "module"`)에서 `react`, `react-dom`, `react-server-dom-webpack`을 19.2.0에서 당시 최신인 19.3.1로 함께 올린 PR에 bumplens가 남기는 댓글입니다. `react-server-dom-webpack` 19.2.0은 React2Shell(CVE-2025-55182, GHSA-fv66-9v8q-g76r, CRITICAL, 2025-12-03 공개)을 포함해 권고 8건(CRITICAL 2건)에 해당하고, 19.3.1은 해당하는 권고가 없습니다. LLM 없이 실행해서 판정은 결정론적 규칙에서만 나옵니다. 2026-11-29에 실제 npm registry, OSV, GitHub를 조회했습니다.
 
 ```ts
 // src/rsc.ts
@@ -59,7 +57,9 @@ export async function callServer(id: string, args: unknown[]) {
 }
 ```
 
-LLM이 없으면 "무엇이 바뀌었나"에는 수집한 근거(바뀐 파일 수)만 나오고, 결정론적 규칙에 걸리지 않은 `react`와 `react-dom`은 판정 없음이 됩니다. `react-server-dom-webpack`은 타입 선언이 없어 API 비교를 하지 않습니다. 세 패키지 모두 이슈 수집이 실패로 나오는 것은, 19.2.1의 `repository`가 가리키는 `facebook/react`가 `react/react`로 옮겨져 GitHub 이슈 검색이 실패했기 때문입니다. release 조회는 옮겨진 저장소를 따라가서 릴리즈 노트는 수집됐습니다.
+네 패키지가 모두 검토 필요인 것은 취약점이 아니라 repository 규칙 때문입니다. 두 버전 사이에 `package.json`의 `repository`가 `facebook/react`에서 `react/react`로 바뀌었고, bumplens는 패키지를 관리하는 쪽이 바뀌었는지 확인하라고 합니다. `scheduler`는 `react-dom`이 끌어오는 전이 의존성으로 함께 올라갑니다. 취약점 8건이 해소된다는 것은 요약 상자의 보안 변화와 접힌 "수집된 사실"에 나옵니다.
+
+LLM이 없으면 "무엇이 바뀌었나"에는 수집한 근거(바뀐 파일 수)만 나옵니다. 네 패키지 모두 타입 선언이 없어 API 비교는 하지 않습니다.
 
 아래는 bumplens가 PR 댓글로 남기는 내용 그대로입니다.
 
@@ -69,72 +69,219 @@ LLM이 없으면 "무엇이 바뀌었나"에는 수집한 근거(바뀐 파일 �
 ## bumplens 의존성 변경 분석
 
 > [!WARNING]
-> **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 3개: 🟡 검토 필요 1, ⚪ 판정 없음 2. 전체 취약점 변화: 해소 1, 신규 0, 남음 7.
+> **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 4개: 🟡 검토 필요 4. 전체 취약점 변화: 해소 8, 신규 0, 남음 0.
 >
-> - `react-server-dom-webpack` 19.2.0 → 19.2.1, 🟡 검토 필요: 여전히 남는 취약점: GHSA-2m3v-v2m8-q956, GHSA-479c-33wc-g2pg, GHSA-83fc-fqcc-2hmg, GHSA-925w-6v3x-g4j4, GHSA-rv78-f8rc-xrxh +2 외 1건 (결정론적 규칙). 보안 변화: 해소 1, 신규 0, 남음 7. OSV 매칭이 없는 가장 낮은 후속 버전: `19.2.9` (후속 안정 버전 10개 중 10개 조회, 호환성 미검증). 주요 변경: 코드 16개 파일 변경.
-> - `react` 19.2.0 → 19.2.1, ⚪ 판정 없음: LLM과 결정론적 규칙 모두 판정하지 못함. 주요 변경: 코드 4개 파일 변경.
-> - `react-dom` 19.2.0 → 19.2.1, ⚪ 판정 없음: LLM과 결정론적 규칙 모두 판정하지 못함. 주요 변경: 코드 10개 파일 변경.
+> - `react` 19.2.0 → 19.3.1, 🟡 검토 필요: repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙). 주요 변경: 코드 8개 파일 변경.
+> - `react-dom` 19.2.0 → 19.3.1, 🟡 검토 필요: repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙). 주요 변경: 코드 11개 파일 변경.
+> - `react-server-dom-webpack` 19.2.0 → 19.3.1, 🟡 검토 필요: repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙). 보안 변화: 해소 8, 신규 0, 남음 0. 주요 변경: 코드 20개 파일 변경.
+> - `scheduler` 0.27.0 → 0.28.0, 🟡 검토 필요: repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙).
 >
 > 판정 방식과 용어는 맨 아래 "이 리포트 읽는 법"에 있습니다.
 
 | 패키지 | 버전 | 구분 | 주요 변경 | 판정 | 사유 | 근거 수집 |
 |---|---|---|---|---|---|---|
-| `react-server-dom-webpack` | 19.2.0 → 19.2.1 | 직접, patch | 코드 16개 파일 변경 | 🟡 검토 필요 | 남는 취약점 7건 외 1건 | 이슈 실패 |
-| `react` | 19.2.0 → 19.2.1 | 직접, patch | 코드 4개 파일 변경 | ⚪ 판정 없음 | LLM과 결정론적 규칙 모두 판정하지 못함 | 이슈 실패 |
-| `react-dom` | 19.2.0 → 19.2.1 | 직접, patch | 코드 10개 파일 변경 | ⚪ 판정 없음 | LLM과 결정론적 규칙 모두 판정하지 못함 | 이슈 실패 |
+| `react` | 19.2.0 → 19.3.1 | 직접, minor | 코드 8개 파일 변경 | 🟡 검토 필요 | repository 변경 | 모두 수집됨 |
+| `react-dom` | 19.2.0 → 19.3.1 | 직접, minor | 코드 11개 파일 변경 | 🟡 검토 필요 | repository 변경 | 모두 수집됨 |
+| `react-server-dom-webpack` | 19.2.0 → 19.3.1 | 직접, minor | 코드 20개 파일 변경 | 🟡 검토 필요 | repository 변경 | 모두 수집됨 |
+| `scheduler` | 0.27.0 → 0.28.0 | 전이, minor | - | 🟡 검토 필요 | repository 변경 | release 일부만 |
 
-### `react-server-dom-webpack` 19.2.0 → 19.2.1
+### `react` 19.2.0 → 19.3.1
 
-**판단**: 🟡 검토 필요, 여전히 남는 취약점: GHSA-2m3v-v2m8-q956, GHSA-479c-33wc-g2pg, GHSA-83fc-fqcc-2hmg, GHSA-925w-6v3x-g4j4, GHSA-rv78-f8rc-xrxh +2 외 1건 (결정론적 규칙).
+**판단**: 🟡 검토 필요, repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙).
 
 #### 올리기 전에 확인할 것
 
-- 이 버전에도 남는 취약점 7개 (CRITICAL 1, HIGH 5, MODERATE 1)는 이 변경으로 해소되지 않습니다.
-- 조회한 후속 안정 버전 10개 중 OSV 매칭이 없는 가장 낮은 버전은 `19.2.9`입니다. 호환성은 검증하지 않았으니 대상을 이 버전으로 바꿔 다시 분석하세요.
-- 대상 버전이 deprecated입니다: High Security Vulnerability in React Server Components. 다른 버전을 검토하세요.
+- repository가 바뀌었습니다: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`. 패키지를 관리하는 쪽이 바뀌었는지 확인하세요.
 
 #### 무엇이 바뀌었나
 
 LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.
 
-- 코드 16개 파일 변경
+- 코드 8개 파일 변경
 
-<details><summary><b>react-server-dom-webpack</b> 19.2.0 → 19.2.1: 🟡 검토 필요, 남는 취약점 7건 외 1건</summary>
+<details><summary><b>react</b> 19.2.0 → 19.3.1: 🟡 검토 필요, repository 변경</summary>
 
-### 변경 상세 (19.2.0 → 19.2.1)
+### 변경 상세 (19.2.0 → 19.3.1)
 
 - 배포본에 CHANGELOG가 없습니다.
-- **범위 안 릴리즈 노트**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
+- **범위 안 릴리즈 노트 (전체 11개 중 최신 10개)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0) (본문 일부 잘림), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
 - **바뀐 코드 파일**
-  - `cjs/react-server-dom-webpack-server.node.production.js` (수정, 676줄)
-  - `cjs/react-server-dom-webpack-server.node.development.js` (수정, 675줄)
-  - `cjs/react-server-dom-webpack-server.node.unbundled.production.js` (수정, 673줄)
-  - `cjs/react-server-dom-webpack-server.node.unbundled.development.js` (수정, 672줄)
-  - `cjs/react-server-dom-webpack-server.edge.development.js` (수정, 620줄)
-  - `cjs/react-server-dom-webpack-server.edge.production.js` (수정, 615줄)
-  - `cjs/react-server-dom-webpack-server.browser.production.js` (수정, 612줄)
-  - `cjs/react-server-dom-webpack-server.browser.development.js` (수정, 607줄)
-  - `cjs/react-server-dom-webpack-client.browser.development.js` (수정, 16줄)
-  - `cjs/react-server-dom-webpack-client.browser.production.js` (수정, 15줄)
-  - … +6
-- **package.json 변화**
-  - `peerDependencies.react`: `"^19.2.0"` → `"^19.2.1"`
-  - `peerDependencies.react-dom`: `"^19.2.0"` → `"^19.2.1"`
+  - `cjs/react.production.js` (수정, 159줄)
+  - `cjs/react.development.js` (수정, 66줄)
+  - `cjs/react.react-server.development.js` (수정, 48줄)
+  - `cjs/react-jsx-dev-runtime.react-server.development.js` (수정, 33줄)
+  - `cjs/react-jsx-runtime.react-server.development.js` (수정, 33줄)
+  - `cjs/react.react-server.production.js` (수정, 29줄)
+  - `cjs/react-jsx-runtime.development.js` (수정, 23줄)
+  - `cjs/react-jsx-dev-runtime.development.js` (수정, 13줄)
 
 | 축 | 판정 근거 | 수집한 범위 |
 |---|---|---|
-| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 17개 변경 (추가 0, 삭제 0), 코드 16, 타입 선언이 없어 API 비교 안 함, package.json 2건, diff 발췌 58,221자 수집 (파일 16개) |
-| 🛡️ 알려진 이슈 | 🟡 남는 취약점 7건, 🟡 대상 버전 deprecated | OSV ID 8개 (상세 8개 조회), 해소 1, 후속 버전 10개 중 10개 조회, 매칭 없는 가장 낮은 버전 `19.2.9`, 이슈 실패, 범위 안 릴리즈 노트 1개 |
+| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 9개 변경 (추가 0, 삭제 0), 코드 8, 타입 선언이 없어 API 비교 안 함, diff 발췌 31,075자 수집 (파일 8개) |
+| 🛡️ 알려진 이슈 | 🟡 repository 변경 | OSV ID 0개 (상세 0개 조회), 해소 0, upstream 이슈 후보 10개 (확정 아님), 범위 안 릴리즈 노트 11개, deprecated 아님 |
 | 🎯 우리 코드 | 없음 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 0개 |
 
 ### 판정 근거
 
-- 여전히 남는 취약점: GHSA-2m3v-v2m8-q956, GHSA-479c-33wc-g2pg, GHSA-83fc-fqcc-2hmg, GHSA-925w-6v3x-g4j4, GHSA-rv78-f8rc-xrxh +2
-- 대상 버전이 deprecated: High Security Vulnerability in React Server Components
+- repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`
 
 ### 수집된 사실
 
-**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 실패
+**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 수집됨
+
+- **참조 지점 2개**
+  - `src/app.ts:1` `react`
+  - `src/rsc.ts:3` `react`
+- 대상 버전 배포 후 45일
+- **범위 안 릴리즈 노트 (전체 11개 중 최신 10개)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **관련 이슈 후보**
+  - [#​38161 Bug: \DEV\ "ReferenceError: window is not defined" from Scheduler tasks after DOM environment teardown — still present in 19.3.1](https://github.com/react/react/issues/38161) (open)
+  - [#​38119 Bug: encodeReply silently drops null-prototype objects when temporaryReferences is set](https://github.com/react/react/issues/38119) (open)
+  - [#​38408 Bug: A queued no-op useState update can roll back a guarded render-phase update.](https://github.com/react/react/issues/38408) (open)
+  - [#​38330 Bug: credentialless="" is dropped](https://github.com/react/react/issues/38330) (open)
+  - [#​38000 Bug: Fizz leaves a Suspense boundary unresolved when a nested boundary's fallback suspends after the shell](https://github.com/react/react/issues/38000) (open)
+  - [#​37967 Bug: State update made during render is lost when an earlier same-value setState is still queued at a different priority](https://github.com/react/react/issues/37967) (open)
+  - [#​38183 Bug: Replacing a submit button during onSubmit aborts the form action](https://github.com/react/react/issues/38183) (open)
+  - [#​38389 Bug: a portal that mounts in a transition with a not-yet-settled node as its own child throws when it is replayed (\`stateNode\` was reset to null), and the unwind then pops the fiber stack twice: a context's default value becomes \`null\` for the rest of the page's life](https://github.com/react/react/issues/38389) (open)
+  - [#​38177 Bug: destroying an unread Node prerender prelude leaves its abort listener attached](https://github.com/react/react/issues/38177) (open)
+  - [#​38042 Bug: shapeImageThreshold and mathDepth have 'px' erroneously appended](https://github.com/react/react/issues/38042) (open)
+- diff 발췌 31,075자 수집, 생략 0개 파일
+
+### LLM 해석
+
+LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.
+
+</details>
+
+### `react-dom` 19.2.0 → 19.3.1
+
+**판단**: 🟡 검토 필요, repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙).
+
+#### 올리기 전에 확인할 것
+
+- repository가 바뀌었습니다: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`. 패키지를 관리하는 쪽이 바뀌었는지 확인하세요.
+
+#### 무엇이 바뀌었나
+
+LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.
+
+- 코드 11개 파일 변경
+
+<details><summary><b>react-dom</b> 19.2.0 → 19.3.1: 🟡 검토 필요, repository 변경</summary>
+
+### 변경 상세 (19.2.0 → 19.3.1)
+
+- 배포본에 CHANGELOG가 없습니다.
+- **범위 안 릴리즈 노트 (전체 11개 중 최신 10개)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0) (본문 일부 잘림), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **바뀐 코드 파일**
+  - `cjs/react-dom-server.bun.production.js` (수정, 2644줄)
+  - `cjs/react-dom-server.node.production.js` (수정, 2179줄)
+  - `cjs/react-dom-server.edge.production.js` (수정, 2135줄)
+  - `cjs/react-dom-server.browser.production.js` (수정, 2120줄)
+  - `cjs/react-dom-server-legacy.node.production.js` (수정, 1894줄)
+  - `cjs/react-dom-server-legacy.browser.production.js` (수정, 1887줄)
+  - `cjs/react-dom.development.js` (수정, 55줄)
+  - `cjs/react-dom.production.js` (수정, 29줄)
+  - `cjs/react-dom.react-server.production.js` (수정, 15줄)
+  - `cjs/react-dom.react-server.development.js` (수정, 13줄)
+  - … +1
+- 그 밖에 바뀐 파일: 번들 10
+- **package.json 변화**
+  - `dependencies.scheduler`: `"^0.27.0"` → `"^0.28.0"`
+  - `peerDependencies.react`: `"^19.2.0"` → `"^19.3.1"`
+  - `exports["./server"]`: `{"react-server":"./server.react-server.js","workerd":"./server.edge.js","bun":"./server.bun.js","deno":"./server.browser.js","worker":"./server.browser.js","node":"./server.node.js","edge-light":"./s…` → `{"react-server":"./server.react-server.js","workerd":"./server.edge.js","bun":"./server.bun.js","deno":"./server.node.js","worker":"./server.browser.js","node":"./server.node.js","edge-light":"./serv…`
+
+| 축 | 판정 근거 | 수집한 범위 |
+|---|---|---|
+| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 22개 변경 (추가 0, 삭제 0), 코드 11, 번들 10, 타입 선언이 없어 API 비교 안 함, package.json 3건, diff 발췌 54,482자 수집 (파일 11개) |
+| 🛡️ 알려진 이슈 | 🟡 repository 변경 | OSV ID 0개 (상세 0개 조회), 해소 0, upstream 이슈 후보 10개 (확정 아님), 범위 안 릴리즈 노트 11개, deprecated 아님 |
+| 🎯 우리 코드 | 없음 | 참조 지점 0개 (파일 0개), 바뀐 선언을 쓰는 지점 0개 |
+
+### 판정 근거
+
+- repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`
+
+### 수집된 사실
+
+**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 수집됨
+
+- 우리 코드에서 이 패키지를 참조하는 곳을 찾지 못했습니다.
+- 대상 버전 배포 후 45일
+- **범위 안 릴리즈 노트 (전체 11개 중 최신 10개)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **관련 이슈 후보**
+  - [#​38161 Bug: \DEV\ "ReferenceError: window is not defined" from Scheduler tasks after DOM environment teardown — still present in 19.3.1](https://github.com/react/react/issues/38161) (open)
+  - [#​38119 Bug: encodeReply silently drops null-prototype objects when temporaryReferences is set](https://github.com/react/react/issues/38119) (open)
+  - [#​38408 Bug: A queued no-op useState update can roll back a guarded render-phase update.](https://github.com/react/react/issues/38408) (open)
+  - [#​38330 Bug: credentialless="" is dropped](https://github.com/react/react/issues/38330) (open)
+  - [#​38000 Bug: Fizz leaves a Suspense boundary unresolved when a nested boundary's fallback suspends after the shell](https://github.com/react/react/issues/38000) (open)
+  - [#​37967 Bug: State update made during render is lost when an earlier same-value setState is still queued at a different priority](https://github.com/react/react/issues/37967) (open)
+  - [#​38183 Bug: Replacing a submit button during onSubmit aborts the form action](https://github.com/react/react/issues/38183) (open)
+  - [#​38389 Bug: a portal that mounts in a transition with a not-yet-settled node as its own child throws when it is replayed (\`stateNode\` was reset to null), and the unwind then pops the fiber stack twice: a context's default value becomes \`null\` for the rest of the page's life](https://github.com/react/react/issues/38389) (open)
+  - [#​38177 Bug: destroying an unread Node prerender prelude leaves its abort listener attached](https://github.com/react/react/issues/38177) (open)
+  - [#​38042 Bug: shapeImageThreshold and mathDepth have 'px' erroneously appended](https://github.com/react/react/issues/38042) (open)
+- diff 발췌 54,482자 수집, 생략 0개 파일
+
+### LLM 해석
+
+LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.
+
+</details>
+
+### `react-server-dom-webpack` 19.2.0 → 19.3.1
+
+**판단**: 🟡 검토 필요, repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙).
+
+#### 올리기 전에 확인할 것
+
+- repository가 바뀌었습니다: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`. 패키지를 관리하는 쪽이 바뀌었는지 확인하세요.
+
+#### 무엇이 바뀌었나
+
+LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.
+
+- 코드 20개 파일 변경
+
+<details><summary><b>react-server-dom-webpack</b> 19.2.0 → 19.3.1: 🟡 검토 필요, repository 변경</summary>
+
+### 변경 상세 (19.2.0 → 19.3.1)
+
+- 배포본에 CHANGELOG가 없습니다.
+- **범위 안 릴리즈 노트 (전체 11개 중 최신 10개)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0) (본문 일부 잘림), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **바뀐 코드 파일**
+  - `cjs/react-server-dom-webpack-server.node.unbundled.development.js` (삭제, 6135줄)
+  - `cjs/react-server-dom-webpack-client.node.unbundled.development.js` (삭제, 5058줄)
+  - `cjs/react-server-dom-webpack-server.node.unbundled.production.js` (삭제, 3256줄)
+  - `cjs/react-server-dom-webpack-server.node.development.js` (수정, 2949줄)
+  - `cjs/react-server-dom-webpack-server.edge.development.js` (수정, 2383줄)
+  - `cjs/react-server-dom-webpack-server.browser.development.js` (수정, 2328줄)
+  - `cjs/react-server-dom-webpack-client.node.unbundled.production.js` (삭제, 2180줄)
+  - `cjs/react-server-dom-webpack-server.node.production.js` (수정, 2090줄)
+  - `cjs/react-server-dom-webpack-server.browser.production.js` (수정, 2050줄)
+  - `cjs/react-server-dom-webpack-server.edge.production.js` (수정, 1969줄)
+  - … +10
+- **package.json 변화**
+  - `peerDependencies.react`: `"^19.2.0"` → `"^19.3.1"`
+  - `peerDependencies.react-dom`: `"^19.2.0"` → `"^19.3.1"`
+  - `exports["./client"]`: `{"workerd":"./client.edge.js","deno":"./client.edge.js","worker":"./client.edge.js","node":{"webpack":"./client.node.js","default":"./client.node.unbundled.js"},"edge-light":"./client.edge.js","brows…` → `{"workerd":"./client.edge.js","deno":"./client.edge.js","worker":"./client.edge.js","node":"./client.node.js","edge-light":"./client.edge.js","browser":"./client.browser.js","default":"./client.brows…`
+  - `exports["./client.node.unbundled"]`: `"./client.node.unbundled.js"` → -
+  - `exports["./server"]`: `{"react-server":{"workerd":"./server.edge.js","deno":"./server.browser.js","node":{"webpack":"./server.node.js","default":"./server.node.unbundled.js"},"edge-light":"./server.edge.js","browser":"./se…` → `{"react-server":{"workerd":"./server.edge.js","deno":"./server.browser.js","node":"./server.node.js","edge-light":"./server.edge.js","browser":"./server.browser.js"},"default":"./server.js"}`
+  - `exports["./server.node.unbundled"]`: `"./server.node.unbundled.js"` → -
+  - `exports["./static"]`: `{"react-server":{"workerd":"./static.edge.js","deno":"./static.browser.js","node":{"webpack":"./static.node.js","default":"./static.node.unbundled.js"},"edge-light":"./static.edge.js","browser":"./st…` → `{"react-server":{"workerd":"./static.edge.js","deno":"./static.browser.js","node":"./static.node.js","edge-light":"./static.edge.js","browser":"./static.browser.js"},"default":"./static.js"}`
+  - `exports["./static.node.unbundled"]`: `"./static.node.unbundled.js"` → -
+
+| 축 | 판정 근거 | 수집한 범위 |
+|---|---|---|
+| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 21개 변경 (추가 0, 삭제 7), 코드 20, 타입 선언이 없어 API 비교 안 함, package.json 8건, diff 발췌 59,952자 수집 (파일 20개) |
+| 🛡️ 알려진 이슈 | 🟡 repository 변경 | OSV ID 8개 (상세 8개 조회), 해소 8, upstream 이슈 후보 10개 (확정 아님), 범위 안 릴리즈 노트 11개, deprecated 아님 |
+| 🎯 우리 코드 | 없음 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 0개 |
+
+### 판정 근거
+
+- repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`
+
+### 수집된 사실
+
+**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 수집됨
 
 - **참조 지점 2개**
   - `src/client.ts:1` `react-server-dom-webpack/client`
@@ -143,25 +290,31 @@ LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다
 
   | 구분 | CRITICAL | HIGH | MODERATE | LOW | 미확인 |
   |---|---|---|---|---|---|
-  | 남음 | 1 | 5 | 1 | 0 | 0 |
-  | 해소 | 1 | 0 | 0 | 0 | 0 |
+  | 해소 | 2 | 5 | 1 | 0 | 0 |
 
-- **여전히 남는 취약점**
+- **이번 변경으로 벗어나는 취약점**
   - [GHSA-2m3v-v2m8-q956](https://osv.dev/vulnerability/GHSA-2m3v-v2m8-q956) (HIGH): Denial of Service Vulnerability in React Server Components
   - [GHSA-479c-33wc-g2pg](https://osv.dev/vulnerability/GHSA-479c-33wc-g2pg) (HIGH): React Server Components have a Denial of Service Vulnerability
   - [GHSA-83fc-fqcc-2hmg](https://osv.dev/vulnerability/GHSA-83fc-fqcc-2hmg) (HIGH): React Server Components have multiple Denial of Service Vulnerabilities
   - [GHSA-925w-6v3x-g4j4](https://osv.dev/vulnerability/GHSA-925w-6v3x-g4j4) (MODERATE): Source Code Exposure Vulnerability in React Server Components
+  - [GHSA-fv66-9v8q-g76r](https://osv.dev/vulnerability/GHSA-fv66-9v8q-g76r) (CRITICAL): React Server Components are Vulnerable to RCE
   - [GHSA-rv78-f8rc-xrxh](https://osv.dev/vulnerability/GHSA-rv78-f8rc-xrxh) (HIGH): Facebook React has a Denial of Service Vulnerability in React Server Components
   - [GHSA-wx67-qw84-cm4g](https://osv.dev/vulnerability/GHSA-wx67-qw84-cm4g) (HIGH): react-server-dom: Denial of Service in Server Functions
   - [GHSA-xqc2-xf4c-x3h3](https://osv.dev/vulnerability/GHSA-xqc2-xf4c-x3h3) (CRITICAL): React: Unauthenticated Remote Code Execution in React Server Components
-- **이번 변경으로 벗어나는 취약점**
-  - [GHSA-fv66-9v8q-g76r](https://osv.dev/vulnerability/GHSA-fv66-9v8q-g76r) (CRITICAL): React Server Components are Vulnerable to RCE
-- **대상 버전 deprecated**: High Security Vulnerability in React Server Components
-- 대상 버전 배포 후 360일
-- **이후 버전**: `19.2.2`, `19.2.3`, `19.2.4`, `19.2.5`, `19.2.6`, `19.2.7`, `19.2.8`, `19.2.9`, `19.3.0`, `19.3.1`
-- **후속 버전별 OSV 매칭 수**: `19.2.2` 6, `19.2.3` 5, `19.2.4` 4, `19.2.5` 3, `19.2.6` 2, `19.2.7` 2, `19.2.8` 1, `19.2.9` 0, `19.3.0` 1, `19.3.1` 0
-- **범위 안 릴리즈 노트**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- diff 발췌 58,221자 수집, 생략 0개 파일
+- 대상 버전 배포 후 45일
+- **범위 안 릴리즈 노트 (전체 11개 중 최신 10개)**: [v19.2.2](https://github.com/react/react/releases/tag/v19.2.2), [v19.2.3](https://github.com/react/react/releases/tag/v19.2.3), [v19.2.4](https://github.com/react/react/releases/tag/v19.2.4), [v19.2.5](https://github.com/react/react/releases/tag/v19.2.5), [v19.2.6](https://github.com/react/react/releases/tag/v19.2.6), [v19.2.7](https://github.com/react/react/releases/tag/v19.2.7), [v19.2.8](https://github.com/react/react/releases/tag/v19.2.8), [v19.2.9](https://github.com/react/react/releases/tag/v19.2.9), [v19.3.0](https://github.com/react/react/releases/tag/v19.3.0), [v19.3.1](https://github.com/react/react/releases/tag/v19.3.1)
+- **관련 이슈 후보**
+  - [#​38161 Bug: \DEV\ "ReferenceError: window is not defined" from Scheduler tasks after DOM environment teardown — still present in 19.3.1](https://github.com/react/react/issues/38161) (open)
+  - [#​38119 Bug: encodeReply silently drops null-prototype objects when temporaryReferences is set](https://github.com/react/react/issues/38119) (open)
+  - [#​38408 Bug: A queued no-op useState update can roll back a guarded render-phase update.](https://github.com/react/react/issues/38408) (open)
+  - [#​38330 Bug: credentialless="" is dropped](https://github.com/react/react/issues/38330) (open)
+  - [#​38000 Bug: Fizz leaves a Suspense boundary unresolved when a nested boundary's fallback suspends after the shell](https://github.com/react/react/issues/38000) (open)
+  - [#​37967 Bug: State update made during render is lost when an earlier same-value setState is still queued at a different priority](https://github.com/react/react/issues/37967) (open)
+  - [#​38183 Bug: Replacing a submit button during onSubmit aborts the form action](https://github.com/react/react/issues/38183) (open)
+  - [#​38389 Bug: a portal that mounts in a transition with a not-yet-settled node as its own child throws when it is replayed (\`stateNode\` was reset to null), and the unwind then pops the fiber stack twice: a context's default value becomes \`null\` for the rest of the page's life](https://github.com/react/react/issues/38389) (open)
+  - [#​38177 Bug: destroying an unread Node prerender prelude leaves its abort listener attached](https://github.com/react/react/issues/38177) (open)
+  - [#​38042 Bug: shapeImageThreshold and mathDepth have 'px' erroneously appended](https://github.com/react/react/issues/38042) (open)
+- diff 발췌 59,952자 수집, 생략 0개 파일
 
 ### LLM 해석
 
@@ -169,86 +322,63 @@ LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.
 
 </details>
 
-<details><summary><b>react</b> 19.2.0 → 19.2.1: ⚪ 판정 없음, LLM과 결정론적 규칙 모두 판정하지 못함</summary>
+### `scheduler` 0.27.0 → 0.28.0
 
-### 변경 상세 (19.2.0 → 19.2.1)
+**판단**: 🟡 검토 필요, repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git` (결정론적 규칙).
+
+#### 올리기 전에 확인할 것
+
+- repository가 바뀌었습니다: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`. 패키지를 관리하는 쪽이 바뀌었는지 확인하세요.
+
+#### 무엇이 바뀌었나
+
+LLM이 설정되지 않아 수집한 변경 근거를 그대로 보여 줍니다.
+
+<details><summary><b>scheduler</b> 0.27.0 → 0.28.0: 🟡 검토 필요, repository 변경</summary>
+
+### 변경 상세 (0.27.0 → 0.28.0)
 
 - 배포본에 CHANGELOG가 없습니다.
-- **범위 안 릴리즈 노트**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- **바뀐 코드 파일**
-  - `cjs/react.development.js` (수정, 2줄)
-  - `cjs/react.production.js` (수정, 2줄)
-  - `cjs/react.react-server.development.js` (수정, 2줄)
-  - `cjs/react.react-server.production.js` (수정, 2줄)
 
 | 축 | 판정 근거 | 수집한 범위 |
 |---|---|---|
-| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 5개 변경 (추가 0, 삭제 0), 코드 4, 타입 선언이 없어 API 비교 안 함, diff 발췌 1,039자 수집 (파일 4개) |
-| 🛡️ 알려진 이슈 | 없음 | OSV ID 0개 (상세 0개 조회), 해소 0, 이슈 실패, 범위 안 릴리즈 노트 1개, deprecated 아님 |
-| 🎯 우리 코드 | 없음 | 참조 지점 2개 (파일 2개), 바뀐 선언을 쓰는 지점 0개 |
+| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 1개 변경 (추가 0, 삭제 0), 타입 선언이 없어 API 비교 안 함 |
+| 🛡️ 알려진 이슈 | 🟡 repository 변경 | OSV ID 0개 (상세 0개 조회), 해소 0, upstream 이슈 후보 0개 (확정 아님), release 일부만, deprecated 아님 |
+| 🎯 우리 코드 | 전이 의존성이라 사용처를 보지 않음 | 가장 짧은 의존 경로: 루트(.) → `react-dom@19.3.1` → `scheduler@0.28.0` |
 
-### 규칙으로 찾은 확인 항목
+### 의존 경로 (lockfile 기준)
 
-결정론적 규칙에서 확인할 항목을 찾지 못했습니다.
+```mermaid
+flowchart LR
+  n1["루트(.)"]:::importer
+  n2["react-dom@19.3.1"]
+  n3["scheduler 0.27.0 → 0.28.0"]:::target
+  n4["react-server-dom-webpack@19.3.1"]
+  n1 --> n2
+  n2 --> n3
+  n1 --> n4
+  n4 --> n2
+  classDef importer fill:#f6f8fa,stroke:#57606a,color:#24292f
+  classDef target fill:#fff8c5,stroke:#9a6700,color:#4d2d00
+  classDef removed fill:#ffebe9,stroke:#cf222e,color:#82071e
+  classDef changed fill:#fff8c5,stroke:#9a6700,color:#4d2d00
+  classDef via fill:#ddf4ff,stroke:#0969da,color:#0a3069
+```
 
-### 수집된 사실
+- 루트(.) → `react-dom@19.3.1` → `scheduler@0.28.0`
+- 루트(.) → `react-server-dom-webpack@19.3.1` → `react-dom@19.3.1` → `scheduler@0.28.0`
 
-**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 실패
+### 판정 근거
 
-- **참조 지점 2개**
-  - `src/app.ts:1` `react`
-  - `src/rsc.ts:3` `react`
-- 대상 버전 배포 후 360일
-- **이후 버전**: `19.2.2`, `19.2.3`, `19.2.4`, `19.2.5`, `19.2.6`, `19.2.7`, `19.2.8`, `19.2.9`, `19.3.0`, `19.3.1`
-- **범위 안 릴리즈 노트**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- diff 발췌 1,039자 수집, 생략 0개 파일
-
-### LLM 해석
-
-LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.
-
-</details>
-
-<details><summary><b>react-dom</b> 19.2.0 → 19.2.1: ⚪ 판정 없음, LLM과 결정론적 규칙 모두 판정하지 못함</summary>
-
-### 변경 상세 (19.2.0 → 19.2.1)
-
-- 배포본에 CHANGELOG가 없습니다.
-- **범위 안 릴리즈 노트**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- **바뀐 코드 파일**
-  - `cjs/react-dom-server.browser.production.js` (수정, 6줄)
-  - `cjs/react-dom-server.bun.production.js` (수정, 6줄)
-  - `cjs/react-dom-server.edge.production.js` (수정, 6줄)
-  - `cjs/react-dom-server.node.production.js` (수정, 6줄)
-  - `cjs/react-dom-server-legacy.browser.production.js` (수정, 2줄)
-  - `cjs/react-dom-server-legacy.node.production.js` (수정, 2줄)
-  - `cjs/react-dom.development.js` (수정, 2줄)
-  - `cjs/react-dom.production.js` (수정, 2줄)
-  - `cjs/react-dom.react-server.development.js` (수정, 2줄)
-  - `cjs/react-dom.react-server.production.js` (수정, 2줄)
-- 그 밖에 바뀐 파일: 번들 10
-- **package.json 변화**
-  - `peerDependencies.react`: `"^19.2.0"` → `"^19.2.1"`
-
-| 축 | 판정 근거 | 수집한 범위 |
-|---|---|---|
-| 📦 변경 내용 | 설치 스크립트 추가나 변경 없음 (나머지는 LLM 해석 참고) | 파일 21개 변경 (추가 0, 삭제 0), 코드 10, 번들 10, 타입 선언이 없어 API 비교 안 함, package.json 1건, diff 발췌 5,094자 수집 (파일 10개) |
-| 🛡️ 알려진 이슈 | 없음 | OSV ID 0개 (상세 0개 조회), 해소 0, 이슈 실패, 범위 안 릴리즈 노트 1개, deprecated 아님 |
-| 🎯 우리 코드 | 없음 | 참조 지점 0개 (파일 0개), 바뀐 선언을 쓰는 지점 0개 |
-
-### 규칙으로 찾은 확인 항목
-
-결정론적 규칙에서 확인할 항목을 찾지 못했습니다.
+- repository 변경: `git+https://github.com/facebook/react.git` → `git+https://github.com/react/react.git`
 
 ### 수집된 사실
 
-**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 수집됨, 취약점 수집됨, registry 수집됨, release 수집됨, 이슈 실패
+**근거 수집**: 배포물 수집됨, 파일 diff 수집됨, API 수집됨, 사용처 꺼짐, 취약점 수집됨, registry 수집됨, release 일부만, 이슈 수집됨
 
-- 우리 코드에서 이 패키지를 참조하는 곳을 찾지 못했습니다.
-- 대상 버전 배포 후 360일
-- **이후 버전**: `19.2.2`, `19.2.3`, `19.2.4`, `19.2.5`, `19.2.6`, `19.2.7`, `19.2.8`, `19.2.9`, `19.3.0`, `19.3.1`
-- **범위 안 릴리즈 노트**: [v19.2.1](https://github.com/react/react/releases/tag/v19.2.1)
-- diff 발췌 5,094자 수집, 생략 0개 파일
+- **이 버전에 의존하는 패키지**: `react-dom@19.3.1`
+- 대상 버전 배포 후 80일
+- diff 발췌 0자 수집, 생략 0개 파일
 
 ### LLM 해석
 
@@ -270,4 +400,4 @@ LLM이 설정되지 않아 결정론적 근거로만 판정했습니다.
 
 </details>
 
-<sub>bumplens, pnpm-lock.yaml, ef5ede3..48fc108, 분석 2026-11-29 05:45 UTC</sub>
+<sub>bumplens, pnpm-lock.yaml, e786bb3..15910a8, 분석 2026-11-29 06:02 UTC</sub>
