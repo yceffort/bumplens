@@ -1072,17 +1072,18 @@ function takenFrom(
   specifier: string,
   name: string,
 ): {members: string[]; open: boolean} | null {
-  const taken = new Set(
-    Object.entries(e.usage.usedMembers ?? {}).flatMap(([spec, names]) =>
-      realSpecifier(spec, e.bump.importNames, e.bump.name) === specifier &&
-      // An import named `toString` must not find what every object has.
-      Object.hasOwn(names, name)
-        ? (names[name] as string[])
-        : [],
-    ),
+  // An import named `toString` must not find what every object has.
+  const own = (names: Record<string, string[]>, key: string) =>
+    Object.hasOwn(names, key) ? (names[key] as string[]) : []
+  const used = Object.entries(e.usage.usedMembers ?? {}).filter(
+    ([spec]) =>
+      realSpecifier(spec, e.bump.importNames, e.bump.name) === specifier,
   )
+  const taken = new Set(used.flatMap(([, names]) => own(names, name)))
   if (taken.size === 0) return null
-  const open = taken.delete('*')
+  // Used whole itself, or the package held whole somewhere (a namespace, a re-export).
+  const whole = used.some(([, names]) => own(names, '*').length > 0)
+  const open = taken.delete('*') || whole
   return {members: [...taken].sort(), open}
 }
 

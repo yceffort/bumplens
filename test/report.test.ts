@@ -832,6 +832,9 @@ describe('package details', () => {
     expect(renderMarkdown(report([p]))).toContain(
       '외 1건. 그중 우리 코드가 쓰는 멤버: `string`. 쓰는 곳',
     )
+    // Nor when the package is also used through a namespace or a re-export.
+    e.usage = {...usage([]), usedMembers: {p: {'*': ['*'], z: ['object']}}}
+    expect(renderMarkdown(report([p]))).not.toContain('우리 코드가')
     // A name every object has is no member our code takes unless the scan saw it taken.
     e.usage = {...usage([]), usedMembers: {p: {other: ['x']}}}
     expect(renderMarkdown(report([p]))).not.toContain('우리 코드가')

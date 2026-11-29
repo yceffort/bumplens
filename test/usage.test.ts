@@ -243,6 +243,36 @@ describe('scanUsage', () => {
     expect(usage.usedNames).toEqual(['other', 'plain', 'toString', 'z'])
   })
 
+  it('counts any member as taken where the package is also used whole', async () => {
+    const taken = async (files: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), 'bumplens-usage-open-'))
+      for (const [path, content] of Object.entries(files))
+        writeFileSync(join(dir, path), content)
+      await runOk('git', ['init', '-q'], {cwd: dir})
+      await runOk('git', ['add', '.'], {cwd: dir})
+      const usage = await scanUsage({
+        cwd: dir,
+        importNames: ['pkg'],
+        importers: ['.'],
+        allImporters: ['.'],
+      })
+      return usage.usedMembers
+    }
+    const named = "import {z} from 'pkg'\nz.object({})\n"
+    expect(await taken({'a.ts': named})).toEqual({pkg: {z: ['object']}})
+    // Through a namespace, a default import or a re-export, `z.string` can be taken unseen.
+    for (const other of [
+      "import * as p from 'pkg'\np.z.string()\n",
+      "import p from 'pkg'\np.z.string()\n",
+      "const p = require('pkg')\np.z.string()\n",
+      "export {z} from 'pkg'\n",
+      "export * from 'pkg'\n",
+    ])
+      expect(await taken({'a.ts': named, 'b.ts': other})).toEqual({
+        pkg: {'*': ['*'], z: ['object']},
+      })
+  })
+
   it('is disabled outside a git repository', async () => {
     const plain = mkdtempSync(join(tmpdir(), 'bumplens-plain-'))
     const usage = await scanUsage({

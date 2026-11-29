@@ -141,7 +141,8 @@ function namespaceMembers(
 ): Map<string, string> | null {
   const files = (target.declarations ?? []).filter(ts.isSourceFile)
   // What `export * from 'another-package'` exports cannot be read: a member missing from the list
-  // is then not known to be gone, and the text of the module is all there is to compare.
+  // is then not known to be gone. Its members cannot show a wildcard turned type-only either. In
+  // both cases the text of the module is all there is to compare.
   const seen = new Set<ts.SourceFile>()
   const unreadable = (file: ts.SourceFile): boolean => {
     if (seen.has(file)) return false
@@ -153,6 +154,8 @@ function namespaceMembers(
         !statement.moduleSpecifier
       )
         return false
+      // `export type * from` takes the values of a module away with every declaration as it was.
+      if (statement.isTypeOnly) return true
       const next = checker.getSymbolAtLocation(
         statement.moduleSpecifier,
       )?.valueDeclaration

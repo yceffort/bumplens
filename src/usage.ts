@@ -26,6 +26,8 @@ export interface UsageSite {
   /**
    * Members taken from a named import, by the imported name: `{z: ['object']}` for `z.object()`,
    * with `*` when the import is also used whole (called, passed on), so any member may be taken.
+   * Under the name `*` when the site holds the package whole (a namespace, a default import, a
+   * re-export): any member of any export may then be taken through it.
    */
   namedMembers?: Record<string, string[]>
 }
@@ -802,13 +804,9 @@ function scanFile(
 
   const lines = text.split('\n')
   return sites.map((pending) => {
-    const {
-      owners: _owners,
-      bindings: _bindings,
-      names: _names,
-      taken,
-      ...site
-    } = pending
+    const {owners, bindings: _bindings, names: _names, taken, ...site} = pending
+    // Held whole, the package gives up its exports where the scan does not follow: `p.z.string()`.
+    const whole = owners.length > 0 || site.kind === 'export-from'
     const picked = new Set<number>()
     for (const index of usedLines.get(pending) ?? []) {
       for (
@@ -828,11 +826,15 @@ function scanFile(
       imported: [...new Set(site.imported)],
       members: [...new Set(site.members)].sort(),
       calls: (site.calls ?? []).sort((a, b) => a.line - b.line),
-      ...(taken.size > 0
+      ...(taken.size > 0 || whole
         ? {
-            namedMembers: Object.fromEntries(
-              [...taken].map(([name, members]) => [name, [...members].sort()]),
-            ),
+            namedMembers: Object.fromEntries([
+              ...[...taken].map(([name, members]) => [
+                name,
+                [...members].sort(),
+              ]),
+              ...(whole ? [['*', ['*']]] : []),
+            ]),
           }
         : {}),
       snippet:

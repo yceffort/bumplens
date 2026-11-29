@@ -201,6 +201,26 @@ describe('diffApi', async () => {
     ])
   })
 
+  it('keeps the text of a namespace whose wildcard became type-only, which its members cannot show', async () => {
+    const [d] = await diffApi({
+      name: 'edge12',
+      dirA: fixture('edge12-v1'),
+      dirB: fixture('edge12-v2'),
+      specifiers: [],
+    })
+    // `export type * from './defs.js'`: `ns.run` is declared as before and gone as a value.
+    expect(d!.changes).toEqual([
+      {
+        name: 'ns',
+        kind: 'changed',
+        before:
+          "export * from './defs.js';\nexport declare const extra: string;\n",
+        after:
+          "export type * from './defs.js';\nexport declare const extra: number;\n",
+      },
+    ])
+  })
+
   it('does not call an export removed when it moved to an unresolved re-export', async () => {
     const [edge] = await diffApi({
       name: 'edge',
