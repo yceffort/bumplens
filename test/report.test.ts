@@ -703,6 +703,82 @@ describe('package details', () => {
     expect(en).not.toMatch(/\(both\)|bundled/)
   })
 
+  it('shows a used export under the condition our files read it by, when they all tell the same one', () => {
+    const p = pkg('p', 'review', {
+      reasons: [
+        {code: 'export-changed', name: 'Client'},
+        {code: 'export-changed', name: 'legacy'},
+      ],
+    })
+    const e = p.evidence
+    e.usage = {
+      ...e.usage,
+      total: 2,
+      sites: [
+        site('src/a.ts', 1, ['Client', 'legacy']),
+        site('src/b.ts', 1, ['Client']),
+      ],
+      usedBySpecifier: {p: ['Client', 'legacy']},
+      condition: 'import',
+    }
+    e.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'import',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'Client',
+            kind: 'changed',
+            before: 'class Client<T>',
+            after: 'class Client<T, P>',
+          },
+        ],
+      },
+      {
+        specifier: 'p',
+        condition: 'require',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'Client',
+            kind: 'changed',
+            before: 'type Client<T> = Internal<T>',
+            after: 'type Client<T, P> = Internal<T, P>',
+          },
+          // Changed under require alone: the floor names it, so it is not left unexplained.
+          {name: 'legacy', kind: 'changed', before: 'a', after: 'b'},
+        ],
+      },
+    ]
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      [
+        '- 쓰는 export 2개의 타입 선언이 바뀌었습니다. 타입 검사를 실행하고, 바뀐 부분을 쓰는 코드의 동작을 확인하세요.',
+        '  - `Client` 선언이 바뀌었습니다 (import): `class Client<T>` → `class Client<T, P>`. 쓰는 곳: `src/a.ts:1`, `src/b.ts:1`.',
+        '  - `legacy` 선언이 바뀌었습니다 (require): `a` → `b`. 쓰는 곳: `src/a.ts:1`.',
+        '- 파일 확장자와 `package.json`의 `type`으로 보면 우리 파일은 모두 이 패키지를 import 조건으로 읽습니다. 같은 export의 require 조건 변경 1건은 "수집된 사실"에만 적었습니다.',
+        '',
+      ].join('\n'),
+    )
+    // One node for the export in the relation as well, with no condition to tell apart.
+    expect(md).toContain('- `src/b.ts`: `Client` 변경\n')
+    expect(md).not.toContain('Client [')
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      '- By their extensions and the `type` in `package.json`, all our files read this package under the import condition. The 1 change of the same exports under require is listed only in the collected facts.',
+    )
+    // When the files do not tell, both are shown as before.
+    delete e.usage.condition
+    const both = renderMarkdown(report([p]))
+    expect(both).toContain(
+      '  - `Client` 선언이 바뀌었습니다 (require): `type Client<T> = Internal<T>` → `type Client<T, P> = Internal<T, P>`.',
+    )
+    expect(both).toContain('`Client [import]` 변경')
+    expect(both).not.toContain('조건으로 읽습니다')
+  })
+
   it('says once what to do about changed declarations, with each change under it', () => {
     const p = pkg('p', 'review', {
       reasons: [

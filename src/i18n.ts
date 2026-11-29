@@ -178,6 +178,8 @@ export interface Messages {
   adviceVia: string
   /** Several changed declarations, listed under it: what to do is said once. */
   checkTypes: (count: number) => string
+  /** Changes under the condition our files do not read, of exports that changed under ours too. */
+  checkCondition: (ours: string, other: string, count: number) => string
   /** `changed`: the changed members our code takes, or an empty string; `taken`: all it takes. */
   takenMembers: (changed: string, taken: string) => string
   checkVia: (
@@ -483,6 +485,8 @@ const ko: Messages = {
   adviceVia: '그 타입을 쓰는 부분을 확인하세요.',
   checkTypes: (count) =>
     `쓰는 export ${count}개의 타입 선언이 바뀌었습니다. 타입 검사를 실행하고, 바뀐 부분을 쓰는 코드의 동작을 확인하세요.`,
+  checkCondition: (ours, other, count) =>
+    `파일 확장자와 \`package.json\`의 \`type\`으로 보면 우리 파일은 모두 이 패키지를 ${ours} 조건으로 읽습니다. 같은 export의 ${other} 조건 변경 ${count}건은 "수집된 사실"에만 적었습니다.`,
   takenMembers: (changed, taken) =>
     changed
       ? `그중 우리 코드가 쓰는 멤버: ${changed}.`
@@ -878,6 +882,8 @@ const en: Messages = {
   adviceVia: 'Check the parts that use those types.',
   checkTypes: (count) =>
     `The type declarations of ${count} exports our code uses changed. Run the type check, and check the behavior of the code that uses what changed.`,
+  checkCondition: (ours, other, count) =>
+    `By their extensions and the \`type\` in \`package.json\`, all our files read this package under the ${ours} condition. ${count === 1 ? `The 1 change of the same exports under ${other} is` : `The ${count} changes of the same exports under ${other} are`} listed only in the collected facts.`,
   takenMembers: (changed, taken) =>
     changed
       ? `Of those, our code takes ${changed}.`

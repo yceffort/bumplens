@@ -1,5 +1,5 @@
 import {lstatSync, readFileSync, realpathSync} from 'node:fs'
-import {isAbsolute, join, relative, sep} from 'node:path'
+import {dirname, isAbsolute, join, relative, sep} from 'node:path'
 
 import ts from 'typescript'
 
@@ -69,6 +69,11 @@ export interface Usage {
    * tell which changes of a namespace export are in what our code takes from it.
    */
   usedMembers?: Record<string, Record<string, string[]>>
+  /**
+   * The condition every site resolves the package under, when each file tells and they all tell
+   * the same one (`conditionOf`). Absent otherwise: a compiler or a bundler then decides.
+   */
+  condition?: 'import' | 'require'
   /**
    * Scripts of the importers' package.json that run a command the package installs: how a compiler
    * or a test runner is used, which no import shows. For the report and the LLM; no rule reads it.
@@ -852,13 +857,36 @@ function scanFile(
   })
 }
 
+/**
+ * The condition a site resolves the package under, where the file itself tells: `require()` is
+ * CommonJS wherever it is written, `.mjs` and `.mts` are ES modules and `.cjs` and `.cts` CommonJS,
+ * and any other file is an ES module in a package whose package.json says `"type": "module"`.
+ * Elsewhere a compiler or a bundler decides (a TypeScript `import` compiled to CommonJS reads the
+ * require condition), and nothing is said.
+ */
+function conditionOf(
+  file: string,
+  kind: UsageSite['kind'],
+  type: unknown,
+): Usage['condition'] {
+  if (kind === 'require') return 'require'
+  if (/\.m[jt]s$/.test(file)) return 'import'
+  // An `import()` in a CommonJS file is still an import.
+  if (/\.c[jt]s$/.test(file)) return kind === 'dynamic' ? undefined : 'require'
+  return type === 'module' ? 'import' : undefined
+}
+
 export async function scanUsage(opts: {
   cwd: string
   importNames: string[]
   importers: string[]
   allImporters: string[]
 }): Promise<Usage> {
-  const result = (status: EvidenceStatus, all: UsageSite[] = []): Usage => {
+  const result = (
+    status: EvidenceStatus,
+    all: UsageSite[] = [],
+    condition?: Usage['condition'],
+  ): Usage => {
     const used = new Set<string>()
     const bySpecifier = new Map<string, Set<string>>()
     for (const site of all) {
@@ -903,6 +931,7 @@ export async function scanUsage(opts: {
             ),
           }
         : {}),
+      ...(condition ? {condition} : {}),
     }
   }
   const listed = await run('git', ['ls-files', '-z'], {cwd: opts.cwd})
@@ -917,7 +946,34 @@ export async function scanUsage(opts: {
     )
   const all: UsageSite[] = []
   let failed = false
-  for (const file of listed.stdout.split('\0')) {
+  const files = listed.stdout.split('\0')
+  // The `type` of the nearest tracked package.json above a file, as Node reads it for the file.
+  const tracked = new Set(files)
+  const types = new Map<string, unknown>()
+  const typeFor = (file: string): unknown => {
+    for (let dir = dirname(file); ; dir = dirname(dir)) {
+      const manifest = dir === '.' ? 'package.json' : `${dir}/package.json`
+      if (tracked.has(manifest)) {
+        if (!types.has(manifest)) {
+          let type: unknown
+          try {
+            const path = join(opts.cwd, manifest)
+            if (lstatSync(path).isFile())
+              type = (
+                JSON.parse(readFileSync(path, 'utf8')) as {type?: unknown}
+              ).type
+          } catch {
+            // Unread, it tells nothing: the condition of its files is then not known.
+          }
+          types.set(manifest, type)
+        }
+        return types.get(manifest)
+      }
+      if (dir === '.') return undefined
+    }
+  }
+  const conditions = new Set<Usage['condition']>()
+  for (const file of files) {
     if (
       !SOURCE_EXTENSIONS.test(file) ||
       !inScope(file, opts.importers, opts.allImporters)
@@ -937,14 +993,28 @@ export async function scanUsage(opts: {
     }
     if (!opts.importNames.some((name) => text.includes(name))) continue
     try {
-      all.push(...scanFile(file, text, matches))
+      const sites = scanFile(file, text, matches)
+      all.push(...sites)
+      // A file can name the mode itself (`with {'resolution-mode': 'require'}`): what it reads is
+      // then what it names, not what its extension would tell.
+      const named = text.includes('resolution-mode')
+      for (const site of sites)
+        conditions.add(
+          named ? undefined : conditionOf(file, site.kind, typeFor(file)),
+        )
     } catch {
       // A file nested too deep to walk (minified code, say) leaves the scan incomplete, not crashed.
       failed = true
     }
   }
   all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-  return result(failed ? 'failed' : 'ok', all)
+  // A file that could not be scanned may read the package under the other condition.
+  const [condition] = conditions
+  return result(
+    failed ? 'failed' : 'ok',
+    all,
+    failed || conditions.size !== 1 ? undefined : condition,
+  )
 }
 
 const MAX_SCRIPTS = 10
