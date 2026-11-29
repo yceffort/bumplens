@@ -1,5 +1,5 @@
 import {lstatSync, readFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {isAbsolute, join, relative} from 'node:path'
 
 import ts from 'typescript'
 
@@ -836,14 +836,21 @@ export async function scanUsage(opts: {
 const MAX_SCRIPTS = 10
 const SCRIPT_TEXT = 200
 
-/** The commands a package installs: the keys of `bin`, or its own name without the scope for a path. */
+/**
+ * The commands a package installs: the keys of `bin`, or its own name without the scope for a path.
+ * Only names that are one command word: an empty one, or one with a space, would match any script.
+ */
 export function binNames(manifest: Record<string, unknown>): string[] {
   const {bin, name} = manifest
-  if (typeof bin === 'string')
-    return typeof name === 'string'
-      ? [name.slice(name.lastIndexOf('/') + 1)]
-      : []
-  return bin && typeof bin === 'object' ? Object.keys(bin) : []
+  const names =
+    typeof bin === 'string'
+      ? typeof name === 'string'
+        ? [name.slice(name.lastIndexOf('/') + 1)]
+        : []
+      : bin && typeof bin === 'object'
+        ? Object.keys(bin)
+        : []
+  return names.filter((n) => /^[\w.-]+$/.test(n))
 }
 
 /**
@@ -865,11 +872,18 @@ export function scanScripts(opts: {
     const file = importer === '.' ? 'package.json' : `${importer}/package.json`
     let scripts: unknown
     try {
-      scripts = (
-        JSON.parse(readFileSync(join(opts.cwd, file), 'utf8')) as {
-          scripts?: unknown
-        }
-      ).scripts
+      // The importer paths come from the lockfile, which the pull request writes: only a file
+      // inside the repository is read, and no link that could lead out of it.
+      const path = join(opts.cwd, file)
+      const inside = relative(opts.cwd, path)
+      if (
+        inside.startsWith('..') ||
+        isAbsolute(inside) ||
+        !lstatSync(path).isFile()
+      )
+        continue
+      scripts = (JSON.parse(readFileSync(path, 'utf8')) as {scripts?: unknown})
+        .scripts
     } catch {
       // No package.json to read here: there is nothing to find in it.
       continue

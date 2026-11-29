@@ -1,4 +1,4 @@
-import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 
@@ -739,6 +739,32 @@ describe('scripts that run a package as a command', () => {
     // A bin given as a path installs the command under the package's name, without its scope.
     expect(binNames({name: '@scope/tool', bin: './cli.js'})).toEqual(['tool'])
     expect(binNames({name: 'lib'})).toEqual([])
+    // A name that is no command word (empty, with a space or a slash) would match any script.
+    expect(
+      binNames({
+        name: 'odd',
+        bin: {'': './a.js', 'a b': './b.js', ok: './c.js'},
+      }),
+    ).toEqual(['ok'])
+  })
+
+  it('reads only a package.json that is a file inside the repository', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'bumplens-outside-'))
+    writeFileSync(
+      join(outside, 'package.json'),
+      JSON.stringify({scripts: {leak: 'tsc --secret'}}),
+    )
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-scripts-'))
+    mkdirSync(join(dir, 'linked'))
+    symlinkSync(join(outside, 'package.json'), join(dir, 'linked/package.json'))
+    // The importer paths come from the lockfile, which the pull request writes.
+    expect(
+      scanScripts({
+        cwd: dir,
+        importers: [`../${outside.split('/').pop()}`, outside, 'linked'],
+        bins: ['tsc'],
+      }),
+    ).toEqual([])
   })
 
   it('finds the scripts of the importers that run one of the commands', () => {
