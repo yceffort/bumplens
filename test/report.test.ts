@@ -2668,12 +2668,12 @@ describe('what changed', () => {
     expect(md).toContain(
       `- **${site}: trailers on HTTP/2**: ${site} sets a trailer, as lib/adapters/fetch.js expects.`,
     )
-    // In the table a pipe in a path would end the cell, and the summary box has no commit to link
-    // into: the location stays text there, and a code span in the box.
+    // In the table a pipe in a path would end the cell: the location stays text there. The summary
+    // box is no table, and links it like any other sentence.
     expect(renderMarkdown(beside(p))).toContain(
       '| src/my\\_plugins/a (1).ts:6 trailers |',
     )
-    expect(md).toContain('주요 변경: `src/my_plugins/a (1).ts:6` trailers.')
+    expect(md).toContain(`주요 변경: ${site} trailers.`)
     // Without a commit to link into (the CLI), a code span.
     expect(renderMarkdown(report([p]))).toContain(
       'Merge once `src/my_plugins/a (1).ts:6` is checked.',

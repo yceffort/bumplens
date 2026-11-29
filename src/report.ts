@@ -1715,10 +1715,18 @@ function changesSection(
 }
 
 /** One line per package for the table: the LLM headline, else what the changelog or files say. */
-function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
+function changeHeadline(
+  p: PackageReport,
+  m: Messages,
+  table: boolean,
+  codeUrl?: string,
+): string {
   // Whole: the prompt keeps it short, and a cut summary tells the reader nothing.
   if (p.llm && p.llm.changes.length > 0)
-    return prose(p.llm.headline, p.refs, {table})
+    return prose(p.llm.headline, p.refs, {
+      table,
+      ...(codeUrl ? {codeUrl} : {}),
+    })
   const first = p.evidence.changelog.entries[0]
   // Whole as well: an entry is at most 300 characters, and the comment budget bounds the table.
   if (first) return escapeText(first.text)
@@ -1994,6 +2002,7 @@ function summaryBox(
   m: Messages,
   leads: number,
   added?: Report['added'],
+  codeUrl?: string,
 ): string[] {
   const findings = added?.findings ?? []
   const lookupFailed = added?.osv === 'failed'
@@ -2057,7 +2066,7 @@ function summaryBox(
           laterDeprecation(found),
         )
       : ''
-    const change = changeHeadline(p, m, false)
+    const change = changeHeadline(p, m, false, codeUrl)
     lines.push(
       `> - ${code(p.bump.name)} ${versions(p.bump)}${scope}, ${m.verdict[p.verdict]}${lead ? `: ${leadText(lead, m, false)}` : ''}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}${collected === m.evidenceOk ? '' : ` ${m.headers[6]}: ${collected}.`}`,
     )
@@ -2336,7 +2345,14 @@ export function renderMarkdown(
   let box: string[] = []
   let leads = MAX_LEADS
   for (; leads >= 0; leads--) {
-    box = summaryBox(packages, report.listed.length, m, leads, report.added)
+    box = summaryBox(
+      packages,
+      report.listed.length,
+      m,
+      leads,
+      report.added,
+      opts.codeUrl,
+    )
     if (fixed + box.join('\n').length <= budget) break
   }
   // A single package is in the box with all its row says: a table of one row would repeat it.
