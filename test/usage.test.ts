@@ -871,6 +871,8 @@ describe('scripts that run a package as a command', () => {
       other: 'npx --no-install echo vitest',
       value: 'pnpm --filter vitest exec eslint .',
       root: 'pnpm -w echo tsc',
+      // After a command substitution the words belong to the command around it again.
+      after: 'echo $(node --version) tsc && echo `date` vitest',
       // A runner given the name of a script runs that script, which is read on its own.
       dispatch: 'npm run serve && pnpm serve',
       serve: 'vite serve',
@@ -884,6 +886,8 @@ describe('scripts that run a package as a command', () => {
       path: '"./node_modules/.bin/tsc" --noEmit',
       workspace: 'pnpm -w tsc --noEmit',
       run: 'yarn run vitest',
+      // For npm, -w names a workspace.
+      npm: 'npm -w web exec -- tsc --noEmit',
     }
     writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
     expect(
@@ -902,6 +906,27 @@ describe('scripts that run a package as a command', () => {
       'path',
       'workspace',
       'run',
+      'npm',
     ])
+    // With a script of the command's own name, a runner that runs scripts runs that script; one
+    // that runs commands still runs the command.
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          check: 'npm run tsc && pnpm -w tsc',
+          test: 'yarn run vitest',
+          tsc: 'pnpm exec tsc --noEmit',
+          vitest: 'env CI=1 vitest run',
+        },
+      }),
+    )
+    expect(
+      scanScripts({
+        cwd: dir,
+        importers: ['.'],
+        bins: ['tsc', 'vitest'],
+      }).scripts.map((s) => s.name),
+    ).toEqual(['tsc', 'vitest'])
   })
 })

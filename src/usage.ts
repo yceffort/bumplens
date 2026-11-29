@@ -872,9 +872,12 @@ const RUNNERS = new Set([
   'dotenv',
 ])
 
+/** Runners that take a word for a script of that name before a command of that name. */
+const DISPATCHERS = new Set(['run', 'pnpm', 'yarn', 'bun'])
+
 /**
  * Flags that take the next word as their value under every one of those runners, which is then no
- * command. Not `-w`: a value for npm, none for pnpm.
+ * command. `-w` is not among them: a workspace for npm, a switch for pnpm.
  */
 const VALUE_FLAGS = new Set([
   '--filter',
@@ -895,11 +898,19 @@ const VALUE_FLAGS = new Set([
  */
 function shellCommands(script: string): string[][] {
   const commands: string[][] = [[]]
+  // The command being read, and those around it when it is inside `$(…)`, `(…)` or backticks:
+  // after one of those closes, the words belong to the command around it again.
+  let current = commands[0] as string[]
+  const outer: string[][] = []
   let word: string | undefined
   let quote = ''
+  let ticked = false
   const end = () => {
-    if (word !== undefined) (commands.at(-1) as string[]).push(word)
+    if (word !== undefined) current.push(word)
     word = undefined
+  }
+  const start = () => {
+    commands.push((current = []))
   }
   for (let i = 0; i < script.length; i++) {
     const ch = script[i] as string
@@ -910,12 +921,19 @@ function shellCommands(script: string): string[][] {
       quote = ch
       word ??= ''
     } else if (ch === '\\') word = (word ?? '') + (script[++i] ?? '')
-    else if (/\s/.test(ch)) end()
-    else if (';&|()`'.includes(ch)) {
+    else if (ch === '\n' || ';&|'.includes(ch)) {
       end()
-      commands.push([])
+      start()
+    } else if (/\s/.test(ch)) end()
+    else if (ch === '(' || ch === ')' || ch === '`') {
+      end()
+      const opens: boolean = ch === '`' ? !ticked : ch === '('
+      if (ch === '`') ticked = opens
+      if (opens) {
+        outer.push(current)
+        start()
+      } else current = outer.pop() ?? current
     } else word = (word ?? '') + ch
-    if (ch === '\n' && !quote) commands.push([])
   }
   end()
   return commands
@@ -934,20 +952,23 @@ function runs(
   scripts: Set<string>,
 ): boolean {
   for (const words of shellCommands(script)) {
-    let runner = false
+    let runner = ''
+    let npm = false
     for (let i = 0; i < words.length; i++) {
       const word = words[i] as string
       if (word.startsWith('-')) {
-        if (VALUE_FLAGS.has(word)) i++
+        if (VALUE_FLAGS.has(word) || (word === '-w' && npm)) i++
         continue
       }
       const at = word.lastIndexOf('.bin/')
       if (bins.has(at === -1 ? word : word.slice(at + 5))) {
-        if (runner && scripts.has(word)) break
+        if (DISPATCHERS.has(runner) && scripts.has(word)) break
         return true
       }
-      if (RUNNERS.has(word)) runner = true
-      else if (!/^\w+=/.test(word)) break
+      if (RUNNERS.has(word)) {
+        runner = word
+        npm ||= word === 'npm' || word === 'npx'
+      } else if (!/^\w+=/.test(word)) break
     }
   }
   return false
