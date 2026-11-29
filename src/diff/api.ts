@@ -139,19 +139,48 @@ function namespaceMembers(
   target: ts.Symbol,
   root: string,
 ): Map<string, string> | null {
-  if (!(target.declarations ?? []).some(ts.isSourceFile)) return null
+  const files = (target.declarations ?? []).filter(ts.isSourceFile)
+  // What `export * from 'another-package'` exports cannot be read: a member missing from the list
+  // is then not known to be gone, and the text of the module is all there is to compare.
+  const seen = new Set<ts.SourceFile>()
+  const unreadable = (file: ts.SourceFile): boolean => {
+    if (seen.has(file)) return false
+    seen.add(file)
+    return file.statements.some((statement) => {
+      if (
+        !ts.isExportDeclaration(statement) ||
+        statement.exportClause ||
+        !statement.moduleSpecifier
+      )
+        return false
+      const next = checker.getSymbolAtLocation(
+        statement.moduleSpecifier,
+      )?.valueDeclaration
+      if (!next || !ts.isSourceFile(next)) return true
+      return within(next.fileName, root) ? unreadable(next) : true
+    })
+  }
+  if (files.length === 0 || files.some(unreadable)) return null
   const members = new Map<string, string>()
   for (const symbol of checker.getExportsOfModule(target)) {
-    const resolved =
-      symbol.flags & ts.SymbolFlags.Alias
-        ? checker.getAliasedSymbol(symbol)
-        : symbol
+    const alias = Boolean(symbol.flags & ts.SymbolFlags.Alias)
+    const resolved = alias ? checker.getAliasedSymbol(symbol) : symbol
     const decls = (resolved.declarations ?? []).filter((d) =>
       within(d.getSourceFile().fileName, root),
     )
+    // `export type {foo}` leaves the declaration as it was and takes the value away.
+    const typeOnly =
+      alias &&
+      (symbol.declarations ?? []).some(
+        (d) =>
+          ts.isExportSpecifier(d) &&
+          (d.isTypeOnly || d.parent.parent.isTypeOnly),
+      )
     members.set(
       symbol.name,
-      decls.length > 0 ? decls.map(print).join('\n') : UNRESOLVED,
+      decls.length > 0
+        ? `${typeOnly ? 'export type ' : ''}${decls.map(print).join('\n')}`
+        : UNRESOLVED,
     )
   }
   return members

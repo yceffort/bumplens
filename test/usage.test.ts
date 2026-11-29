@@ -205,6 +205,12 @@ describe('scanUsage', () => {
         "z['number']()",
         'alias.run()',
         'plain()',
+        // Taken apart, its members are taken; handed on whole, any of them may be.
+        'const {boolean, nested: {deep}} = z',
+        'register(alias)',
+        // A name every object has must not be read off the record that collects them.
+        "import {toString} from 'pkg'",
+        'toString.call(null, 12)',
         // A parameter of the same name is not the import.
         'function f(z: any) {',
         '  z.shadowed()',
@@ -225,11 +231,16 @@ describe('scanUsage', () => {
     })
     // `z` may be a namespace: what our code takes from it says which of its changes concern us.
     expect(usage.usedMembers).toEqual({
-      pkg: {other: ['run'], z: ['infer', 'number', 'object', 'string']},
+      pkg: {
+        other: ['*', 'run'],
+        plain: ['*'],
+        toString: ['call'],
+        z: ['boolean', 'infer', 'nested', 'number', 'object', 'string'],
+      },
       'pkg/sub': {z: ['fromRequire']},
     })
     // They are no exports of the package: the names the floor reads stay as they were.
-    expect(usage.usedNames).toEqual(['other', 'plain', 'z'])
+    expect(usage.usedNames).toEqual(['other', 'plain', 'toString', 'z'])
   })
 
   it('is disabled outside a git repository', async () => {

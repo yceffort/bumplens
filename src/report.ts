@@ -1064,20 +1064,26 @@ function alerts(p: PackageReport, m: Messages): string[] {
 
 /**
  * The members our code takes from the named import `name` of `specifier` (`z.object`), or null when
- * the scan saw none. Like `usedFor`, by the real specifier.
+ * the scan saw none; `open` when the import is also used whole, so that any member may be taken.
+ * Like `usedFor`, by the real specifier.
  */
 function takenFrom(
   e: PackageReport['evidence'],
   specifier: string,
   name: string,
-): string[] | null {
-  const taken = Object.entries(e.usage.usedMembers ?? {}).flatMap(
-    ([spec, names]) =>
-      realSpecifier(spec, e.bump.importNames, e.bump.name) === specifier
-        ? (names[name] ?? [])
+): {members: string[]; open: boolean} | null {
+  const taken = new Set(
+    Object.entries(e.usage.usedMembers ?? {}).flatMap(([spec, names]) =>
+      realSpecifier(spec, e.bump.importNames, e.bump.name) === specifier &&
+      // An import named `toString` must not find what every object has.
+      Object.hasOwn(names, name)
+        ? (names[name] as string[])
         : [],
+    ),
   )
-  return taken.length > 0 ? [...new Set(taken)].sort() : null
+  if (taken.size === 0) return null
+  const open = taken.delete('*')
+  return {members: [...taken].sort(), open}
 }
 
 function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
@@ -1142,22 +1148,21 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
           .map((n) => code(clip(n, MAX_NAME)))
           .join(', ') +
         (names.length > MAX_WHERE ? m.more(names.length - MAX_WHERE) : '')
+      const changed = (change.members ?? [])
+        .map((member) => member.name)
+        .filter((member) => taken?.members.includes(member))
       api.push({
         advice: m.adviceChanged,
         text: m.checkChanged(
           name,
           conditionsText(conditions),
-          declaration(change, m, taken ? new Set(taken) : undefined),
+          declaration(change, m, taken ? new Set(taken.members) : undefined),
           at,
-          taken
-            ? m.takenMembers(
-                list(
-                  (change.members ?? [])
-                    .map((member) => member.name)
-                    .filter((member) => taken.includes(member)),
-                ),
-                list(taken),
-              )
+          // That none of the changed members is taken can be said only when every use of the
+          // import was seen to take a member: passed on whole, any of them may be.
+          taken &&
+            (changed.length > 0 || (!taken.open && taken.members.length > 0))
+            ? m.takenMembers(list(changed), list(taken.members))
             : '',
         ),
       })

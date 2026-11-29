@@ -159,6 +159,13 @@ describe('diffApi', async () => {
             // A variable is printed as its declaration, as a top-level one is.
             after: 'INVALID: unique symbol',
           },
+          // Exported as a type alone now: no longer there as a value, though declared the same.
+          {
+            name: 'helper',
+            kind: 'changed',
+            before: 'export declare function helper(): void;',
+            after: 'export type export declare function helper(): void;',
+          },
           {
             name: 'string',
             kind: 'changed',
@@ -171,6 +178,25 @@ describe('diffApi', async () => {
             after: 'export declare function withParser(): void;',
           },
         ],
+      },
+    ])
+  })
+
+  it('does not call the exports of a namespace removed when it re-exports a module it cannot resolve', async () => {
+    const [d] = await diffApi({
+      name: 'edge11',
+      dirA: fixture('edge11-v1'),
+      dirB: fixture('edge11-v2'),
+      specifiers: [],
+    })
+    // `export * from 'external-package'`: what it exports cannot be read, so `local` is not known
+    // to be gone. The text of the module is all there is to compare.
+    expect(d!.changes).toEqual([
+      {
+        name: 'ns',
+        kind: 'changed',
+        before: "export * from './local.js';\n",
+        after: "export * from 'external-package';\n",
       },
     ])
   })

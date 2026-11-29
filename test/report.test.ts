@@ -825,6 +825,17 @@ describe('package details', () => {
     expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
       'and 1 more. Of those, our code takes `string`. Used at `src/schema.ts:1`.',
     )
+    // Handed on whole (`fn(z)`), any member may be taken: only what is seen taken is said.
+    e.usage = usage(['*', 'object'])
+    expect(renderMarkdown(report([p]))).not.toContain('우리 코드가')
+    e.usage = usage(['*', 'string'])
+    expect(renderMarkdown(report([p]))).toContain(
+      '외 1건. 그중 우리 코드가 쓰는 멤버: `string`. 쓰는 곳',
+    )
+    // A name every object has is no member our code takes unless the scan saw it taken.
+    e.usage = {...usage([]), usedMembers: {p: {other: ['x']}}}
+    expect(renderMarkdown(report([p]))).not.toContain('우리 코드가')
+    e.usage = usage(['object', 'string'])
     // What a class instance is used for does not go through the import: nothing is said of it.
     const [diff] = e.api.diffs
     delete diff!.changes[0]!.namespace

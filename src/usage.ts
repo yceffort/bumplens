@@ -23,7 +23,10 @@ export interface UsageSite {
   calls?: UsageCall[]
   /** Calls past `MAX_CALLS`, seen but not kept: the list is not all the site does. */
   callsOmitted?: number
-  /** Members taken from a named import, by the imported name: `{z: ['object']}` for `z.object()`. */
+  /**
+   * Members taken from a named import, by the imported name: `{z: ['object']}` for `z.object()`,
+   * with `*` when the import is also used whole (called, passed on), so any member may be taken.
+   */
   namedMembers?: Record<string, string[]>
 }
 
@@ -59,8 +62,9 @@ export interface Usage {
   usedBySpecifier: Record<string, string[]>
   /**
    * Members our code takes from a named import, per specifier and imported name, across all sites:
-   * `z.object` of `import {z} from 'zod'`. They are no exports of the package and never count as
-   * used names; they tell which changes of a namespace export are in what our code takes from it.
+   * `z.object` of `import {z} from 'zod'`, with `*` when the import is also used whole and any
+   * member may be taken. They are no exports of the package and never count as used names; they
+   * tell which changes of a namespace export are in what our code takes from it.
    */
   usedMembers?: Record<string, Record<string, string[]>>
   /**
@@ -724,42 +728,70 @@ function scanFile(
     })
   }
   if (rooted) {
-    /** `z.object`, `z['object']` and the type `z.infer` take a member from the named import `z`. */
-    const take = (from: ts.Node, member: string) => {
-      const symbol = ts.isIdentifier(from) && checker.getSymbolAtLocation(from)
-      const name = symbol && named.get(symbol)
-      const site = symbol && binding.get(symbol)
-      if (!name || !site) return
+    /**
+     * What a reference to a named import takes from it: the member of `z.object`, `z['object']` and
+     * the type `z.infer`, the names of `const {object} = z`, and `*` for any other use (a call, an
+     * argument, a re-export), after which any member may be taken.
+     */
+    const take = (id: ts.Identifier, symbol: ts.Symbol, site: PendingSite) => {
+      const name = named.get(symbol)
+      if (name === undefined) return
       let members = site.taken.get(name)
       if (!members) site.taken.set(name, (members = new Set()))
-      members.add(member)
+      const parent = id.parent
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === id)
+        members.add(parent.name.text)
+      else if (
+        ts.isElementAccessExpression(parent) &&
+        parent.expression === id &&
+        ts.isStringLiteralLike(parent.argumentExpression)
+      )
+        members.add(parent.argumentExpression.text)
+      else if (ts.isQualifiedName(parent) && parent.left === id)
+        members.add(parent.right.text)
+      else if (
+        ts.isVariableDeclaration(parent) &&
+        parent.initializer === id &&
+        ts.isObjectBindingPattern(parent.name)
+      )
+        for (const element of parent.name.elements) {
+          const key = element.propertyName ?? element.name
+          members.add(
+            !element.dotDotDotToken &&
+              (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
+              ? key.text
+              : '*',
+          )
+        }
+      else members.add('*')
     }
     const collect = (node: ts.Node) => {
       if (ts.isIdentifier(node) && !declared.has(node)) {
-        // In `{create}` the identifier resolves to the property; the value is the import binding.
+        // In `{create}` the identifier resolves to the property, and in `export {create}` to the
+        // export; the value is the import binding.
         const symbol =
           ts.isShorthandPropertyAssignment(node.parent) &&
           node.parent.name === node
             ? checker.getShorthandAssignmentValueSymbol(node.parent)
-            : checker.getSymbolAtLocation(node)
+            : ts.isExportSpecifier(node.parent)
+              ? checker.getExportSpecifierLocalTargetSymbol(node.parent)
+              : checker.getSymbolAtLocation(node)
         const site = symbol && binding.get(symbol)
-        if (site) {
+        if (symbol && site) {
           let set = usedLines.get(site)
           if (!set) usedLines.set(site, (set = new Set()))
           set.add(lineOf(node) - 1)
+          take(node, symbol, site)
         }
       }
       if (ts.isPropertyAccessExpression(node)) {
         siteOf(node.expression)?.members.push(node.name.text)
-        take(node.expression, node.name.text)
       } else if (
         ts.isElementAccessExpression(node) &&
         ts.isStringLiteralLike(node.argumentExpression)
       ) {
         siteOf(node.expression)?.members.push(node.argumentExpression.text)
-        take(node.expression, node.argumentExpression.text)
-      } else if (ts.isQualifiedName(node)) take(node.left, node.right.text)
-      else if (ts.isCallExpression(node))
+      } else if (ts.isCallExpression(node))
         siteOf(node.expression)?.imported.push('default')
       if (ts.isCallExpression(node) || ts.isNewExpression(node))
         recordCall(node)
@@ -833,11 +865,15 @@ export async function scanUsage(opts: {
         names.add(name)
       }
     }
-    const members: Record<string, Record<string, string[]>> = {}
+    // Maps, not records: an import named `toString` must not find what every object has.
+    const members = new Map<string, Map<string, Set<string>>>()
     for (const site of all)
       for (const [name, taken] of Object.entries(site.namedMembers ?? {})) {
-        const names = (members[site.specifier] ??= {})
-        names[name] = [...new Set([...(names[name] ?? []), ...taken])].sort()
+        let names = members.get(site.specifier)
+        if (!names) members.set(site.specifier, (names = new Map()))
+        let all = names.get(name)
+        if (!all) names.set(name, (all = new Set()))
+        for (const member of taken) all.add(member)
       }
     return {
       status,
@@ -848,7 +884,18 @@ export async function scanUsage(opts: {
       usedBySpecifier: Object.fromEntries(
         [...bySpecifier].map(([spec, names]) => [spec, [...names].sort()]),
       ),
-      ...(Object.keys(members).length > 0 ? {usedMembers: members} : {}),
+      ...(members.size > 0
+        ? {
+            usedMembers: Object.fromEntries(
+              [...members].map(([spec, names]) => [
+                spec,
+                Object.fromEntries(
+                  [...names].map(([name, taken]) => [name, [...taken].sort()]),
+                ),
+              ]),
+            ),
+          }
+        : {}),
     }
   }
   const listed = await run('git', ['ls-files', '-z'], {cwd: opts.cwd})
