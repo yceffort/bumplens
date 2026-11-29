@@ -170,7 +170,16 @@ export interface Messages {
     conditions: string,
     detail: string,
     where: string,
+    /** Which of the changed members our code takes, for a namespace export; or an empty string. */
+    note: string,
   ) => string
+  /** What to do about one changed declaration, and about one changed through the types it references. */
+  adviceChanged: string
+  adviceVia: string
+  /** Several changed declarations, listed under it: what to do is said once. */
+  checkTypes: (count: number) => string
+  /** `changed`: the changed members our code takes, or an empty string; `taken`: all it takes. */
+  takenMembers: (changed: string, taken: string) => string
   checkVia: (
     name: string,
     conditions: string,
@@ -468,10 +477,18 @@ const ko: Messages = {
   memberKind: {added: '추가', removed: '제거', changed: '변경'},
   checkRemoved: (name, conditions, before, where) =>
     `${name}이(가) 제거됐습니다${paren(conditions)}${before ? `. 이전 선언: ${before}` : ''}. 쓰는 곳: ${where}. 이 코드를 고쳐야 올릴 수 있습니다.`,
-  checkChanged: (name, conditions, detail, where) =>
-    `${name} 선언이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 타입 검사와 이 경로의 동작을 확인하세요.`,
+  checkChanged: (name, conditions, detail, where, note) =>
+    `${name} 선언이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}.${note ? ` ${note}` : ''} 쓰는 곳: ${where}.`,
+  adviceChanged: '타입 검사와 이 경로의 동작을 확인하세요.',
+  adviceVia: '그 타입을 쓰는 부분을 확인하세요.',
+  checkTypes: (count) =>
+    `쓰는 export ${count}개의 타입 선언이 바뀌었습니다. 타입 검사를 실행하고, 바뀐 부분을 쓰는 코드의 동작을 확인하세요.`,
+  takenMembers: (changed, taken) =>
+    changed
+      ? `그중 우리 코드가 쓰는 멤버: ${changed}.`
+      : `바뀐 멤버 중 우리 코드가 직접 쓰는 것은 없습니다 (쓰는 멤버: ${taken}; 그 멤버가 돌려주는 타입은 비교하지 않음).`,
   checkVia: (name, conditions, via, where, detail) =>
-    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}. 그 타입을 쓰는 부분을 확인하세요.`,
+    `${name} 선언은 같고 참조하는 타입(${via})이 바뀌었습니다${paren(conditions)}${detail ? `: ${detail}` : ''}. 쓰는 곳: ${where}.`,
   checkEntry: (specifier, condition, where) =>
     `${specifier}${condition ? `(${condition})` : ''} 타입 entry가 사라졌습니다. 쓰는 곳: ${where}. 빌드와 타입 검사를 확인하세요.`,
   checkIntroduced: (vuln) =>
@@ -855,10 +872,18 @@ const en: Messages = {
   memberKind: {added: 'added', removed: 'removed', changed: 'changed'},
   checkRemoved: (name, conditions, before, where) =>
     `${name} was removed${paren(conditions)}${before ? `. It was declared as ${before}` : ''}. Used at ${where}. That code must change before this upgrade.`,
-  checkChanged: (name, conditions, detail, where) =>
-    `The declaration of ${name} changed${paren(conditions)}${detail ? `: ${detail}` : ''}. Used at ${where}. Check type checking and the behavior of that path.`,
+  checkChanged: (name, conditions, detail, where, note) =>
+    `The declaration of ${name} changed${paren(conditions)}${detail ? `: ${detail}` : ''}.${note ? ` ${note}` : ''} Used at ${where}.`,
+  adviceChanged: 'Check type checking and the behavior of that path.',
+  adviceVia: 'Check the parts that use those types.',
+  checkTypes: (count) =>
+    `The type declarations of ${count} exports our code uses changed. Run the type check, and check the behavior of the code that uses what changed.`,
+  takenMembers: (changed, taken) =>
+    changed
+      ? `Of those, our code takes ${changed}.`
+      : `Our code takes none of the changed members directly (it takes ${taken}; the types they return are not compared).`,
   checkVia: (name, conditions, via, where, detail) =>
-    `${name} is declared the same, but types it references (${via}) changed${paren(conditions)}${detail ? `: ${detail}` : ''}. Used at ${where}. Check the parts that use those types.`,
+    `${name} is declared the same, but types it references (${via}) changed${paren(conditions)}${detail ? `: ${detail}` : ''}. Used at ${where}.`,
   checkEntry: (specifier, condition, where) =>
     `The type entry for ${specifier}${paren(condition)} is gone. Used at ${where}. Check the build and type checking.`,
   checkIntroduced: (vuln) =>

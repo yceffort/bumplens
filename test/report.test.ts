@@ -703,6 +703,134 @@ describe('package details', () => {
     expect(en).not.toMatch(/\(both\)|bundled/)
   })
 
+  it('says once what to do about changed declarations, with each change under it', () => {
+    const p = pkg('p', 'review', {
+      reasons: [
+        {code: 'export-removed', name: 'old'},
+        {code: 'export-changed', name: 'Client'},
+        {code: 'export-changed', name: 'make'},
+      ],
+    })
+    const e = p.evidence
+    e.usage = {
+      ...e.usage,
+      total: 1,
+      sites: [site('src/a.ts', 1, ['Client', 'old', 'make'])],
+      usedBySpecifier: {p: ['Client', 'old', 'make']},
+    }
+    const changes: (typeof e.api.diffs)[number]['changes'] = [
+      {name: 'old', kind: 'removed', before: 'function old(): void'},
+      {
+        name: 'Client',
+        kind: 'changed',
+        before: 'class Client',
+        after: 'class Client',
+        members: [{name: 'stop', kind: 'added', after: 'stop(): void;'}],
+      },
+      {name: 'make', kind: 'changed', via: ['Config']},
+    ]
+    e.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'bundled',
+        unresolved: [],
+        changes,
+      },
+    ]
+    // A removal is its own item: its code has to change. The rest end in the same thing to do.
+    expect(renderMarkdown(report([p]))).toContain(
+      [
+        '- `old`이(가) 제거됐습니다. 이전 선언: `function old(): void`. 쓰는 곳: `src/a.ts:1`. 이 코드를 고쳐야 올릴 수 있습니다.',
+        '- 쓰는 export 2개의 타입 선언이 바뀌었습니다. 타입 검사를 실행하고, 바뀐 부분을 쓰는 코드의 동작을 확인하세요.',
+        '  - `Client` 선언이 바뀌었습니다: `stop` 추가 (`stop(): void;`). 쓰는 곳: `src/a.ts:1`.',
+        '  - `make` 선언은 같고 참조하는 타입(Config)이 바뀌었습니다. 쓰는 곳: `src/a.ts:1`.',
+        '',
+      ].join('\n'),
+    )
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      [
+        '- The type declarations of 2 exports our code uses changed. Run the type check, and check the behavior of the code that uses what changed.',
+        '  - The declaration of `Client` changed: `stop` added (`stop(): void;`). Used at `src/a.ts:1`.',
+        '  - `make` is declared the same, but types it references (Config) changed. Used at `src/a.ts:1`.',
+        '',
+      ].join('\n'),
+    )
+    // One change keeps what to do in its own sentence.
+    e.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'bundled',
+        unresolved: [],
+        changes: changes.slice(1, 2),
+      },
+    ]
+    expect(renderMarkdown(report([p]))).toContain(
+      '- `Client` 선언이 바뀌었습니다: `stop` 추가 (`stop(): void;`). 쓰는 곳: `src/a.ts:1`. 타입 검사와 이 경로의 동작을 확인하세요.\n',
+    )
+  })
+
+  it('says which changed members of a namespace export our code takes from it', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'z'}],
+    })
+    const e = p.evidence
+    const usage = (taken: string[]) => ({
+      ...e.usage,
+      total: 1,
+      sites: [site('src/schema.ts', 1, ['z'])],
+      usedBySpecifier: {p: ['z']},
+      usedMembers: {p: {z: taken}},
+    })
+    e.api.diffs = [
+      {
+        specifier: 'p',
+        condition: 'both',
+        status: 'bundled',
+        unresolved: [],
+        changes: [
+          {
+            name: 'z',
+            kind: 'changed',
+            namespace: true,
+            members: [
+              {name: 'INVALID', kind: 'added', after: 'INVALID: unique symbol'},
+              {name: 'ZodIBAN', kind: 'added', after: 'interface ZodIBAN {}'},
+              {name: 'iban', kind: 'added', after: 'function iban(): ZodIBAN;'},
+              {
+                name: 'string',
+                kind: 'changed',
+                before: 'function string(): ZodString;',
+                after: 'function string(params?: object): ZodString;',
+              },
+            ],
+          },
+        ],
+      },
+    ]
+    // The member our code takes comes first, though three are shown and it is the fourth.
+    e.usage = usage(['object', 'string'])
+    expect(renderMarkdown(report([p]))).toContain(
+      '- `z` 선언이 바뀌었습니다: `string` 변경 (`function string(): ZodString;` → `function string(params?: object): ZodString;`), `INVALID` 추가 (`INVALID: unique symbol`), `ZodIBAN` 추가 (`interface ZodIBAN {}`), 외 1건. 그중 우리 코드가 쓰는 멤버: `string`. 쓰는 곳: `src/schema.ts:1`.',
+    )
+    e.usage = usage(['object'])
+    expect(renderMarkdown(report([p]))).toContain(
+      '`INVALID` 추가 (`INVALID: unique symbol`), `ZodIBAN` 추가 (`interface ZodIBAN {}`), `iban` 추가 (`function iban(): ZodIBAN;`), 외 1건. 바뀐 멤버 중 우리 코드가 직접 쓰는 것은 없습니다 (쓰는 멤버: `object`; 그 멤버가 돌려주는 타입은 비교하지 않음). 쓰는 곳: `src/schema.ts:1`.',
+    )
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      'and 1 more. Our code takes none of the changed members directly (it takes `object`; the types they return are not compared). Used at `src/schema.ts:1`.',
+    )
+    e.usage = usage(['object', 'string'])
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      'and 1 more. Of those, our code takes `string`. Used at `src/schema.ts:1`.',
+    )
+    // What a class instance is used for does not go through the import: nothing is said of it.
+    const [diff] = e.api.diffs
+    delete diff!.changes[0]!.namespace
+    expect(renderMarkdown(report([p]))).not.toContain('우리 코드가 쓰는 멤버')
+  })
+
   it('shows the declaration change of a used export with links to where it is used', () => {
     const p = pkg('p', 'review', {
       reasons: [

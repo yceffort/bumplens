@@ -194,6 +194,44 @@ describe('scanUsage', () => {
     expect(usage.specifiers).toEqual(['pkg', 'pkg/deep'])
   })
 
+  it('collects the members our code takes from a named import, apart from the names it uses', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-usage-members-'))
+    writeFileSync(
+      join(dir, 'schema.ts'),
+      [
+        "import {z, other as alias, plain} from 'pkg'",
+        'export const User = z.object({id: z.string()})',
+        'export type User = z.infer<typeof User>',
+        "z['number']()",
+        'alias.run()',
+        'plain()',
+        // A parameter of the same name is not the import.
+        'function f(z: any) {',
+        '  z.shadowed()',
+        '}',
+      ].join('\n'),
+    )
+    writeFileSync(
+      join(dir, 'req.cjs'),
+      "const {z} = require('pkg/sub')\nz.fromRequire()\n",
+    )
+    await runOk('git', ['init', '-q'], {cwd: dir})
+    await runOk('git', ['add', '.'], {cwd: dir})
+    const usage = await scanUsage({
+      cwd: dir,
+      importNames: ['pkg'],
+      importers: ['.'],
+      allImporters: ['.'],
+    })
+    // `z` may be a namespace: what our code takes from it says which of its changes concern us.
+    expect(usage.usedMembers).toEqual({
+      pkg: {other: ['run'], z: ['infer', 'number', 'object', 'string']},
+      'pkg/sub': {z: ['fromRequire']},
+    })
+    // They are no exports of the package: the names the floor reads stay as they were.
+    expect(usage.usedNames).toEqual(['other', 'plain', 'z'])
+  })
+
   it('is disabled outside a git repository', async () => {
     const plain = mkdtempSync(join(tmpdir(), 'bumplens-plain-'))
     const usage = await scanUsage({
