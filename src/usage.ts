@@ -995,8 +995,13 @@ export async function scanUsage(opts: {
     try {
       const sites = scanFile(file, text, matches)
       all.push(...sites)
+      // A file can name the mode itself (`with {'resolution-mode': 'require'}`): what it reads is
+      // then what it names, not what its extension would tell.
+      const named = text.includes('resolution-mode')
       for (const site of sites)
-        conditions.add(conditionOf(file, site.kind, typeFor(file)))
+        conditions.add(
+          named ? undefined : conditionOf(file, site.kind, typeFor(file)),
+        )
     } catch {
       // A file nested too deep to walk (minified code, say) leaves the scan incomplete, not crashed.
       failed = true

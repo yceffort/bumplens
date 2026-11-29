@@ -324,6 +324,13 @@ describe('scanUsage', () => {
         'c.js': "const {b} = require('pkg')\n",
       }),
     ).toBe('require')
+    // A file that names a resolution mode itself reads what it names: nothing is inferred for it.
+    expect(
+      await condition({
+        'a.mts':
+          "import type {a} from 'pkg' with {'resolution-mode': 'require'}\n",
+      }),
+    ).toBe(undefined)
     // Files that read it under different conditions: neither is said.
     expect(
       await condition({
