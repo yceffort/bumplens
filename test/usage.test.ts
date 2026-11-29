@@ -894,6 +894,9 @@ describe('scripts that run a package as a command', () => {
       // A path in an assignment is a value, and a comment runs nothing.
       assigned: 'COMPILER=./node_modules/.bin/tsc echo done',
       comment: '# tsc --noEmit && vitest run',
+      trailing: 'echo done # skip; vitest run',
+      // npm and pnpm run only scripts with `run`, never a command of that name.
+      missing: 'npm run --if-present vitest && pnpm run tsc',
       // After a command substitution the words belong to the command around it again.
       after: 'echo $(node --version) tsc && echo `date` vitest',
       // A runner given the name of a script runs that script, which is read on its own.
@@ -909,6 +912,8 @@ describe('scripts that run a package as a command', () => {
       path: '"./node_modules/.bin/tsc" --noEmit',
       workspace: 'pnpm -w tsc --noEmit',
       run: 'yarn run vitest',
+      // The shell's own words before a command.
+      branch: 'if [ -n "$CI" ]; then vitest run; else vitest; fi',
     }
     writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
     expect(
@@ -927,6 +932,7 @@ describe('scripts that run a package as a command', () => {
       'path',
       'workspace',
       'run',
+      'branch',
     ])
     // For npm, -w names a workspace; the package manager named last reads the flag.
     writeFileSync(
@@ -936,6 +942,7 @@ describe('scripts that run a package as a command', () => {
           npm: 'npm -w web exec -- tsc --noEmit',
           nested: 'npx pnpm -w tsc --noEmit',
           value: 'npm -w tsc run build',
+          not: '! tsc --noEmit',
         },
       }),
     )
@@ -943,7 +950,7 @@ describe('scripts that run a package as a command', () => {
       scanScripts({cwd: dir, importers: ['.'], bins: ['tsc']}).scripts.map(
         (s) => s.name,
       ),
-    ).toEqual(['npm', 'nested'])
+    ).toEqual(['npm', 'nested', 'not'])
     // With a script of the command's own name, a runner that runs scripts runs that script; one
     // that runs commands still runs the command.
     writeFileSync(

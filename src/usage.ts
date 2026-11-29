@@ -856,7 +856,10 @@ export function binNames(manifest: Record<string, unknown>): string[] {
   return names.filter((n) => /^[\w.-]+$/.test(n))
 }
 
-/** Words that run the command named after them: package runners and wrappers that set its environment. */
+/**
+ * Words that run the command named after them: package runners, wrappers that set its environment,
+ * and the shell's own words before a command.
+ */
 const RUNNERS = new Set([
   'npx',
   'pnpx',
@@ -872,6 +875,14 @@ const RUNNERS = new Set([
   'cross-env',
   'env',
   'dotenv',
+  'if',
+  'then',
+  'elif',
+  'else',
+  'while',
+  'until',
+  'do',
+  '!',
 ])
 
 /** Runners that take a word for a script of that name before a command of that name. */
@@ -958,25 +969,31 @@ function runs(
 ): boolean {
   for (const words of shellCommands(script)) {
     let runner = ''
-    let npm = false
+    // The package manager named last reads what follows: `npx pnpm -w tsc` is pnpm's `-w`.
+    let manager = ''
     for (let i = 0; i < words.length; i++) {
       const word = words[i] as string
       if (word.startsWith('-')) {
-        if (VALUE_FLAGS.has(word) || (word === '-w' && npm)) i++
+        if (
+          VALUE_FLAGS.has(word) ||
+          (word === '-w' && (manager === 'npm' || manager === 'npx'))
+        )
+          i++
         continue
       }
       // `VAR=value` sets the environment of the command after it, whatever the value names.
       if (/^\w+=/.test(word)) continue
       const at = word.lastIndexOf('.bin/')
       if (bins.has(at === -1 ? word : word.slice(at + 5))) {
-        if (DISPATCHERS.has(runner) && scripts.has(word)) break
+        // `run` of npm and pnpm runs scripts alone; yarn and bun fall back to the command.
+        const scriptsOnly =
+          runner === 'run' && (manager === 'npm' || manager === 'pnpm')
+        if (scriptsOnly || (DISPATCHERS.has(runner) && scripts.has(word))) break
         return true
       }
       if (!RUNNERS.has(word)) break
       runner = word
-      // The package manager named last reads the flags: `npx pnpm -w tsc` is pnpm's `-w`.
-      if (/^(npm|npx|pnpm|pnpx|yarn|bun|bunx)$/.test(word))
-        npm = word === 'npm' || word === 'npx'
+      if (/^(npm|npx|pnpm|pnpx|yarn|bun|bunx)$/.test(word)) manager = word
     }
   }
   return false
