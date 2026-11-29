@@ -486,7 +486,8 @@ export function buildPrompt(
       complete:
         e.usage.status === 'ok' &&
         e.usage.sites.length === e.usage.total &&
-        e.usage.sites.every((s) => !s.callsOmitted),
+        e.usage.sites.every((s) => !s.callsOmitted) &&
+        !e.usage.scriptsOmitted,
       sites: e.usage.sites.map((s) => ({
         id: ref('U', {
           kind: 'usage',
@@ -527,6 +528,9 @@ export function buildPrompt(
               name: s.name,
               command: s.command,
             })),
+            ...(e.usage.scriptsOmitted
+              ? {scriptsOmitted: e.usage.scriptsOmitted}
+              : {}),
           }
         : {}),
     },

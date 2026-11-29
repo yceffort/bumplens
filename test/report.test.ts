@@ -2880,6 +2880,16 @@ describe('what changed', () => {
     expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
       '- **Run in `package.json` scripts: 2**',
     )
+    // Scripts past the cap are counted, as usage sites past theirs are.
+    p.evidence.usage.scriptsOmitted = 3
+    const more = renderMarkdown(report([p]))
+    expect(more).toContain(
+      '- **`package.json` scripts에서 실행 5곳 (2곳 표시)**',
+    )
+    expect(more).toContain('scripts에서 실행 5곳 |')
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      '- **Run in `package.json` scripts: 5 (2 shown)**',
+    )
   })
 
   it('escapes a pipe in code only inside a table cell', () => {

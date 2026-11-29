@@ -838,16 +838,17 @@ describe('scripts that run a package as a command', () => {
     // Only the importers the bump is in are read, and a package without commands matches nothing.
     expect(
       scanScripts({cwd: dir, importers: ['apps/web'], bins: ['vitest']}),
-    ).toEqual({scripts: [], failed: false})
+    ).toEqual({scripts: [], omitted: 0, failed: false})
     expect(scanScripts({cwd: dir, importers: ['.'], bins: []})).toEqual({
       scripts: [],
+      omitted: 0,
       failed: false,
     })
     // An importer without a package.json has no scripts; one that is there and cannot be read
     // leaves the scan incomplete, as a source file that cannot be read does.
     expect(
       scanScripts({cwd: dir, importers: ['missing'], bins: ['tsc']}),
-    ).toEqual({scripts: [], failed: false})
+    ).toEqual({scripts: [], omitted: 0, failed: false})
     mkdirSync(join(dir, 'broken/package.json'), {recursive: true})
     expect(
       scanScripts({cwd: dir, importers: ['broken', '.'], bins: ['vitest']}),
@@ -855,8 +856,27 @@ describe('scripts that run a package as a command', () => {
       scripts: [
         {file: 'package.json', line: 7, name: 'test', command: 'vitest run'},
       ],
+      omitted: 0,
       failed: true,
     })
+  })
+
+  it('says how many scripts it left out and where it cut a command', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-scripts-'))
+    const scripts = Object.fromEntries(
+      Array.from({length: 12}, (_, i) => [
+        `build${i}`,
+        i === 0 ? `tsc ${'--pretty '.repeat(40)}` : `tsc -p ${i}`,
+      ]),
+    )
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
+    const found = scanScripts({cwd: dir, importers: ['.'], bins: ['tsc']})
+    expect(found.scripts).toHaveLength(10)
+    expect(found.omitted).toBe(2)
+    // A cut command ends in an ellipsis: it must not read as the whole command.
+    expect(found.scripts[0]?.command).toHaveLength(200)
+    expect(found.scripts[0]?.command.endsWith('…')).toBe(true)
+    expect(found.scripts[1]?.command).toBe('tsc -p 1')
   })
 
   it('takes a name for a run only where a command stands', () => {
@@ -886,8 +906,6 @@ describe('scripts that run a package as a command', () => {
       path: '"./node_modules/.bin/tsc" --noEmit',
       workspace: 'pnpm -w tsc --noEmit',
       run: 'yarn run vitest',
-      // For npm, -w names a workspace.
-      npm: 'npm -w web exec -- tsc --noEmit',
     }
     writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
     expect(
@@ -906,8 +924,23 @@ describe('scripts that run a package as a command', () => {
       'path',
       'workspace',
       'run',
-      'npm',
     ])
+    // For npm, -w names a workspace; the package manager named last reads the flag.
+    writeFileSync(
+      join(dir, 'package.json'),
+      JSON.stringify({
+        scripts: {
+          npm: 'npm -w web exec -- tsc --noEmit',
+          nested: 'npx pnpm -w tsc --noEmit',
+          value: 'npm -w tsc run build',
+        },
+      }),
+    )
+    expect(
+      scanScripts({cwd: dir, importers: ['.'], bins: ['tsc']}).scripts.map(
+        (s) => s.name,
+      ),
+    ).toEqual(['npm', 'nested'])
     // With a script of the command's own name, a runner that runs scripts runs that script; one
     // that runs commands still runs the command.
     writeFileSync(

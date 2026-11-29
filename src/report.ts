@@ -802,7 +802,11 @@ function axes(p: PackageReport, m: Messages): string[] {
               hits,
             ),
             ...(e.usage.scripts?.length
-              ? [m.scriptsScope(e.usage.scripts.length)]
+              ? [
+                  m.scriptsScope(
+                    e.usage.scripts.length + (e.usage.scriptsOmitted ?? 0),
+                  ),
+                ]
               : []),
             ...note(m.sources.usage, e.usage.status),
           ]
@@ -1172,7 +1176,7 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
       out.push(`- ${m.usageNone}`)
     if (scripts.length > 0)
       out.push(
-        `- **${m.scriptUses(scripts.length)}**`,
+        `- **${m.scriptUses(Math.min(scripts.length, MAX_LIST), scripts.length + (e.usage.scriptsOmitted ?? 0))}**`,
         ...scripts
           .slice(0, MAX_LIST)
           .map(

@@ -60,6 +60,8 @@ export interface Usage {
    * or a test runner is used, which no import shows. For the report and the LLM; no rule reads it.
    */
   scripts?: ScriptUse[]
+  /** Scripts past `MAX_SCRIPTS`, found but not kept. */
+  scriptsOmitted?: number
 }
 
 export const MAX_SITES = 30
@@ -967,7 +969,9 @@ function runs(
       }
       if (RUNNERS.has(word)) {
         runner = word
-        npm ||= word === 'npm' || word === 'npx'
+        // The package manager named last reads the flags: `npx pnpm -w tsc` is pnpm's `-w`.
+        if (/^(npm|npx|pnpm|pnpx|yarn|bun|bunx)$/.test(word))
+          npm = word === 'npm' || word === 'npx'
       } else if (!/^\w+=/.test(word)) break
     }
   }
@@ -975,17 +979,19 @@ function runs(
 }
 
 /**
- * Scripts in the importers' package.json files that run one of `bins` (see `runs`). `failed` when a
- * package.json that is there could not be read: the scripts found are then not all of them.
+ * Scripts in the importers' package.json files that run one of `bins` (see `runs`), at most
+ * `MAX_SCRIPTS` of them and `omitted` more. `failed` when a package.json that is there could not be
+ * read: the scripts found are then not all of them.
  */
 export function scanScripts(opts: {
   cwd: string
   importers: string[]
   bins: string[]
-}): {scripts: ScriptUse[]; failed: boolean} {
+}): {scripts: ScriptUse[]; omitted: number; failed: boolean} {
   const scripts: ScriptUse[] = []
+  let omitted = 0
   let failed = false
-  if (opts.bins.length === 0) return {scripts, failed}
+  if (opts.bins.length === 0) return {scripts, omitted, failed}
   const bins = new Set(opts.bins)
   for (const importer of opts.importers) {
     const file = importer === '.' ? 'package.json' : `${importer}/package.json`
@@ -1016,21 +1022,27 @@ export function scanScripts(opts: {
     for (const script of all) {
       const {name, initializer: text} = script
       if (
-        scripts.length >= MAX_SCRIPTS ||
         !ts.isStringLiteral(name) ||
         !ts.isStringLiteral(text) ||
         !runs(text.text, bins, names)
       )
         continue
+      if (scripts.length >= MAX_SCRIPTS) {
+        omitted++
+        continue
+      }
       scripts.push({
         file,
         line:
           source.getLineAndCharacterOfPosition(script.getStart(source)).line +
           1,
         name: name.text,
-        command: text.text.slice(0, SCRIPT_TEXT),
+        command:
+          text.text.length > SCRIPT_TEXT
+            ? `${text.text.slice(0, SCRIPT_TEXT - 1)}…`
+            : text.text,
       })
     }
   }
-  return {scripts, failed}
+  return {scripts, omitted, failed}
 }

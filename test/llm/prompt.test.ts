@@ -1025,6 +1025,23 @@ describe('buildPrompt for what changed', () => {
       location: 'package.json:7',
       script: true,
     })
+    expect(built.usageComplete).toBe(true)
+    // Scripts past the cap are usage the prompt does not show: a change cannot be ruled out.
+    const cut = buildPrompt(
+      makeEvidence({
+        usage: {
+          ...evidence.usage,
+          scripts: [{file: 'package.json', line: 7, name: 't', command: 'tsc'}],
+          scriptsOmitted: 2,
+        },
+      }),
+      'en',
+    )
+    expect(
+      (JSON.parse(cut.user) as {usage: {scriptsOmitted: number}}).usage
+        .scriptsOmitted,
+    ).toBe(2)
+    expect(cut.usageComplete).toBe(false)
   })
 
   it('says when the usage it shows is not all of it, calls cut by the scan or the budget included', () => {
