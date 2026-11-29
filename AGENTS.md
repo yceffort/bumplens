@@ -79,6 +79,6 @@ CI runs `pnpm check`, fails when `dist/` differs from a fresh `pnpm build`, then
 
 ## Docs and examples
 
-- `docs/example-report*.md` and the README example between `<!-- example:start -->` and `<!-- example:end -->` are real bumplens output. Regenerate them from real runs after changing the report, and never edit the text below an example's `---` line by hand. The paragraphs above it are written by hand and must match the data: versions, advisories, the demo code shown.
+- `docs/examples/*.md` and the README example between `<!-- example:start -->` and `<!-- example:end -->` are real bumplens output. Regenerate them from real runs after changing the report, and never edit the text below an example's `---` line by hand. The paragraphs above it are written by hand and must match the data: versions, advisories, the demo code shown.
 - `README.md` and `README.ko.md` change together.
 - Markdown style: one paragraph per line, no hard wraps; no em dash, en dash or middle dot.

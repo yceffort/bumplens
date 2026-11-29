@@ -6,7 +6,7 @@ bumplens reviews pull requests that change npm dependency versions. For every bu
 
 It is built for the moment a security advisory lands and you need to decide quickly whether the patched version is safe to merge. bumplens does not pick target versions; Renovate, Dependabot or a person does that.
 
-See the example reports for [axios 1.16.0 to 1.21.1 (latest)](docs/example-report.en.md) (what behaves differently in an upgrade that resolves 20 vulnerabilities, with an import diagram as two files use changed exports; the same as the example below) and for [fastify 5.12.4 to 5.12.8 (latest)](docs/example-report-fastify.en.md) (moving from a version with two recent advisories to the latest, and the behavior changes that come with the security fixes).
+See the example reports for [axios 1.16.0 to 1.21.1 (latest)](docs/examples/axios.en.md) (what behaves differently in an upgrade that resolves 20 vulnerabilities, with an import diagram as two files use changed exports; the same as the example below) and for [fastify 5.12.4 to 5.12.8 (latest)](docs/examples/fastify.en.md) (moving from a version with two recent advisories to the latest, and the behavior changes that come with the security fixes). For what the rules alone report, without an LLM, see two pull requests that move from a version affected by React2Shell (CVE-2025-55182) to the latest: [react-server-dom-webpack 19.2.0 to 19.3.1 (latest)](docs/examples/react-server-dom-webpack.en.md) (eight vulnerabilities resolved, and a repository change caught) and [next 15.5.6 to 16.4.6 (latest)](docs/examples/next.en.md) (a major upgrade that resolves 38 vulnerabilities, and the changed declarations of the exports our code uses).
 
 ## Usage
 

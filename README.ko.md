@@ -6,7 +6,7 @@ bumplens는 npm 의존성 버전을 바꾸는 PR을 검토하는 도구입니다
 
 보안 권고가 나왔을 때 패치 버전을 바로 merge해도 되는지 빨리 판단하려고 만들었습니다. 목표 버전은 고르지 않습니다. 그건 Renovate, Dependabot, 사람이 정합니다.
 
-예시 리포트는 [axios 1.16.0 → 1.21.1(최신)](docs/example-report.ko.md)(취약점 20건이 해소되는 업그레이드에서 바뀐 동작, 바뀐 export를 두 파일이 쓰는 import 관계도, 아래 예제와 같음)과 [fastify 5.12.4 → 5.12.8(최신)](docs/example-report-fastify.ko.md)(최근 취약점 두 건이 있는 버전에서 최신으로 올릴 때, 보안 수정과 함께 들어오는 동작 변경)을 참고하세요.
+예시 리포트는 [axios 1.16.0 → 1.21.1(최신)](docs/examples/axios.ko.md)(취약점 20건이 해소되는 업그레이드에서 바뀐 동작, 바뀐 export를 두 파일이 쓰는 import 관계도, 아래 예제와 같음)과 [fastify 5.12.4 → 5.12.8(최신)](docs/examples/fastify.ko.md)(최근 취약점 두 건이 있는 버전에서 최신으로 올릴 때, 보안 수정과 함께 들어오는 동작 변경)을 참고하세요. LLM 없이 규칙만으로 나오는 리포트는 React2Shell(CVE-2025-55182)에 해당하는 버전에서 최신으로 올리는 두 PR에서 볼 수 있습니다: [react-server-dom-webpack 19.2.0 → 19.3.1(최신)](docs/examples/react-server-dom-webpack.ko.md)(취약점 8건이 해소되고 repository 변경이 잡히는 경우)과 [next 15.5.6 → 16.4.6(최신)](docs/examples/next.ko.md)(취약점 38건이 해소되는 major 업그레이드에서 우리 코드가 쓰는 export의 선언 변경).
 
 ## 사용 방법
 
