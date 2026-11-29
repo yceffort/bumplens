@@ -226,6 +226,39 @@ describe('parseLlmResponse', () => {
     expect(answer(undefined, ['F1'])).toBe('unknown')
   })
 
+  it('lets a script that runs the package show a change applies, never that it does not', () => {
+    const withScript = new Map(refs).set('U2', {
+      id: 'U2',
+      kind: 'usage',
+      label: 'package.json:7',
+      short: 'package.json:7',
+      location: 'package.json:7',
+      script: true,
+    })
+    const answer = (applies: string, cited: string[]) =>
+      parseLlmResponse(
+        JSON.stringify({
+          ...valid,
+          changes: [
+            {
+              kind: 'fix',
+              breaking: false,
+              applies,
+              title: 't',
+              summary: 's',
+              refs: cited,
+            },
+          ],
+        }),
+        withScript,
+      ).result?.changes[0]?.applies
+    expect(answer('yes', ['F1', 'U2'])).toBe('yes')
+    // A workflow or a hook can run the command too, and none of them is scanned.
+    expect(answer('no', ['F1', 'U2'])).toBe('unknown')
+    expect(answer('no', ['F1', 'U1', 'U2'])).toBe('unknown')
+    expect(answer('no', ['F1', 'U1'])).toBe('no')
+  })
+
   it('turns no into unknown when the usage shown was not all of it', () => {
     const answer = (usageComplete: boolean) =>
       parseLlmResponse(

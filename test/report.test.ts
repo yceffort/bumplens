@@ -2842,9 +2842,15 @@ describe('what changed', () => {
       total: 0,
       sites: [],
       scripts: [
-        {file: 'package.json', name: 'typecheck', command: 'tsc --noEmit'},
+        {
+          file: 'package.json',
+          line: 7,
+          name: 'typecheck',
+          command: 'tsc --noEmit',
+        },
         {
           file: 'apps/web/package.json',
+          line: 4,
           name: 'build',
           command: 'tsc && vite build',
         },
@@ -2854,9 +2860,17 @@ describe('what changed', () => {
     expect(md).toContain(
       [
         '- **`package.json` scripts에서 실행 2곳**',
-        '  - `package.json` `typecheck`: `tsc --noEmit`',
-        '  - `apps/web/package.json` `build`: `tsc && vite build`',
+        '  - `package.json:7` `typecheck`: `tsc --noEmit`',
+        '  - `apps/web/package.json:4` `build`: `tsc && vite build`',
       ].join('\n'),
+    )
+    // In the Action each is a link to its line, like a usage site.
+    expect(
+      renderMarkdown(report([p]), {
+        codeUrl: 'https://github.com/acme/demo/blob/abc1234/',
+      }),
+    ).toContain(
+      '  - [`package.json:7`](https://github.com/acme/demo/blob/abc1234/package.json#L7) `typecheck`: `tsc --noEmit`',
     )
     // It is used, though not imported: the report must not say no reference was found.
     expect(md).not.toContain('참조하는 곳을 찾지 못했습니다')

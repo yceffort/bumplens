@@ -748,7 +748,7 @@ describe('scripts that run a package as a command', () => {
     ).toEqual(['ok'])
   })
 
-  it('reads only a package.json that is a file inside the repository', () => {
+  it('reads only a package.json inside the repository, wherever a link leads', () => {
     const outside = mkdtempSync(join(tmpdir(), 'bumplens-outside-'))
     writeFileSync(
       join(outside, 'package.json'),
@@ -757,14 +757,31 @@ describe('scripts that run a package as a command', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bumplens-scripts-'))
     mkdirSync(join(dir, 'linked'))
     symlinkSync(join(outside, 'package.json'), join(dir, 'linked/package.json'))
+    // A linked directory: its package.json is a plain file, outside the repository all the same.
+    symlinkSync(outside, join(dir, 'linked-dir'))
     // The importer paths come from the lockfile, which the pull request writes.
     expect(
       scanScripts({
         cwd: dir,
-        importers: [`../${outside.split('/').pop()}`, outside, 'linked'],
+        importers: [
+          `../${outside.split('/').pop()}`,
+          outside,
+          'linked',
+          'linked-dir',
+        ],
         bins: ['tsc'],
       }),
     ).toEqual([])
+    // A link that stays inside the repository is read.
+    mkdirSync(join(dir, 'packages/a'), {recursive: true})
+    writeFileSync(
+      join(dir, 'packages/a/package.json'),
+      JSON.stringify({scripts: {build: 'tsc'}}),
+    )
+    symlinkSync(join(dir, 'packages/a'), join(dir, 'a'))
+    expect(scanScripts({cwd: dir, importers: ['a'], bins: ['tsc']})).toEqual([
+      {file: 'a/package.json', line: 1, name: 'build', command: 'tsc'},
+    ])
   })
 
   it('finds the scripts of the importers that run one of the commands', () => {
@@ -772,16 +789,21 @@ describe('scripts that run a package as a command', () => {
     mkdirSync(join(dir, 'apps/web'), {recursive: true})
     writeFileSync(
       join(dir, 'package.json'),
-      JSON.stringify({
-        scripts: {
-          typecheck: 'tsc --noEmit',
-          check:
-            'pnpm typecheck && ./node_modules/.bin/tsc -p tsconfig.build.json',
-          // Not the command: a longer name, a file named after it, a path through a folder.
-          lint: 'tsc-watch && node scripts/tsc.config.js && cat docs/tsc/readme',
-          test: 'vitest run',
+      JSON.stringify(
+        {
+          name: 'root',
+          scripts: {
+            typecheck: 'tsc --noEmit',
+            check:
+              'pnpm typecheck && ./node_modules/.bin/tsc -p tsconfig.build.json',
+            // Not the command: a longer name, a file named after it, a path through a folder.
+            lint: 'tsc-watch && node scripts/tsc.config.js && cat docs/tsc/readme',
+            test: 'vitest run',
+          },
         },
-      }),
+        null,
+        2,
+      ),
     )
     writeFileSync(
       join(dir, 'apps/web/package.json'),
@@ -790,15 +812,22 @@ describe('scripts that run a package as a command', () => {
     expect(
       scanScripts({cwd: dir, importers: ['.', 'apps/web'], bins: ['tsc']}),
     ).toEqual([
-      {file: 'package.json', name: 'typecheck', command: 'tsc --noEmit'},
       {
         file: 'package.json',
+        line: 4,
+        name: 'typecheck',
+        command: 'tsc --noEmit',
+      },
+      {
+        file: 'package.json',
+        line: 5,
         name: 'check',
         command:
           'pnpm typecheck && ./node_modules/.bin/tsc -p tsconfig.build.json',
       },
       {
         file: 'apps/web/package.json',
+        line: 1,
         name: 'build',
         command: 'tsc && vite build',
       },
@@ -812,5 +841,31 @@ describe('scripts that run a package as a command', () => {
     expect(
       scanScripts({cwd: dir, importers: ['missing'], bins: ['tsc']}),
     ).toEqual([])
+  })
+
+  it('takes a name for a run only where a command stands', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bumplens-scripts-'))
+    const scripts = {
+      // An argument or quoted text names the command without running it.
+      clean: 'rimraf ./cache/tsc coverage/vitest',
+      hint: 'echo "Please run tsc before committing"',
+      add: 'pnpm add -D vitest',
+      serve: 'vite serve',
+      // Past assignments, runners and their flags, the command is run.
+      env: 'NODE_ENV=production tsc -p .',
+      cross: 'cross-env NODE_ENV=test vitest run',
+      npx: 'npx --no-install tsc',
+      filter: 'pnpm --filter web exec tsc -b',
+      dotenv: 'dotenv -e .env -- vitest',
+      sub: 'echo $(tsc --version)',
+    }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
+    expect(
+      scanScripts({
+        cwd: dir,
+        importers: ['.'],
+        bins: ['tsc', 'vitest', 'serve'],
+      }).map((s) => s.name),
+    ).toEqual(['env', 'cross', 'npx', 'filter', 'dotenv', 'sub'])
   })
 })

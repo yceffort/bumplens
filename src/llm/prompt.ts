@@ -28,6 +28,11 @@ export interface EvidenceRef {
   location?: string
   /** For API changes: our code uses the export. */
   used?: boolean
+  /**
+   * For usage: a package.json script that runs the package as a command. It can show that a change
+   * applies, never that it does not: what else runs the command is not scanned.
+   */
+  script?: boolean
   /** For diff excerpts: the newer file's lines the excerpt shows, and whether it is cut. */
   lines?: string
   cut?: boolean
@@ -98,6 +103,7 @@ Rules:
 - Put code identifiers, option names and literal values in backticks.
 - "breaking": decide it for any code that uses the package, not for ours ("applies" says whether ours is affected). True when code written for the old version, as documented, can now fail or get a different result without being changed: an error, rejection or exit where there was none, input that was accepted and is now refused, a removed or renamed API, a changed default, a different return value or status, a type that no longer accepts code that compiled. It is about what code observes, not intent: a fix that changes a result working code could rely on (a URL, a value, a status) is breaking even when the old result was the bug. False for a new opt-in option or API, a fix that only removes an error or a crash, a new warning, and internal changes. When the evidence does not settle it, false, with the condition in the summary.
 - "usage.sites[].calls" are calls our code makes on the package and on values that come from it (an instance it created, a callback's parameter), each with its own U id and line, and the key paths of its object arguments ("options", three levels deep, at most 12, with a last "…" when some could not be read or did not fit): only without "…" was a key path not among them, three levels deep or less, left out of those object literals.
+- "usage.scripts" are the package.json scripts that run a command the package installs (a compiler, a test runner, a linter), each with its own U id: how our project uses a package nothing imports. Workflows, hooks and other tools can run the command too and are not scanned: a script can show that a change applies ("yes", cite it), never that it does not.
 - "applies": whether our code does what the change concerns: calls the changed function, passes the changed option, relies on the changed behavior. "yes" only when a cited usage call or site is exactly that; cite it. "no" only when "usage.complete" is true, the usage evidence covers the calls the change concerns and none does it, including a new API our code does not call; cite the U ids you checked. With "usage.complete" false (a site's "callsOmitted", sites left out, a file the scan could not read), never "no". "unknown" for changes every user gets the same way (a dependency range, an internal refactor) and whenever you are not sure: the scan can miss calls made through other files or wrappers.
 - Diff excerpts can be cut ("truncated", "hunksShown" below "hunks"). Claim only what the shown lines support, and say so when it matters.
 - Changelog entries and release notes describe each version in the range; with several versions, a later one may undo an earlier change. Prefer the diff for the final state; when only notes support a change, say the notes state it.
@@ -506,6 +512,23 @@ export function buildPrompt(
         })),
         ...(s.callsOmitted ? {callsOmitted: s.callsOmitted} : {}),
       })),
+      // A compiler or a test runner is run, not imported: its scripts are where our project uses it.
+      ...(e.usage.scripts?.length
+        ? {
+            scripts: e.usage.scripts.map((s) => ({
+              id: ref('U', {
+                kind: 'usage',
+                label: `${s.file}:${s.line}`,
+                short: `${s.file}:${s.line}`,
+                location: `${s.file}:${s.line}`,
+                script: true,
+              }),
+              file: s.file,
+              name: s.name,
+              command: s.command,
+            })),
+          }
+        : {}),
     },
     vulnerabilities: {
       resolved: vulns(e.osv.fromOnly),
@@ -855,6 +878,7 @@ export function buildPrompt(
       ...evidence.apiChanges.flatMap((d) => d.changes),
       ...evidence.usage.sites,
       ...evidence.usage.sites.flatMap((s) => s.calls),
+      ...(evidence.usage.scripts ?? []),
       ...evidence.vulnerabilities.resolved,
       ...evidence.vulnerabilities.remaining,
       ...evidence.vulnerabilities.introduced,

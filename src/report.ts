@@ -1177,7 +1177,7 @@ function facts(p: PackageReport, m: Messages, codeUrl?: string): string[] {
           .slice(0, MAX_LIST)
           .map(
             (s) =>
-              `  - ${code(s.file)} ${code(s.name)}: ${code(clip(s.command, MAX_ENTRY))}`,
+              `  - ${siteLink(s, codeUrl)} ${code(s.name)}: ${code(clip(s.command, MAX_ENTRY))}`,
           ),
       )
     if (e.usage.total > 0) {

@@ -212,15 +212,20 @@ function changesOf(
       counter.unsupported++
       continue
     }
+    const usage = known
+      .map((id) => refs.get(id) as EvidenceRef)
+      .filter((r) => r.kind === 'usage')
     if (out.length < MAX_CHANGES)
       out.push({
         kind: kind as ChangeKind,
         breaking: breaking === true,
         // Yes or no about our code needs a usage site behind it; without one it is not known. No
-        // also needs all the usage: with calls or sites left out, the one that applies may be among them.
+        // also needs all the usage: with calls or sites left out, the one that applies may be among
+        // them. A script is never all of it: a workflow or a hook can run the command as well.
         applies:
-          (applies === 'yes' || (applies === 'no' && usageComplete)) &&
-          known.some((id) => (refs.get(id) as EvidenceRef).kind === 'usage')
+          usage.length > 0 &&
+          (applies === 'yes' ||
+            (applies === 'no' && usageComplete && !usage.some((r) => r.script)))
             ? applies
             : 'unknown',
         ...withUnseen(

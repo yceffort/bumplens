@@ -1,5 +1,5 @@
-import {lstatSync, readFileSync} from 'node:fs'
-import {isAbsolute, join, relative} from 'node:path'
+import {lstatSync, readFileSync, realpathSync} from 'node:fs'
+import {isAbsolute, join, relative, sep} from 'node:path'
 
 import ts from 'typescript'
 
@@ -38,8 +38,9 @@ export interface UsageCall {
 
 /** A package.json script that runs the package as a command (`tsc --noEmit`), not by importing it. */
 export interface ScriptUse {
-  /** The package.json the script is in, from the repository directory. */
+  /** The package.json the script is in, from the repository directory, and the script's line in it. */
   file: string
+  line: number
   name: string
   command: string
 }
@@ -56,7 +57,7 @@ export interface Usage {
   usedBySpecifier: Record<string, string[]>
   /**
    * Scripts of the importers' package.json that run a command the package installs: how a compiler
-   * or a test runner is used, which no import shows. For the report; no rule reads it.
+   * or a test runner is used, which no import shows. For the report and the LLM; no rule reads it.
    */
   scripts?: ScriptUse[]
 }
@@ -853,46 +854,93 @@ export function binNames(manifest: Record<string, unknown>): string[] {
   return names.filter((n) => /^[\w.-]+$/.test(n))
 }
 
+/** Words that run the command named after them: package runners and wrappers that set its environment. */
+const RUNNERS = new Set([
+  'npx',
+  'pnpx',
+  'bunx',
+  'npm',
+  'pnpm',
+  'yarn',
+  'bun',
+  'exec',
+  'dlx',
+  'x',
+  'run',
+  'cross-env',
+  'env',
+  'dotenv',
+])
+
 /**
- * Scripts in the importers' package.json files that run one of `bins`. A command is a word of its
- * own: `tsc --noEmit` and `./node_modules/.bin/tsc` run it, `tsc-watch`, `tsc.config.js` and
- * `docs/tsc/readme` do not.
+ * Whether a script runs one of `bins`: as the first word of a command, or after `VAR=value` words,
+ * runners (`npx`, `pnpm exec`, `cross-env`) and their flags, by its name or by its path in
+ * `node_modules/.bin`. A name that is an argument is not a run: `rimraf coverage/vitest`,
+ * `echo "run tsc first"`. A wrapper not listed here hides the command it runs.
  */
+function runs(script: string, bins: Set<string>): boolean {
+  for (const command of script.split(/[;&|()\n]+/)) {
+    let flagValue = false
+    for (const word of command.trim().split(/\s+/)) {
+      const at = word.lastIndexOf('.bin/')
+      if (bins.has(at === -1 ? word : word.slice(at + 5))) return true
+      if (word.startsWith('-')) flagValue = word !== '--'
+      // The word after a flag may be its value: `pnpm --filter web exec tsc`.
+      else if (flagValue || /^\w+=/.test(word) || RUNNERS.has(word))
+        flagValue = false
+      else break
+    }
+  }
+  return false
+}
+
+/** Scripts in the importers' package.json files that run one of `bins` (see `runs`). */
 export function scanScripts(opts: {
   cwd: string
   importers: string[]
   bins: string[]
 }): ScriptUse[] {
   if (opts.bins.length === 0) return []
-  const command = new RegExp(
-    `(?<![\\w.@-])(?:${opts.bins.map((bin) => bin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w./-])`,
-  )
+  const bins = new Set(opts.bins)
   const found: ScriptUse[] = []
   for (const importer of opts.importers) {
     const file = importer === '.' ? 'package.json' : `${importer}/package.json`
-    let scripts: unknown
+    let source: ts.JsonSourceFile
     try {
       // The importer paths come from the lockfile, which the pull request writes: only a file
-      // inside the repository is read, and no link that could lead out of it.
-      const path = join(opts.cwd, file)
-      const inside = relative(opts.cwd, path)
-      if (
-        inside.startsWith('..') ||
-        isAbsolute(inside) ||
-        !lstatSync(path).isFile()
-      )
-        continue
-      scripts = (JSON.parse(readFileSync(path, 'utf8')) as {scripts?: unknown})
-        .scripts
+      // inside the repository is read, wherever a link in its path leads.
+      const path = realpathSync(join(opts.cwd, file))
+      const inside = relative(realpathSync(opts.cwd), path)
+      if (isAbsolute(inside) || inside.split(sep)[0] === '..') continue
+      source = ts.parseJsonText(file, readFileSync(path, 'utf8'))
     } catch {
       // No package.json to read here: there is nothing to find in it.
       continue
     }
-    if (!scripts || typeof scripts !== 'object') continue
-    for (const [name, text] of Object.entries(scripts)) {
-      if (typeof text !== 'string' || !command.test(text)) continue
+    const properties = (node: ts.Node | undefined) =>
+      node && ts.isObjectLiteralExpression(node)
+        ? node.properties.filter(ts.isPropertyAssignment)
+        : []
+    const scripts = properties(source.statements[0]?.expression).findLast(
+      (p) => ts.isStringLiteral(p.name) && p.name.text === 'scripts',
+    )
+    for (const script of properties(scripts?.initializer)) {
+      const {name, initializer: text} = script
+      if (
+        !ts.isStringLiteral(name) ||
+        !ts.isStringLiteral(text) ||
+        !runs(text.text, bins)
+      )
+        continue
       if (found.length >= MAX_SCRIPTS) return found
-      found.push({file, name, command: text.slice(0, SCRIPT_TEXT)})
+      found.push({
+        file,
+        line:
+          source.getLineAndCharacterOfPosition(script.getStart(source)).line +
+          1,
+        name: name.text,
+        command: text.text.slice(0, SCRIPT_TEXT),
+      })
     }
   }
   return found
