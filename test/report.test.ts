@@ -2835,6 +2835,63 @@ describe('what changed', () => {
     expect(md.match(/#### 올리기 전에 확인할 것/g)).toHaveLength(3)
   })
 
+  it('shows the package.json scripts that run a package nothing imports', () => {
+    const p = pkg('typescript', 'unknown')
+    p.evidence.usage = {
+      ...p.evidence.usage,
+      total: 0,
+      sites: [],
+      scripts: [
+        {
+          file: 'package.json',
+          line: 7,
+          name: 'typecheck',
+          command: 'tsc --noEmit',
+        },
+        {
+          file: 'apps/web/package.json',
+          line: 4,
+          name: 'build',
+          command: 'tsc && vite build',
+        },
+      ],
+    }
+    const md = renderMarkdown(report([p]))
+    expect(md).toContain(
+      [
+        '- **`package.json` scripts에서 실행 2곳**',
+        '  - `package.json:7` `typecheck`: `tsc --noEmit`',
+        '  - `apps/web/package.json:4` `build`: `tsc && vite build`',
+      ].join('\n'),
+    )
+    // In the Action each is a link to its line, like a usage site.
+    expect(
+      renderMarkdown(report([p]), {
+        codeUrl: 'https://github.com/acme/demo/blob/abc1234/',
+      }),
+    ).toContain(
+      '  - [`package.json:7`](https://github.com/acme/demo/blob/abc1234/package.json#L7) `typecheck`: `tsc --noEmit`',
+    )
+    // It is used, though not imported: the report must not say no reference was found.
+    expect(md).not.toContain('참조하는 곳을 찾지 못했습니다')
+    expect(md).toContain(
+      '참조 지점 0개 (파일 0개), 바뀐 선언을 쓰는 지점 0개, scripts에서 실행 2곳',
+    )
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      '- **Run in `package.json` scripts: 2**',
+    )
+    // Scripts past the cap are counted, as usage sites past theirs are.
+    p.evidence.usage.scriptsOmitted = 3
+    const more = renderMarkdown(report([p]))
+    expect(more).toContain(
+      '- **`package.json` scripts에서 실행 5곳 (2곳 표시)**',
+    )
+    expect(more).toContain('scripts에서 실행 5곳 |')
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      '- **Run in `package.json` scripts: 5 (2 shown)**',
+    )
+  })
+
   it('escapes a pipe in code only inside a table cell', () => {
     const p = pkg('p', 'review')
     p.evidence.usage = {

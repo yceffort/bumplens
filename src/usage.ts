@@ -1,5 +1,5 @@
-import {lstatSync, readFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {lstatSync, readFileSync, realpathSync} from 'node:fs'
+import {isAbsolute, join, relative, sep} from 'node:path'
 
 import ts from 'typescript'
 
@@ -36,6 +36,15 @@ export interface UsageCall {
   options: string[]
 }
 
+/** A package.json script that runs the package as a command (`tsc --noEmit`), not by importing it. */
+export interface ScriptUse {
+  /** The package.json the script is in, from the repository directory, and the script's line in it. */
+  file: string
+  line: number
+  name: string
+  command: string
+}
+
 export interface Usage {
   status: EvidenceStatus
   /** At most `MAX_SITES` sites, for display. */
@@ -46,6 +55,13 @@ export interface Usage {
   usedNames: string[]
   /** Names used per specifier (`pkg`, `pkg/sub`), across all sites. */
   usedBySpecifier: Record<string, string[]>
+  /**
+   * Scripts of the importers' package.json that run a command the package installs: how a compiler
+   * or a test runner is used, which no import shows. For the report and the LLM; no rule reads it.
+   */
+  scripts?: ScriptUse[]
+  /** Scripts past `MAX_SCRIPTS`, found but not kept. */
+  scriptsOmitted?: number
 }
 
 export const MAX_SITES = 30
@@ -818,4 +834,236 @@ export async function scanUsage(opts: {
   }
   all.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
   return result(failed ? 'failed' : 'ok', all)
+}
+
+const MAX_SCRIPTS = 10
+const SCRIPT_TEXT = 200
+
+/**
+ * The commands a package installs: the keys of `bin`, or its own name without the scope for a path.
+ * Only names that are one command word: an empty one, or one with a space, would match any script.
+ */
+export function binNames(manifest: Record<string, unknown>): string[] {
+  const {bin, name} = manifest
+  const names =
+    typeof bin === 'string'
+      ? typeof name === 'string'
+        ? [name.slice(name.lastIndexOf('/') + 1)]
+        : []
+      : bin && typeof bin === 'object'
+        ? Object.keys(bin)
+        : []
+  return names.filter((n) => /^[\w.-]+$/.test(n))
+}
+
+/**
+ * Words that run the command named after them: package runners, wrappers that set its environment,
+ * and the shell's own words before a command.
+ */
+const RUNNERS = new Set([
+  'npx',
+  'pnpx',
+  'bunx',
+  'npm',
+  'pnpm',
+  'yarn',
+  'bun',
+  'exec',
+  'dlx',
+  'x',
+  'run',
+  'cross-env',
+  'env',
+  'dotenv',
+  'if',
+  'then',
+  'elif',
+  'else',
+  'while',
+  'until',
+  'do',
+  '!',
+])
+
+/** Runners that take a word for a script of that name before a command of that name. */
+const DISPATCHERS = new Set(['run', 'pnpm', 'yarn', 'bun'])
+
+/**
+ * Flags that take the next word as their value under every one of those runners, which is then no
+ * command. `-w` is not among them: a workspace for npm, a switch for pnpm.
+ */
+const VALUE_FLAGS = new Set([
+  '--filter',
+  '-F',
+  '-C',
+  '--dir',
+  '--prefix',
+  '--workspace',
+  '--cwd',
+  '-p',
+  '--package',
+  '-e',
+])
+
+/**
+ * A script as its commands, each a list of words, split the way a shell does: quotes group words
+ * and are dropped, so a quoted sentence is one word and a quoted path is the path.
+ */
+function shellCommands(script: string): string[][] {
+  const commands: string[][] = [[]]
+  // The command being read, and those around it when it is inside `$(…)`, `(…)` or backticks:
+  // after one of those closes, the words belong to the command around it again.
+  let current = commands[0] as string[]
+  const outer: string[][] = []
+  let word: string | undefined
+  let quote = ''
+  let ticked = false
+  const end = () => {
+    if (word !== undefined) current.push(word)
+    word = undefined
+  }
+  const start = () => {
+    commands.push((current = []))
+  }
+  for (let i = 0; i < script.length; i++) {
+    const ch = script[i] as string
+    if (quote) {
+      if (ch === quote) quote = ''
+      else word += ch === '\\' && quote === '"' ? (script[++i] ?? '') : ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      word ??= ''
+    } else if (ch === '\\') word = (word ?? '') + (script[++i] ?? '')
+    else if (ch === '#' && word === undefined) {
+      // A comment runs nothing, up to the end of its line.
+      while (i + 1 < script.length && script[i + 1] !== '\n') i++
+    } else if (ch === '\n' || ';&|'.includes(ch)) {
+      end()
+      start()
+    } else if (/\s/.test(ch)) end()
+    else if (ch === '(' || ch === ')' || ch === '`') {
+      end()
+      const opens: boolean = ch === '`' ? !ticked : ch === '('
+      if (ch === '`') ticked = opens
+      if (opens) {
+        outer.push(current)
+        start()
+      } else current = outer.pop() ?? current
+    } else word = (word ?? '') + ch
+  }
+  end()
+  return commands
+}
+
+/**
+ * Whether a script runs one of `bins`: as the first word of a command, or after `VAR=value` words,
+ * runners (`npx`, `pnpm exec`, `cross-env`) and their flags, by its name or by its path in
+ * `node_modules/.bin`. A name that is an argument is not a run: `rimraf coverage/vitest`,
+ * `echo "run tsc first"`. Nor is one a runner takes for a script of that name (`npm run tsc`,
+ * `pnpm tsc`): that script is read on its own. A wrapper not listed here hides the command it runs.
+ */
+function runs(
+  script: string,
+  bins: Set<string>,
+  scripts: Set<string>,
+): boolean {
+  for (const words of shellCommands(script)) {
+    let runner = ''
+    // The package manager named last reads what follows: `npx pnpm -w tsc` is pnpm's `-w`.
+    let manager = ''
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i] as string
+      if (word.startsWith('-')) {
+        if (
+          VALUE_FLAGS.has(word) ||
+          (word === '-w' && (manager === 'npm' || manager === 'npx'))
+        )
+          i++
+        continue
+      }
+      // `VAR=value` sets the environment of the command after it, whatever the value names.
+      if (/^\w+=/.test(word)) continue
+      const at = word.lastIndexOf('.bin/')
+      if (bins.has(at === -1 ? word : word.slice(at + 5))) {
+        // `run` of npm and pnpm runs scripts alone; yarn and bun fall back to the command.
+        const scriptsOnly =
+          runner === 'run' && (manager === 'npm' || manager === 'pnpm')
+        if (scriptsOnly || (DISPATCHERS.has(runner) && scripts.has(word))) break
+        return true
+      }
+      if (!RUNNERS.has(word)) break
+      runner = word
+      if (/^(npm|npx|pnpm|pnpx|yarn|bun|bunx)$/.test(word)) manager = word
+    }
+  }
+  return false
+}
+
+/**
+ * Scripts in the importers' package.json files that run one of `bins` (see `runs`), at most
+ * `MAX_SCRIPTS` of them and `omitted` more. `failed` when a package.json that is there could not be
+ * read: the scripts found are then not all of them.
+ */
+export function scanScripts(opts: {
+  cwd: string
+  importers: string[]
+  bins: string[]
+}): {scripts: ScriptUse[]; omitted: number; failed: boolean} {
+  const scripts: ScriptUse[] = []
+  let omitted = 0
+  let failed = false
+  if (opts.bins.length === 0) return {scripts, omitted, failed}
+  const bins = new Set(opts.bins)
+  for (const importer of opts.importers) {
+    const file = importer === '.' ? 'package.json' : `${importer}/package.json`
+    let source: ts.JsonSourceFile
+    try {
+      // The importer paths come from the lockfile, which the pull request writes: only a file
+      // inside the repository is read, wherever a link in its path leads.
+      const path = realpathSync(join(opts.cwd, file))
+      const inside = relative(realpathSync(opts.cwd), path)
+      if (isAbsolute(inside) || inside.split(sep)[0] === '..') continue
+      source = ts.parseJsonText(file, readFileSync(path, 'utf8'))
+    } catch (error) {
+      // No package.json here: there is nothing to find in it.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed = true
+      continue
+    }
+    const properties = (node: ts.Node | undefined) =>
+      node && ts.isObjectLiteralExpression(node)
+        ? node.properties.filter(ts.isPropertyAssignment)
+        : []
+    const listed = properties(source.statements[0]?.expression).findLast(
+      (p) => ts.isStringLiteral(p.name) && p.name.text === 'scripts',
+    )
+    const all = properties(listed?.initializer)
+    const names = new Set(
+      all.flatMap((p) => (ts.isStringLiteral(p.name) ? [p.name.text] : [])),
+    )
+    for (const script of all) {
+      const {name, initializer: text} = script
+      if (
+        !ts.isStringLiteral(name) ||
+        !ts.isStringLiteral(text) ||
+        !runs(text.text, bins, names)
+      )
+        continue
+      if (scripts.length >= MAX_SCRIPTS) {
+        omitted++
+        continue
+      }
+      scripts.push({
+        file,
+        line:
+          source.getLineAndCharacterOfPosition(script.getStart(source)).line +
+          1,
+        name: name.text,
+        command:
+          text.text.length > SCRIPT_TEXT
+            ? `${text.text.slice(0, SCRIPT_TEXT - 1)}…`
+            : text.text,
+      })
+    }
+  }
+  return {scripts, omitted, failed}
 }

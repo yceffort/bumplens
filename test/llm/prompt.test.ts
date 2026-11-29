@@ -989,6 +989,61 @@ describe('buildPrompt for what changed', () => {
       expect(x.patch).toMatch(/\n@@[^\n]*\n[-+][bc]/)
   })
 
+  it('gives each script that runs the package a usage id of its own', () => {
+    const none = JSON.parse(buildPrompt(evidence, 'en').user) as {usage: object}
+    expect(none.usage).not.toHaveProperty('scripts')
+    const built = buildPrompt(
+      makeEvidence({
+        usage: {
+          ...evidence.usage,
+          scripts: [
+            {
+              file: 'package.json',
+              line: 7,
+              name: 'typecheck',
+              command: 'tsc --noEmit',
+            },
+          ],
+        },
+      }),
+      'en',
+    )
+    const data = JSON.parse(built.user) as {usage: {scripts: unknown[]}}
+    expect(data.usage.scripts).toEqual([
+      {
+        id: 'U2',
+        file: 'package.json',
+        name: 'typecheck',
+        command: 'tsc --noEmit',
+      },
+    ])
+    expect(built.refs.get('U2')).toEqual({
+      id: 'U2',
+      kind: 'usage',
+      label: 'package.json:7',
+      short: 'package.json:7',
+      location: 'package.json:7',
+      script: true,
+    })
+    expect(built.usageComplete).toBe(true)
+    // Scripts past the cap are usage the prompt does not show: a change cannot be ruled out.
+    const cut = buildPrompt(
+      makeEvidence({
+        usage: {
+          ...evidence.usage,
+          scripts: [{file: 'package.json', line: 7, name: 't', command: 'tsc'}],
+          scriptsOmitted: 2,
+        },
+      }),
+      'en',
+    )
+    expect(
+      (JSON.parse(cut.user) as {usage: {scriptsOmitted: number}}).usage
+        .scriptsOmitted,
+    ).toBe(2)
+    expect(cut.usageComplete).toBe(false)
+  })
+
   it('says when the usage it shows is not all of it, calls cut by the scan or the budget included', () => {
     const full = buildPrompt(evidence, 'en')
     const shown = JSON.parse(full.user) as {
