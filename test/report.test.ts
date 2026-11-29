@@ -832,6 +832,11 @@ describe('package details', () => {
     expect(renderMarkdown(report([p]))).toContain(
       '외 1건. 그중 우리 코드가 쓰는 멤버: `string`. 쓰는 곳',
     )
+    // Nor when a file could not be scanned: it may take them.
+    e.usage = {...usage(['object']), status: 'failed'}
+    expect(renderMarkdown(report([p]))).not.toContain('우리 코드가')
+    e.usage = {...usage(['string']), status: 'failed'}
+    expect(renderMarkdown(report([p]))).toContain('그중 우리 코드가 쓰는 멤버')
     // Nor when the package is also used through a namespace or a re-export.
     e.usage = {...usage([]), usedMembers: {p: {'*': ['*'], z: ['object']}}}
     expect(renderMarkdown(report([p]))).not.toContain('우리 코드가')

@@ -172,6 +172,13 @@ describe('diffApi', async () => {
             before: 'export declare function string(): string;',
             after: 'export declare function string(params?: object): string;',
           },
+          // A namespace inside it, now for types alone.
+          {
+            name: 'sub',
+            kind: 'changed',
+            before: 'export declare const one: 1;\n',
+            after: 'export type export declare const one: 1;\n',
+          },
           {
             name: 'withParser',
             kind: 'added',

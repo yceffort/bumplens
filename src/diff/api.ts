@@ -171,13 +171,15 @@ function namespaceMembers(
     const decls = (resolved.declarations ?? []).filter((d) =>
       within(d.getSourceFile().fileName, root),
     )
-    // `export type {foo}` leaves the declaration as it was and takes the value away.
+    // `export type {foo}` and `export type * as sub` leave the declaration as it was and take the
+    // value away.
     const typeOnly =
       alias &&
       (symbol.declarations ?? []).some(
         (d) =>
-          ts.isExportSpecifier(d) &&
-          (d.isTypeOnly || d.parent.parent.isTypeOnly),
+          (ts.isExportSpecifier(d) &&
+            (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
+          (ts.isNamespaceExport(d) && d.parent.isTypeOnly),
       )
     members.set(
       symbol.name,

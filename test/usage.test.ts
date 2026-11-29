@@ -237,7 +237,8 @@ describe('scanUsage', () => {
         toString: ['call'],
         z: ['boolean', 'infer', 'nested', 'number', 'object', 'string'],
       },
-      'pkg/sub': {z: ['fromRequire']},
+      // What a require gives is followed less far than an import: any member may be taken there.
+      'pkg/sub': {'*': ['*'], z: ['fromRequire']},
     })
     // They are no exports of the package: the names the floor reads stay as they were.
     expect(usage.usedNames).toEqual(['other', 'plain', 'toString', 'z'])
@@ -265,6 +266,9 @@ describe('scanUsage', () => {
       "import * as p from 'pkg'\np.z.string()\n",
       "import p from 'pkg'\np.z.string()\n",
       "const p = require('pkg')\np.z.string()\n",
+      "require('pkg').z.string()\n",
+      "const {z: {string}} = require('pkg')\nstring()\n",
+      "const p = import('pkg')\n",
       "export {z} from 'pkg'\n",
       "export * from 'pkg'\n",
     ])

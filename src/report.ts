@@ -1160,9 +1160,13 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
           declaration(change, m, taken ? new Set(taken.members) : undefined),
           at,
           // That none of the changed members is taken can be said only when every use of the
-          // import was seen to take a member: passed on whole, any of them may be.
+          // import was seen to take a member: passed on whole, or in a file the scan could not
+          // read, any of them may be.
           taken &&
-            (changed.length > 0 || (!taken.open && taken.members.length > 0))
+            (changed.length > 0 ||
+              (!taken.open &&
+                taken.members.length > 0 &&
+                e.usage.status === 'ok'))
             ? m.takenMembers(list(changed), list(taken.members))
             : '',
         ),

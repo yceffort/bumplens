@@ -805,8 +805,10 @@ function scanFile(
   const lines = text.split('\n')
   return sites.map((pending) => {
     const {owners, bindings: _bindings, names: _names, taken, ...site} = pending
-    // Held whole, the package gives up its exports where the scan does not follow: `p.z.string()`.
-    const whole = owners.length > 0 || site.kind === 'export-from'
+    // Held whole, the package gives up its exports where the scan does not follow: `p.z.string()`
+    // through a namespace or a default import, `require('p').z.string()`, a re-export. Only a
+    // static import of names alone is followed all the way.
+    const whole = owners.length > 0 || site.kind !== 'import'
     const picked = new Set<number>()
     for (const index of usedLines.get(pending) ?? []) {
       for (
