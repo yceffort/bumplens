@@ -1,3 +1,7 @@
+import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+
 import {beforeAll, describe, expect, it} from 'vitest'
 
 import {
@@ -163,6 +167,58 @@ describe('collectEvidence', () => {
     )
     expect(unknown.later).toMatchObject({clean: '2.2.0', cleanChecked: false})
     expect(unknown.later?.cleanDeprecated).toBeUndefined()
+  })
+
+  it('finds the scripts that run a package nothing imports, and says when one could not be read', async () => {
+    const version = (v: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'bumplens-cli-'))
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({
+          name: 'fixture-cli',
+          version: v,
+          bin: {fcli: 'cli.js'},
+        }),
+      )
+      writeFileSync(join(dir, 'cli.js'), `console.log('${v}')\n`)
+      return dir
+    }
+    const packed = await packFixtures({
+      'fixture-cli@1.0.0': version('1.0.0'),
+      'fixture-cli@2.0.0': version('2.0.0'),
+    })
+    const cwd = await gitRepo({
+      'package.json': JSON.stringify({scripts: {lint: 'fcli .'}}),
+    })
+    const cli: Bump = {
+      ...bump,
+      name: 'fixture-cli',
+      importNames: ['fixture-cli'],
+    }
+    const ctx = context({
+      cwd,
+      osv: false,
+      github: false,
+      npm: fakeNpm({
+        'fixture-cli': {tarballs: packed, versions: ['1.0.0', '2.0.0']},
+      }),
+    })
+    const e = await collectEvidence(cli, ctx)
+    expect(e.usage).toMatchObject({
+      status: 'ok',
+      total: 0,
+      scripts: [
+        {file: 'package.json', line: 1, name: 'lint', command: 'fcli .'},
+      ],
+    })
+    // A package.json that is there and cannot be read: the usage is not all there is to know.
+    mkdirSync(join(cwd, 'packages/x/package.json'), {recursive: true})
+    const partial = await collectEvidence(
+      {...cli, importers: ['.', 'packages/x']},
+      {...ctx, allImporters: ['.', 'packages/x']},
+    )
+    expect(partial.usage.status).toBe('failed')
+    expect(partial.usage.scripts).toHaveLength(1)
   })
 
   it('does not scan usage for transitive bumps', async () => {

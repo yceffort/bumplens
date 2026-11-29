@@ -872,6 +872,53 @@ const RUNNERS = new Set([
   'dotenv',
 ])
 
+/** Flags of those runners that take the next word as their value, which is then no command. */
+const VALUE_FLAGS = new Set([
+  '--filter',
+  '-F',
+  '-C',
+  '--dir',
+  '--prefix',
+  '-w',
+  '--workspace',
+  '--cwd',
+  '-p',
+  '--package',
+  '-e',
+])
+
+/**
+ * A script as its commands, each a list of words, split the way a shell does: quotes group words
+ * and are dropped, so a quoted sentence is one word and a quoted path is the path.
+ */
+function shellCommands(script: string): string[][] {
+  const commands: string[][] = [[]]
+  let word: string | undefined
+  let quote = ''
+  const end = () => {
+    if (word !== undefined) (commands.at(-1) as string[]).push(word)
+    word = undefined
+  }
+  for (let i = 0; i < script.length; i++) {
+    const ch = script[i] as string
+    if (quote) {
+      if (ch === quote) quote = ''
+      else word += ch === '\\' && quote === '"' ? (script[++i] ?? '') : ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      word ??= ''
+    } else if (ch === '\\') word = (word ?? '') + (script[++i] ?? '')
+    else if (/\s/.test(ch)) end()
+    else if (';&|()`'.includes(ch)) {
+      end()
+      commands.push([])
+    } else word = (word ?? '') + ch
+    if (ch === '\n' && !quote) commands.push([])
+  }
+  end()
+  return commands
+}
+
 /**
  * Whether a script runs one of `bins`: as the first word of a command, or after `VAR=value` words,
  * runners (`npx`, `pnpm exec`, `cross-env`) and their flags, by its name or by its path in
@@ -879,30 +926,33 @@ const RUNNERS = new Set([
  * `echo "run tsc first"`. A wrapper not listed here hides the command it runs.
  */
 function runs(script: string, bins: Set<string>): boolean {
-  for (const command of script.split(/[;&|()\n]+/)) {
-    let flagValue = false
-    for (const word of command.trim().split(/\s+/)) {
+  for (const words of shellCommands(script))
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i] as string
+      if (word.startsWith('-')) {
+        if (VALUE_FLAGS.has(word)) i++
+        continue
+      }
       const at = word.lastIndexOf('.bin/')
       if (bins.has(at === -1 ? word : word.slice(at + 5))) return true
-      if (word.startsWith('-')) flagValue = word !== '--'
-      // The word after a flag may be its value: `pnpm --filter web exec tsc`.
-      else if (flagValue || /^\w+=/.test(word) || RUNNERS.has(word))
-        flagValue = false
-      else break
+      if (!/^\w+=/.test(word) && !RUNNERS.has(word)) break
     }
-  }
   return false
 }
 
-/** Scripts in the importers' package.json files that run one of `bins` (see `runs`). */
+/**
+ * Scripts in the importers' package.json files that run one of `bins` (see `runs`). `failed` when a
+ * package.json that is there could not be read: the scripts found are then not all of them.
+ */
 export function scanScripts(opts: {
   cwd: string
   importers: string[]
   bins: string[]
-}): ScriptUse[] {
-  if (opts.bins.length === 0) return []
+}): {scripts: ScriptUse[]; failed: boolean} {
+  const scripts: ScriptUse[] = []
+  let failed = false
+  if (opts.bins.length === 0) return {scripts, failed}
   const bins = new Set(opts.bins)
-  const found: ScriptUse[] = []
   for (const importer of opts.importers) {
     const file = importer === '.' ? 'package.json' : `${importer}/package.json`
     let source: ts.JsonSourceFile
@@ -913,27 +963,28 @@ export function scanScripts(opts: {
       const inside = relative(realpathSync(opts.cwd), path)
       if (isAbsolute(inside) || inside.split(sep)[0] === '..') continue
       source = ts.parseJsonText(file, readFileSync(path, 'utf8'))
-    } catch {
-      // No package.json to read here: there is nothing to find in it.
+    } catch (error) {
+      // No package.json here: there is nothing to find in it.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed = true
       continue
     }
     const properties = (node: ts.Node | undefined) =>
       node && ts.isObjectLiteralExpression(node)
         ? node.properties.filter(ts.isPropertyAssignment)
         : []
-    const scripts = properties(source.statements[0]?.expression).findLast(
+    const listed = properties(source.statements[0]?.expression).findLast(
       (p) => ts.isStringLiteral(p.name) && p.name.text === 'scripts',
     )
-    for (const script of properties(scripts?.initializer)) {
+    for (const script of properties(listed?.initializer)) {
       const {name, initializer: text} = script
       if (
+        scripts.length >= MAX_SCRIPTS ||
         !ts.isStringLiteral(name) ||
         !ts.isStringLiteral(text) ||
         !runs(text.text, bins)
       )
         continue
-      if (found.length >= MAX_SCRIPTS) return found
-      found.push({
+      scripts.push({
         file,
         line:
           source.getLineAndCharacterOfPosition(script.getStart(source)).line +
@@ -943,5 +994,5 @@ export function scanScripts(opts: {
       })
     }
   }
-  return found
+  return {scripts, failed}
 }

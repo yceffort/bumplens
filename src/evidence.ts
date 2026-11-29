@@ -173,12 +173,17 @@ export async function collectEvidence(
       manifest = diffManifest(readManifest(dirA), target)
       // A compiler or a test runner is run, not imported: its use is in the scripts.
       if (bump.direct && usage.status !== 'disabled') {
-        const scripts = scanScripts({
+        const {scripts, failed} = scanScripts({
           cwd: ctx.cwd,
           importers: bump.importers,
           bins: binNames(target),
         })
-        if (scripts.length > 0) usage = {...usage, scripts}
+        usage = {
+          ...usage,
+          ...(scripts.length > 0 ? {scripts} : {}),
+          // A package.json that could not be read leaves the scan incomplete, as a source file does.
+          ...(failed ? {status: 'failed' as const} : {}),
+        }
       }
       try {
         // The newer of the two versions is the one whose changelog covers the range.

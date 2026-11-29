@@ -770,7 +770,7 @@ describe('scripts that run a package as a command', () => {
           'linked-dir',
         ],
         bins: ['tsc'],
-      }),
+      }).scripts,
     ).toEqual([])
     // A link that stays inside the repository is read.
     mkdirSync(join(dir, 'packages/a'), {recursive: true})
@@ -779,7 +779,9 @@ describe('scripts that run a package as a command', () => {
       JSON.stringify({scripts: {build: 'tsc'}}),
     )
     symlinkSync(join(dir, 'packages/a'), join(dir, 'a'))
-    expect(scanScripts({cwd: dir, importers: ['a'], bins: ['tsc']})).toEqual([
+    expect(
+      scanScripts({cwd: dir, importers: ['a'], bins: ['tsc']}).scripts,
+    ).toEqual([
       {file: 'a/package.json', line: 1, name: 'build', command: 'tsc'},
     ])
   })
@@ -810,7 +812,8 @@ describe('scripts that run a package as a command', () => {
       JSON.stringify({scripts: {build: 'tsc && vite build'}}),
     )
     expect(
-      scanScripts({cwd: dir, importers: ['.', 'apps/web'], bins: ['tsc']}),
+      scanScripts({cwd: dir, importers: ['.', 'apps/web'], bins: ['tsc']})
+        .scripts,
     ).toEqual([
       {
         file: 'package.json',
@@ -835,12 +838,25 @@ describe('scripts that run a package as a command', () => {
     // Only the importers the bump is in are read, and a package without commands matches nothing.
     expect(
       scanScripts({cwd: dir, importers: ['apps/web'], bins: ['vitest']}),
-    ).toEqual([])
-    expect(scanScripts({cwd: dir, importers: ['.'], bins: []})).toEqual([])
-    // An importer without a readable package.json is passed over.
+    ).toEqual({scripts: [], failed: false})
+    expect(scanScripts({cwd: dir, importers: ['.'], bins: []})).toEqual({
+      scripts: [],
+      failed: false,
+    })
+    // An importer without a package.json has no scripts; one that is there and cannot be read
+    // leaves the scan incomplete, as a source file that cannot be read does.
     expect(
       scanScripts({cwd: dir, importers: ['missing'], bins: ['tsc']}),
-    ).toEqual([])
+    ).toEqual({scripts: [], failed: false})
+    mkdirSync(join(dir, 'broken/package.json'), {recursive: true})
+    expect(
+      scanScripts({cwd: dir, importers: ['broken', '.'], bins: ['vitest']}),
+    ).toEqual({
+      scripts: [
+        {file: 'package.json', line: 7, name: 'test', command: 'vitest run'},
+      ],
+      failed: true,
+    })
   })
 
   it('takes a name for a run only where a command stands', () => {
@@ -849,8 +865,12 @@ describe('scripts that run a package as a command', () => {
       // An argument or quoted text names the command without running it.
       clean: 'rimraf ./cache/tsc coverage/vitest',
       hint: 'echo "Please run tsc before committing"',
+      quoted: 'echo "Do not run; tsc --noEmit"',
       add: 'pnpm add -D vitest',
       serve: 'vite serve',
+      // A runner's own flag takes no word after it, and the value of one that does is no command.
+      other: 'npx --no-install echo vitest',
+      value: 'pnpm --filter vitest exec eslint .',
       // Past assignments, runners and their flags, the command is run.
       env: 'NODE_ENV=production tsc -p .',
       cross: 'cross-env NODE_ENV=test vitest run',
@@ -858,6 +878,7 @@ describe('scripts that run a package as a command', () => {
       filter: 'pnpm --filter web exec tsc -b',
       dotenv: 'dotenv -e .env -- vitest',
       sub: 'echo $(tsc --version)',
+      path: '"./node_modules/.bin/tsc" --noEmit',
     }
     writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
     expect(
@@ -865,7 +886,7 @@ describe('scripts that run a package as a command', () => {
         cwd: dir,
         importers: ['.'],
         bins: ['tsc', 'vitest', 'serve'],
-      }).map((s) => s.name),
-    ).toEqual(['env', 'cross', 'npx', 'filter', 'dotenv', 'sub'])
+      }).scripts.map((s) => s.name),
+    ).toEqual(['env', 'cross', 'npx', 'filter', 'dotenv', 'sub', 'path'])
   })
 })
