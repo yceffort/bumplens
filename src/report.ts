@@ -232,7 +232,7 @@ function clip(value: string, max: number): string {
 }
 
 /** Makes the package-controlled values a floor reason carries safe for the sentence they go into. */
-function safeReason(reason: FloorReason): FloorReason {
+function safeReason(reason: FloorReason, advisories: Vuln[] = []): FloorReason {
   switch (reason.code) {
     case 'export-removed':
     case 'export-changed':
@@ -243,9 +243,16 @@ function safeReason(reason: FloorReason): FloorReason {
         ...reason,
         specifier: codeSafe(clip(reason.specifier, MAX_NAME), true),
       }
+    // Linked where the caller hands over the advisories: a spelled-out reason, never a cell's count.
     case 'vuln-introduced':
     case 'vuln-remaining':
-      return {...reason, ids: reason.ids.map(escapeText)}
+      return {
+        ...reason,
+        ids: reason.ids.map((id) => {
+          const url = advisories.find((v) => v.id === id)?.url
+          return url ? link(id, url) : escapeText(id)
+        }),
+      }
     case 'deprecated':
       return {...reason, message: escapeText(clip(reason.message, MAX_ENTRY))}
     // The command goes only into the checks, where it is shown on its own.
@@ -422,13 +429,23 @@ function leadOf(p: PackageReport): Lead | null {
   return {source: 'llm', ...base}
 }
 
+/** The advisories a vulnerability reason names: those the target version is affected by. */
+function affecting(p: PackageReport): Vuln[] {
+  return [...p.evidence.osv.toOnly, ...p.evidence.osv.both]
+}
+
 function blockedNames(sources: BlockedSource[], m: Messages): string {
   return sources.map((s) => m.sources[s]).join(', ')
 }
 
-function leadText(lead: Lead, m: Messages, short: boolean): string {
+function leadText(
+  lead: Lead,
+  m: Messages,
+  short: boolean,
+  advisories: Vuln[] = [],
+): string {
   const reason = lead.reason
-    ? `${(short ? m.reasonShort : m.reason)(safeReason(lead.reason))}${lead.more > 0 ? m.more(lead.more) : ''}`
+    ? `${(short ? m.reasonShort : m.reason)(safeReason(lead.reason, advisories))}${lead.more > 0 ? m.more(lead.more) : ''}`
     : null
   const blocked = lead.blocked.length > 0 ? blockedNames(lead.blocked, m) : null
   switch (lead.source) {
@@ -1821,7 +1838,7 @@ function openChanges(
 function decision(p: PackageReport, m: Messages, codeUrl?: string): string {
   const lead = leadOf(p)
   const head = `**${m.decision}**: ${m.verdict[p.verdict]}`
-  const rules = lead ? `, ${leadText(lead, m, false)}` : ''
+  const rules = lead ? `, ${leadText(lead, m, false, affecting(p))}` : ''
   if (!p.llm) return `${head}${rules}.`
   if (p.llm.verdict !== p.verdict)
     return `${head}${rules}. ${m.rulesStricter(m.verdict[p.llm.verdict])}`
@@ -1940,9 +1957,10 @@ function details(
   if (p.reasons.length > 0 || p.safeBlocked.length > 0 || p.raised) {
     lines.push('', `### ${m.floor}`, '')
     lines.push(
-      ...capped(p.reasons, (r) => `- ${m.reason(safeReason(r))}`).map((l) =>
-        l.replace(/^ {2}/, ''),
-      ),
+      ...capped(
+        p.reasons,
+        (r) => `- ${m.reason(safeReason(r, affecting(p)))}`,
+      ).map((l) => l.replace(/^ {2}/, '')),
     )
     lines.push(...p.safeBlocked.map((s) => `- ${m.blocked(s)}`))
     if (p.raised) lines.push(`- ${m.raised}`)
@@ -2068,7 +2086,7 @@ function summaryBox(
       : ''
     const change = changeHeadline(p, m, false, codeUrl)
     lines.push(
-      `> - ${code(p.bump.name)} ${versions(p.bump)}${scope}, ${m.verdict[p.verdict]}${lead ? `: ${leadText(lead, m, false)}` : ''}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}${collected === m.evidenceOk ? '' : ` ${m.headers[6]}: ${collected}.`}`,
+      `> - ${code(p.bump.name)} ${versions(p.bump)}${scope}, ${m.verdict[p.verdict]}${lead ? `: ${leadText(lead, m, false, affecting(p))}` : ''}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}${collected === m.evidenceOk ? '' : ` ${m.headers[6]}: ${collected}.`}`,
     )
   }
   if (flagged.length > leads)

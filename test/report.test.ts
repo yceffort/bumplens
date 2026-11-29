@@ -431,7 +431,7 @@ describe('summary box', () => {
     expect(md).toContain('> [!CAUTION]')
     expect(md).toContain('분석 2개: 🔴 위험 1, ✅ 안전 1.')
     expect(md).toContain(
-      '> - `p` 1.0.0 → 1.1.0, 🔴 위험: 새로 생기는 취약점: GHSA-new 외 1건 (결정론적 규칙). 보안 변화: 해소 1, 신규 1, 남음 0.',
+      '> - `p` 1.0.0 → 1.1.0, 🔴 위험: 새로 생기는 취약점: [GHSA-new](https://osv.dev/vulnerability/GHSA-new) 외 1건 (결정론적 규칙). 보안 변화: 해소 1, 신규 1, 남음 0.',
     )
     expect(md).toContain(
       '🔴 위험 1, ✅ 안전 1. 전체 취약점 변화: 해소 1, 신규 1, 남음 0.',
@@ -1110,6 +1110,32 @@ describe('package details', () => {
     ]
     const md = renderMarkdown(report([p]))
     expect(md).toMatch(/x+OLD` → `…x+NEW`/)
+  })
+
+  it('links the advisories in a spelled-out verdict reason and counts them in a cell', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'vuln-remaining', ids: ['GHSA-aaaa', 'GHSA-gone']}],
+    })
+    p.evidence.osv = {
+      status: 'ok',
+      fromOnly: [],
+      both: [vuln('GHSA-aaaa', 'HIGH')],
+      toOnly: [],
+      detailed: 1,
+    }
+    const md = renderMarkdown(beside(p))
+    const reason =
+      '여전히 남는 취약점: [GHSA-aaaa](https://osv.dev/vulnerability/GHSA-aaaa), GHSA-gone'
+    // The summary box, the open verdict and the folded reasons spell the reason out.
+    expect(md).toContain(`🟡 검토 필요: ${reason} (결정론적 규칙).`)
+    expect(md).toContain(`**판단**: 🟡 검토 필요, ${reason} (결정론적 규칙).`)
+    expect(md).toContain(`- ${reason}\n`)
+    // The table cell and the folded summary only count.
+    expect(md).toContain('| 🟡 검토 필요 | 남는 취약점 2건 |')
+    expect(md).toContain('🟡 검토 필요, 남는 취약점 2건</summary>')
+    expect(renderMarkdown(beside(p, {language: 'en'}))).toContain(
+      '**Verdict**: 🟡 review, still affected by [GHSA-aaaa](https://osv.dev/vulnerability/GHSA-aaaa), GHSA-gone (deterministic rule).',
+    )
   })
 
   it('counts severities it knows and leaves the rest unknown', () => {
