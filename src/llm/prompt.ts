@@ -102,6 +102,7 @@ Rules:
 - Keep each change "summary" under 600 characters: two or three sentences, the condition included.
 - Put code identifiers, option names and literal values in backticks.
 - "breaking": decide it for any code that uses the package, not for ours ("applies" says whether ours is affected). True when code written for the old version, as documented, can now fail or get a different result without being changed: an error, rejection or exit where there was none, input that was accepted and is now refused, a removed or renamed API, a changed default, a different return value or status, a type that no longer accepts code that compiled. It is about what code observes, not intent: a fix that changes a result working code could rely on (a URL, a value, a status) is breaking even when the old result was the bug. False for a new opt-in option or API, a fix that only removes an error or a crash, a new warning, and internal changes. When the evidence does not settle it, false, with the condition in the summary.
+- "usage.sites[].snippet" are the lines of our code where a name imported from the package appears, and the two lines after each; every line has its own U id. Cite the line that does what you describe, not the import.
 - "usage.sites[].calls" are calls our code makes on the package and on values that come from it (an instance it created, a callback's parameter), each with its own U id and line, and the key paths of its object arguments ("options", three levels deep, at most 12, with a last "…" when some could not be read or did not fit): only without "…" was a key path not among them, three levels deep or less, left out of those object literals.
 - "usage.scripts" are the package.json scripts that run a command the package installs (a compiler, a test runner, a linter), each with its own U id: how our project uses a package nothing imports. Workflows, hooks and other tools can run the command too and are not scanned: a script can show that a change applies ("yes", cite it), never that it does not.
 - "applies": whether our code does what the change concerns: calls the changed function, passes the changed option, relies on the changed behavior. "yes" only when a cited usage call or site is exactly that; cite it. "no" only when "usage.complete" is true, the usage evidence covers the calls the change concerns and none does it, including a new API our code does not call; cite the U ids you checked. With "usage.complete" false (a site's "callsOmitted", sites left out, a file the scan could not read), never "no". "unknown" for changes every user gets the same way (a dependency range, an internal refactor) and whenever you are not sure: the scan can miss calls made through other files or wrappers.
@@ -488,31 +489,48 @@ export function buildPrompt(
         e.usage.sites.length === e.usage.total &&
         e.usage.sites.every((s) => !s.callsOmitted) &&
         !e.usage.scriptsOmitted,
-      sites: e.usage.sites.map((s) => ({
-        id: ref('U', {
-          kind: 'usage',
-          label: `${s.file}:${s.line}`,
-          short: `${s.file}:${s.line}`,
-          location: `${s.file}:${s.line}`,
-        }),
-        specifier: s.specifier,
-        imported: s.imported,
-        members: s.members,
-        snippet: s.snippet,
-        // Each call is citable on its own line, so a change can point at the call it concerns.
-        calls: (s.calls ?? []).map((c) => ({
-          id: ref('U', {
+      sites: e.usage.sites.map((s) => {
+        const at = (line: number) => {
+          const location = `${s.file}:${line}`
+          return ref('U', {
             kind: 'usage',
-            label: `${s.file}:${c.line}`,
-            short: `${s.file}:${c.line}`,
-            location: `${s.file}:${c.line}`,
-          }),
+            label: location,
+            short: location,
+            location,
+          })
+        }
+        const id = at(s.line)
+        // Each call is citable on its own line, so a change can point at the call it concerns.
+        const calls = (s.calls ?? []).map((c) => ({
+          id: at(c.line),
           line: c.line,
           text: c.text,
           ...(c.options.length > 0 ? {options: c.options} : {}),
-        })),
-        ...(s.callsOmitted ? {callsOmitted: s.callsOmitted} : {}),
-      })),
+        }))
+        // So is each line of the snippet: what our code does with a value (logs a caught error,
+        // reads a field of it) is often no call on the package. A line takes the id of the import or
+        // the call on it, when there is one.
+        const lines = new Map([
+          [s.line, id],
+          ...calls.map((c) => [c.line, c.id] as const),
+        ])
+        const snippet = s.snippet.map((text) => {
+          const line = Number(/^(\d+): /.exec(text)?.[1])
+          let cited = lines.get(line)
+          if (!cited)
+            lines.set(line, (cited = Number.isNaN(line) ? id : at(line)))
+          return {id: cited, text}
+        })
+        return {
+          id,
+          specifier: s.specifier,
+          imported: s.imported,
+          members: s.members,
+          snippet,
+          calls,
+          ...(s.callsOmitted ? {callsOmitted: s.callsOmitted} : {}),
+        }
+      }),
       // A compiler or a test runner is run, not imported: its scripts are where our project uses it.
       ...(e.usage.scripts?.length
         ? {
@@ -881,7 +899,7 @@ export function buildPrompt(
     const items: {id: string}[] = [
       ...evidence.apiChanges.flatMap((d) => d.changes),
       ...evidence.usage.sites,
-      ...evidence.usage.sites.flatMap((s) => s.calls),
+      ...evidence.usage.sites.flatMap((s) => [...s.snippet, ...s.calls]),
       ...(evidence.usage.scripts ?? []),
       ...evidence.vulnerabilities.resolved,
       ...evidence.vulnerabilities.remaining,

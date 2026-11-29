@@ -63,7 +63,7 @@ const evidence = makeEvidence({
 describe('buildPrompt', () => {
   it('assigns ids to every citable item and asks for the language', () => {
     const {system, user, refs} = buildPrompt(evidence, 'en')
-    expect([...refs.keys()].sort()).toEqual(['I1', 'R1', 'U1', 'V1'])
+    expect([...refs.keys()].sort()).toEqual(['I1', 'R1', 'U1', 'U2', 'V1'])
     expect(refs.get('U1')).toMatchObject({location: 'src/a.ts:3'})
     expect(refs.get('I1')?.url).toBe('https://github.com/o/r/issues/9')
     expect(user).toContain('"id":"U1"')
@@ -989,6 +989,50 @@ describe('buildPrompt for what changed', () => {
       expect(x.patch).toMatch(/\n@@[^\n]*\n[-+][bc]/)
   })
 
+  it('gives each line of a usage snippet an id, that of the import or the call on it when there is one', () => {
+    const built = buildPrompt(
+      makeEvidence({
+        usage: {
+          ...evidence.usage,
+          sites: [
+            {
+              ...(evidence.usage.sites[0] as (typeof evidence.usage.sites)[0]),
+              snippet: [
+                "3: import {run, RunError} from 'p'",
+                '9: if (error instanceof RunError) {',
+                '10: console.error(JSON.stringify(error))',
+                '12: run({a: 1})',
+              ],
+              calls: [{line: 12, text: 'run({a: 1})', options: ['a']}],
+            },
+          ],
+        },
+      }),
+      'en',
+    )
+    const data = JSON.parse(built.user) as {
+      usage: {sites: {id: string; snippet: unknown[]; calls: unknown[]}[]}
+    }
+    expect(data.usage.sites[0]?.id).toBe('U1')
+    expect(data.usage.sites[0]?.calls).toEqual([
+      {id: 'U2', line: 12, text: 'run({a: 1})', options: ['a']},
+    ])
+    // What our code does with a caught error is no call on the package: its line is cited by itself.
+    expect(data.usage.sites[0]?.snippet).toEqual([
+      {id: 'U1', text: "3: import {run, RunError} from 'p'"},
+      {id: 'U3', text: '9: if (error instanceof RunError) {'},
+      {id: 'U4', text: '10: console.error(JSON.stringify(error))'},
+      {id: 'U2', text: '12: run({a: 1})'},
+    ])
+    expect(built.refs.get('U4')).toEqual({
+      id: 'U4',
+      kind: 'usage',
+      label: 'src/a.ts:10',
+      short: 'src/a.ts:10',
+      location: 'src/a.ts:10',
+    })
+  })
+
   it('gives each script that runs the package a usage id of its own', () => {
     const none = JSON.parse(buildPrompt(evidence, 'en').user) as {usage: object}
     expect(none.usage).not.toHaveProperty('scripts')
@@ -1011,14 +1055,14 @@ describe('buildPrompt for what changed', () => {
     const data = JSON.parse(built.user) as {usage: {scripts: unknown[]}}
     expect(data.usage.scripts).toEqual([
       {
-        id: 'U2',
+        id: 'U3',
         file: 'package.json',
         name: 'typecheck',
         command: 'tsc --noEmit',
       },
     ])
-    expect(built.refs.get('U2')).toEqual({
-      id: 'U2',
+    expect(built.refs.get('U3')).toEqual({
+      id: 'U3',
       kind: 'usage',
       label: 'package.json:7',
       short: 'package.json:7',
@@ -1155,11 +1199,21 @@ describe('buildPrompt for what changed', () => {
         })),
       },
     })
-    const data = JSON.parse(buildPrompt(e, 'en').user) as {
-      usage: {sites: {snippet: string[]}[]}
+    const built = buildPrompt(e, 'en')
+    const data = JSON.parse(built.user) as {
+      usage: {sites: {snippet: {id: string}[]}[]}
     }
     expect(data.usage.sites).toHaveLength(30)
     expect(data.usage.sites.every((x) => x.snippet.length === 6)).toBe(true)
+    // A line that was cut takes its id with it: only what the prompt shows can be cited.
+    expect([...built.refs.keys()].filter((id) => id.startsWith('U'))).toEqual(
+      data.usage.sites.flatMap((x) => [
+        ...new Set([
+          (x as unknown as {id: string}).id,
+          ...x.snippet.map((l) => l.id),
+        ]),
+      ]),
+    )
   })
 
   it('says the usage is not complete when the last resort drops a usage site', () => {
