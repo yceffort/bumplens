@@ -923,7 +923,10 @@ function shellCommands(script: string): string[][] {
       quote = ch
       word ??= ''
     } else if (ch === '\\') word = (word ?? '') + (script[++i] ?? '')
-    else if (ch === '\n' || ';&|'.includes(ch)) {
+    else if (ch === '#' && word === undefined) {
+      // A comment runs nothing, up to the end of its line.
+      while (i + 1 < script.length && script[i + 1] !== '\n') i++
+    } else if (ch === '\n' || ';&|'.includes(ch)) {
       end()
       start()
     } else if (/\s/.test(ch)) end()
@@ -962,17 +965,18 @@ function runs(
         if (VALUE_FLAGS.has(word) || (word === '-w' && npm)) i++
         continue
       }
+      // `VAR=value` sets the environment of the command after it, whatever the value names.
+      if (/^\w+=/.test(word)) continue
       const at = word.lastIndexOf('.bin/')
       if (bins.has(at === -1 ? word : word.slice(at + 5))) {
         if (DISPATCHERS.has(runner) && scripts.has(word)) break
         return true
       }
-      if (RUNNERS.has(word)) {
-        runner = word
-        // The package manager named last reads the flags: `npx pnpm -w tsc` is pnpm's `-w`.
-        if (/^(npm|npx|pnpm|pnpx|yarn|bun|bunx)$/.test(word))
-          npm = word === 'npm' || word === 'npx'
-      } else if (!/^\w+=/.test(word)) break
+      if (!RUNNERS.has(word)) break
+      runner = word
+      // The package manager named last reads the flags: `npx pnpm -w tsc` is pnpm's `-w`.
+      if (/^(npm|npx|pnpm|pnpx|yarn|bun|bunx)$/.test(word))
+        npm = word === 'npm' || word === 'npx'
     }
   }
   return false

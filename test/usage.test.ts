@@ -891,6 +891,9 @@ describe('scripts that run a package as a command', () => {
       other: 'npx --no-install echo vitest',
       value: 'pnpm --filter vitest exec eslint .',
       root: 'pnpm -w echo tsc',
+      // A path in an assignment is a value, and a comment runs nothing.
+      assigned: 'COMPILER=./node_modules/.bin/tsc echo done',
+      comment: '# tsc --noEmit && vitest run',
       // After a command substitution the words belong to the command around it again.
       after: 'echo $(node --version) tsc && echo `date` vitest',
       // A runner given the name of a script runs that script, which is read on its own.
