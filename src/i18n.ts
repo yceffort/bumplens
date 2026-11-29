@@ -392,7 +392,9 @@ const ko: Messages = {
   },
   counts: (analyzed, byVerdict, listed) =>
     [
-      analyzed > 0 ? `분석 ${analyzed}개: ${byVerdict}.` : '',
+      analyzed > 0
+        ? `분석 ${analyzed}개${byVerdict ? `: ${byVerdict}` : ''}.`
+        : '',
       listed > 0 ? `분석하지 않은 변경 ${listed}개.` : '',
     ]
       .filter(Boolean)
@@ -778,7 +780,9 @@ const en: Messages = {
   },
   counts: (analyzed, byVerdict, listed) =>
     [
-      analyzed > 0 ? `Analyzed ${analyzed}: ${byVerdict}.` : '',
+      analyzed > 0
+        ? `Analyzed ${analyzed}${byVerdict ? `: ${byVerdict}` : ''}.`
+        : '',
       listed > 0 ? `${listed} changes not analyzed.` : '',
     ]
       .filter(Boolean)

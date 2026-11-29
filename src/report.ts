@@ -1715,10 +1715,18 @@ function changesSection(
 }
 
 /** One line per package for the table: the LLM headline, else what the changelog or files say. */
-function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
+function changeHeadline(
+  p: PackageReport,
+  m: Messages,
+  table: boolean,
+  codeUrl?: string,
+): string {
   // Whole: the prompt keeps it short, and a cut summary tells the reader nothing.
   if (p.llm && p.llm.changes.length > 0)
-    return prose(p.llm.headline, p.refs, {table})
+    return prose(p.llm.headline, p.refs, {
+      table,
+      ...(codeUrl ? {codeUrl} : {}),
+    })
   const first = p.evidence.changelog.entries[0]
   // Whole as well: an entry is at most 300 characters, and the comment budget bounds the table.
   if (first) return escapeText(first.text)
@@ -1994,10 +2002,14 @@ function summaryBox(
   m: Messages,
   leads: number,
   added?: Report['added'],
+  codeUrl?: string,
 ): string[] {
   const findings = added?.findings ?? []
   const lookupFailed = added?.osv === 'failed'
   const worst = overallVerdict({packages, ...(added ? {added} : {})})
+  // One package has no other to be compared with: its line says what its table row would (kind and
+  // collection included), whatever its verdict, and the table is left out.
+  const single = packages.length === 1 && leads > 0
   const byVerdict = (['risky', 'review', 'unknown', 'safe'] as const)
     .map((v) => {
       const count = packages.filter((p) => p.verdict === v).length
@@ -2016,7 +2028,8 @@ function summaryBox(
   const introduced = total((o) => o.toOnly.length)
   const remaining = total((o) => o.both.length)
   // With one flagged package its own line already says this; the total adds news only otherwise.
-  const onlyOne = packages.length === 1 && packages[0]?.verdict !== 'safe'
+  const onlyOne =
+    single || (packages.length === 1 && packages[0]?.verdict !== 'safe')
   const overall =
     resolved + introduced + remaining > 0 && !onlyOne
       ? ` ${m.securityTotal(resolved, introduced, remaining)}`
@@ -2024,12 +2037,20 @@ function summaryBox(
   const held = packages.filter((p) => p.llmSkipped).length
   const lines = [
     `> [!${ALERT[worst]}]`,
-    `> **${m.lead[worst]}** ${m.counts(packages.length, byVerdict, listed)}${held > 0 ? ` ${m.llmLimited(packages.length - held, packages.length)}` : ''}${overall}`,
+    `> **${m.lead[worst]}** ${m.counts(packages.length, single ? '' : byVerdict, listed)}${held > 0 ? ` ${m.llmLimited(packages.length - held, packages.length)}` : ''}${overall}`,
   ]
-  const flagged = packages.filter((p) => p.verdict !== 'safe')
+  const flagged = single
+    ? packages
+    : packages.filter((p) => p.verdict !== 'safe')
   if (flagged.length > 0 || findings.length > 0 || lookupFailed) lines.push('>')
   for (const p of flagged.slice(0, leads)) {
-    const lead = leadOf(p) as Lead
+    const lead = leadOf(p)
+    const scope = single
+      ? ` (${kindCell(p.bump, m)})`
+      : p.bump.dev
+        ? ` (${m.devOnly})`
+        : ''
+    const collected = single ? evidenceCell(p, m) : m.evidenceOk
     const osv = p.evidence.osv
     const security =
       osv.status !== 'disabled' &&
@@ -2045,9 +2066,9 @@ function summaryBox(
           laterDeprecation(found),
         )
       : ''
-    const change = changeHeadline(p, m, false)
+    const change = changeHeadline(p, m, false, codeUrl)
     lines.push(
-      `> - ${code(p.bump.name)} ${versions(p.bump)}${p.bump.dev ? ` (${m.devOnly})` : ''}, ${m.verdict[p.verdict]}: ${leadText(lead, m, false)}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}`,
+      `> - ${code(p.bump.name)} ${versions(p.bump)}${scope}, ${m.verdict[p.verdict]}${lead ? `: ${leadText(lead, m, false)}` : ''}.${security}${later}${change === '-' ? '' : ` ${m.headers[3]}: ${change.replace(/[.。]$/, '')}.`}${collected === m.evidenceOk ? '' : ` ${m.headers[6]}: ${collected}.`}`,
     )
   }
   if (flagged.length > leads)
@@ -2322,25 +2343,41 @@ export function renderMarkdown(
     400
   // The box names at most MAX_LEADS packages, fewer when the budget is small; the table lists all.
   let box: string[] = []
-  for (let leads = MAX_LEADS; leads >= 0; leads--) {
-    box = summaryBox(packages, report.listed.length, m, leads, report.added)
+  let leads = MAX_LEADS
+  for (; leads >= 0; leads--) {
+    box = summaryBox(
+      packages,
+      report.listed.length,
+      m,
+      leads,
+      report.added,
+      opts.codeUrl,
+    )
     if (fixed + box.join('\n').length <= budget) break
   }
+  // A single package is in the box with all its row says: a table of one row would repeat it.
+  const boxed = packages.length === 1 && leads > 0
   // Then the table, row by row while rows fit.
   let room = budget - fixed - box.join('\n').length
   const shown: string[] = []
-  for (const row of rows.slice(0, maxRows)) {
+  for (const row of boxed ? [] : rows.slice(0, maxRows)) {
     if (row.length + 1 > room) break
     room -= row.length + 1
     shown.push(row)
   }
-  const table = rows.length === 0 ? [] : [...tableHead, ...shown]
-  if (shown.length < rows.length) {
-    table.push('', m.omittedRows(rows.length - shown.length, reportPath))
+  const packageRows = rows.length === 0 || boxed ? [] : [...tableHead, ...shown]
+  if (!boxed && shown.length < rows.length) {
+    packageRows.push('', m.omittedRows(rows.length - shown.length, reportPath))
   }
-  if (notAnalyzed.length > 0) table.push('', ...notAnalyzed)
-  if (newPackages.length > 0) table.push('', ...newPackages)
-  if (skippedLine) table.push('', skippedLine)
+  // Without the table of one package, what follows it starts the section itself.
+  const table = [
+    packageRows,
+    notAnalyzed,
+    newPackages,
+    skippedLine ? [skippedLine] : [],
+  ]
+    .filter((section) => section.length > 0)
+    .flatMap((section, index) => (index > 0 ? ['', ...section] : section))
 
   let used =
     [...header, ...box, ...hint, '', ...table, ''].join('\n').length +
@@ -2374,7 +2411,13 @@ export function renderMarkdown(
     item.block = full
   }
   // The hint points at the guide, so it goes only where the guide does.
-  const parts = [...header, ...box, ...(readme ? hint : []), '', ...table, '']
+  const parts = [
+    ...header,
+    ...box,
+    ...(readme ? hint : []),
+    '',
+    ...(table.length > 0 ? [...table, ''] : []),
+  ]
   for (const {block} of placed) parts.push(block, '')
   const omitted = packages.length - placed.length
   if (omitted > 0) parts.push(m.omittedDetails(omitted), '')

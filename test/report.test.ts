@@ -48,6 +48,11 @@ function report(
   }
 }
 
+/** With a second, quiet package: a single one has no table, its row is in the summary box. */
+function beside(p: PackageReport, extra: Partial<Report> = {}): Report {
+  return report([p, pkg('other', 'safe')], extra)
+}
+
 describe('escapeText', () => {
   it('neutralizes HTML and mentions', () => {
     expect(escapeText('<script>@team & co')).toBe(
@@ -92,7 +97,7 @@ describe('renderMarkdown', () => {
   })
 
   it('renders English labels', () => {
-    const md = renderMarkdown(report([pkg('p', 'review')], {language: 'en'}))
+    const md = renderMarkdown(beside(pkg('p', 'review'), {language: 'en'}))
     expect(md).toContain('## bumplens dependency change analysis')
     expect(md).toContain(
       '| Package | Version | Type | Main changes | Verdict |',
@@ -437,6 +442,53 @@ describe('summary box', () => {
     expect(md).toContain('| 🔴 위험 | 새 취약점 1건 외 1건 |')
   })
 
+  it('says the row of a single package in the summary box and leaves the table out', () => {
+    const p = pkg('p', 'review', {
+      reasons: [{code: 'export-changed', name: 'run'}],
+    })
+    p.evidence.osv = {...p.evidence.osv, status: 'disabled'}
+    p.evidence.changelog = {
+      status: 'ok',
+      versions: ['1.1.0'],
+      entries: [{version: '1.1.0', text: 'run takes options'}],
+      truncated: false,
+    }
+    const md = renderMarkdown(report([p]))
+    // One package: its line says what its row would, kind and collection included; the count does
+    // not repeat the verdict, which the line gives.
+    expect(md).toContain(
+      [
+        '> [!WARNING]',
+        '> **사람이 검토할 항목이 있는 변경이 있습니다.** 분석 1개.',
+        '>',
+        '> - `p` 1.0.0 → 1.1.0 (직접, minor), 🟡 검토 필요: 사용 중인 `run` 선언 변경 (결정론적 규칙). 주요 변경: run takes options. 근거 수집: 취약점 꺼짐.',
+      ].join('\n'),
+    )
+    expect(md).not.toContain('| 패키지 |')
+    // A safe one has its line too: nothing else above its details would name it.
+    const safe = pkg('q', 'safe')
+    safe.evidence.bump = {...safe.evidence.bump, dev: true}
+    safe.bump = safe.evidence.bump
+    const one = renderMarkdown(report([safe]))
+    expect(one).toContain(
+      [
+        '> **수집한 근거에서 위험 신호를 찾지 못했습니다. 안전을 보증하지는 않습니다.** 분석 1개.',
+        '>',
+        '> - `q` 1.0.0 → 1.1.0 (직접(dev), minor), ✅ 안전.',
+      ].join('\n'),
+    )
+    expect(one).not.toContain('| 패키지 |')
+    // With two, the table compares them and the box counts the verdicts.
+    const two = renderMarkdown(report([p, safe]))
+    expect(two).toContain('분석 2개: 🟡 검토 필요 1, ✅ 안전 1.')
+    expect(two).toContain('| 패키지 |')
+    expect(two).toContain('> - `p` 1.0.0 → 1.1.0, 🟡 검토 필요:')
+    expect(two).not.toContain('> - `q`')
+    expect(renderMarkdown(report([p], {language: 'en'}))).toContain(
+      '> - `p` 1.0.0 → 1.1.0 (direct, minor), 🟡 review: the declaration of `run`, which we use, changed (deterministic rule). Main changes: run takes options. Evidence: vulnerabilities off.',
+    )
+  })
+
   it('names the LLM as the source when it rated above every deterministic reason', () => {
     const p = pkg('p', 'risky', {
       reasons: [{code: 'export-changed', name: 'run'}],
@@ -454,7 +506,7 @@ describe('summary box', () => {
     expect(md).toContain(
       '🔴 위험: LLM 판정, 결정론적 사유는 사용 중인 `run` 선언 변경.',
     )
-    expect(md).toContain(
+    expect(renderMarkdown(beside(p))).toContain(
       '| 🔴 위험 | LLM 판정, 결정론적 사유는 쓰는 `run` 선언 변경 |',
     )
     expect(md).toContain('LLM이 결정론적 하한보다 높게 판정했습니다.')
@@ -497,10 +549,14 @@ describe('summary box', () => {
       toOnly: [],
       detailed: 2,
     }
-    const md = renderMarkdown(report([fixed]))
+    const md = renderMarkdown(beside(fixed))
     expect(md).toContain('> [!TIP]')
     expect(md).toContain(
-      '분석 1개: ✅ 안전 1. 전체 취약점 변화: 해소 2, 신규 0, 남음 0.',
+      '분석 2개: ✅ 안전 2. 전체 취약점 변화: 해소 2, 신규 0, 남음 0.',
+    )
+    // Alone, its own line says it.
+    expect(renderMarkdown(report([fixed]))).toContain(
+      '> - `fixed` 1.0.0 → 1.1.0 (직접, minor), ✅ 안전. 보안 변화: 해소 2, 신규 0, 남음 0.',
     )
   })
 
@@ -1283,7 +1339,7 @@ describe('review fixes', () => {
     const p = pkg('p', 'review', {
       reasons: [{code: 'export-changed', name: 'run'}],
     })
-    const md = renderMarkdown(report([p]), {budget: 1600})
+    const md = renderMarkdown(beside(p), {budget: 1600})
     expect(md.length).toBeLessThanOrEqual(1600)
     expect(md).toContain('| `p` | 1.0.0 → 1.1.0 |')
     expect(md).not.toContain('이 리포트 읽는 법')
@@ -2076,7 +2132,7 @@ describe('what changed', () => {
     expect(section).toContain(
       '<details><summary>변경 근거 (CHANGELOG, 릴리즈 노트, 바뀐 파일, package.json)</summary>',
     )
-    expect(md).toContain(
+    expect(renderMarkdown(beside(p))).toContain(
       '| `axios` | 1.0.0 → 1.1.0 | 직접, minor | FormData headers changed; data: URLs are size-checked | 🟡 검토 필요 |',
     )
   })
@@ -2169,7 +2225,7 @@ describe('what changed', () => {
     )
     expect(md).toContain('- 그 밖에 바뀐 파일: 번들 1, 문서 1')
     expect(md).toContain('`exports["./dist/node/axios.cjs"]`')
-    expect(md).toContain(
+    expect(renderMarkdown(beside(p))).toContain(
       '| fetch-adapter: set correct Content-Type for Node FormData (#\u200b6998) |',
     )
 
@@ -2184,7 +2240,7 @@ describe('what changed', () => {
     expect(unread).toContain(
       '`CHANGELOG.md`가 있지만 범위 안 버전 절을 읽지 못했습니다. 변경이 없다는 뜻이 아닙니다.',
     )
-    expect(unread).toContain('| 코드 2개 파일 변경 |')
+    expect(renderMarkdown(beside(p))).toContain('| 코드 2개 파일 변경 |')
   })
 
   it('says when the LLM gave no change that passed the evidence check', () => {
@@ -2350,7 +2406,9 @@ describe('what changed', () => {
     )
     expect(md).toContain(': uses `F1` and lib/adapters/fetch.js')
     // The table and the box get the whole headline, code span and its pipe included.
-    expect(md).toContain(`| ${'long headline '.repeat(10)}with \`x\\|y\` |`)
+    expect(renderMarkdown(beside(p))).toContain(
+      `| ${'long headline '.repeat(10)}with \`x\\|y\` |`,
+    )
     expect(md).not.toMatch(/long headline[^|\n]*…/)
     // The box is no table: its code span keeps the pipe as written.
     expect(md).toContain('with `x|y`.')
@@ -2377,7 +2435,7 @@ describe('what changed', () => {
     expect(md).toContain(
       '  - `[x](https://evil.example)`\\` \\` _(릴리즈 노트 기준)_\n',
     )
-    expect(md).toContain('| `<img src=x>`\\` \\` |')
+    expect(renderMarkdown(beside(p))).toContain('| `<img src=x>`\\` \\` |')
     expect(md).not.toContain('```')
   })
 
@@ -2398,7 +2456,7 @@ describe('what changed', () => {
         headline: '`a\\|https://evil.example/y` and `b\\\\|c`',
       },
     })
-    const row = renderMarkdown(report([p]))
+    const row = renderMarkdown(beside(p))
       .split('\n')
       .find((l) => l.startsWith('| `axios`'))
     // Checked with the GitHub markdown API: in a cell, a code span with two backslashes before a pipe
@@ -2610,10 +2668,12 @@ describe('what changed', () => {
     expect(md).toContain(
       `- **${site}: trailers on HTTP/2**: ${site} sets a trailer, as lib/adapters/fetch.js expects.`,
     )
-    // In the table a pipe in a path would end the cell, and the summary box has no commit to link
-    // into: the location stays text there, and a code span in the box.
-    expect(md).toContain('| src/my\\_plugins/a (1).ts:6 trailers |')
-    expect(md).toContain('주요 변경: `src/my_plugins/a (1).ts:6` trailers.')
+    // In the table a pipe in a path would end the cell: the location stays text there. The summary
+    // box is no table, and links it like any other sentence.
+    expect(renderMarkdown(beside(p))).toContain(
+      '| src/my\\_plugins/a (1).ts:6 trailers |',
+    )
+    expect(md).toContain(`주요 변경: ${site} trailers.`)
     // Without a commit to link into (the CLI), a code span.
     expect(renderMarkdown(report([p]))).toContain(
       'Merge once `src/my_plugins/a (1).ts:6` is checked.',
@@ -2915,7 +2975,7 @@ describe('what changed', () => {
     )
     expect(md).toContain('> - `axios` 1.0.0 → 1.1.0, 🟡 검토 필요')
     expect(md).toContain('- **구분**: 직접은 ')
-    const en = renderMarkdown(report([tool], {language: 'en'}))
+    const en = renderMarkdown(beside(tool, {language: 'en'}))
     expect(en).toContain('| `vitest` | 1.0.0 → 1.1.0 | direct (dev), minor |')
     expect(en).toContain(
       '> - `vitest` 1.0.0 → 1.1.0 (development only), 🟡 review',
@@ -3245,7 +3305,7 @@ describe('what changed', () => {
     expect(md).toContain(': `type R = A` → `type R = A | B`. ')
     expect(md).not.toContain('A \\| B`. ')
     // In the table the pipe is escaped, or it would end the cell.
-    expect(md).toContain('| type `R` became `A \\| B` |')
+    expect(renderMarkdown(beside(p))).toContain('| type `R` became `A \\| B` |')
   })
 
   it('groups under an analyzed transitive upgrade too, tells its own removed dependencies, and caps the groups', () => {
