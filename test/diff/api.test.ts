@@ -166,6 +166,13 @@ describe('diffApi', async () => {
             before: 'export declare function helper(): void;',
             after: 'export type export declare function helper(): void;',
           },
+          // Imported as a type alone now and exported as before: gone as a value all the same.
+          {
+            name: 'run',
+            kind: 'changed',
+            before: 'export declare function run(): void;',
+            after: 'export type export declare function run(): void;',
+          },
           {
             name: 'string',
             kind: 'changed',

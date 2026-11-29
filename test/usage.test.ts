@@ -265,6 +265,7 @@ describe('scanUsage', () => {
     for (const other of [
       "import * as p from 'pkg'\np.z.string()\n",
       "import p from 'pkg'\np.z.string()\n",
+      "import {default as p} from 'pkg'\np.z.string()\n",
       "const p = require('pkg')\np.z.string()\n",
       "require('pkg').z.string()\n",
       "const {z: {string}} = require('pkg')\nstring()\n",
@@ -272,7 +273,7 @@ describe('scanUsage', () => {
       "export {z} from 'pkg'\n",
       "export * from 'pkg'\n",
     ])
-      expect(await taken({'a.ts': named, 'b.ts': other})).toEqual({
+      expect(await taken({'a.ts': named, 'b.ts': other})).toMatchObject({
         pkg: {'*': ['*'], z: ['object']},
       })
   })

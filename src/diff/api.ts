@@ -171,15 +171,16 @@ function namespaceMembers(
     const decls = (resolved.declarations ?? []).filter((d) =>
       within(d.getSourceFile().fileName, root),
     )
-    // `export type {foo}` and `export type * as sub` leave the declaration as it was and take the
-    // value away.
-    const typeOnly =
-      alias &&
-      (symbol.declarations ?? []).some(
-        (d) =>
-          (ts.isExportSpecifier(d) &&
-            (d.isTypeOnly || d.parent.parent.isTypeOnly)) ||
-          (ts.isNamespaceExport(d) && d.parent.isTypeOnly),
+    // `export type {foo}`, `export type * as sub` and an `import type {foo}` exported as it is leave
+    // the declaration as it was and take the value away: any step of the alias can be type-only.
+    let typeOnly = false
+    for (
+      let step: ts.Symbol | undefined = symbol, hops = 0;
+      step && step.flags & ts.SymbolFlags.Alias && hops < 16 && !typeOnly;
+      step = checker.getImmediateAliasedSymbol(step), hops++
+    )
+      typeOnly = (step.declarations ?? []).some(
+        ts.isTypeOnlyImportOrExportDeclaration,
       )
     members.set(
       symbol.name,
