@@ -973,8 +973,32 @@ interface UsedChange {
  * Removed or redeclared exports that our code uses, one entry per distinct change: the same change in
  * the import and require conditions is merged, different ones are kept apart. Removals come first,
  * then redeclarations, then changes only through referenced types.
+ *
+ * When our files all read the package under one condition (`usage.condition`), a change under the
+ * other one is `folded` away where the same export changed under ours too: it would say twice that
+ * the export changed, once for types our files do not read. An export that changed under the other
+ * condition alone stays, since the floor names it and nothing else would explain it.
  */
+function usedChangesOf(p: PackageReport): {
+  changes: UsedChange[]
+  folded: number
+} {
+  const all = allUsedChanges(p)
+  const ours = p.evidence.usage.condition
+  if (!ours) return {changes: all, folded: 0}
+  const read = (c: UsedChange) =>
+    c.conditions.some((condition) => condition === ours || condition === 'both')
+  const key = (c: UsedChange) => `${c.specifier}\0${c.change.name}`
+  const shown = new Set(all.filter(read).map(key))
+  const changes = all.filter((c) => read(c) || !shown.has(key(c)))
+  return {changes, folded: all.length - changes.length}
+}
+
 function usedChanges(p: PackageReport): UsedChange[] {
+  return usedChangesOf(p).changes
+}
+
+function allUsedChanges(p: PackageReport): UsedChange[] {
   const e = p.evidence
   if (!e.bump.direct || e.usage.status === 'disabled') return []
   const byChange = new Map<string, UsedChange>()
@@ -1092,7 +1116,8 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   // A removal is an item of its own: its code has to change. Changed declarations all end in the
   // same thing to do, which is said once when there are several.
   const api: {text: string; advice?: string}[] = []
-  for (const {change, specifier, conditions} of usedChanges(p)) {
+  const {changes, folded} = usedChangesOf(p)
+  for (const {change, specifier, conditions} of changes) {
     const at = where(sitesFor(p, specifier, change.name), m, codeUrl)
     const name = code(clip(change.name, MAX_NAME))
     if (change.kind === 'removed')
@@ -1193,6 +1218,14 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
           ),
           ...more,
         ]
+  if (folded > 0 && e.usage.condition)
+    out.push(
+      m.checkCondition(
+        e.usage.condition,
+        e.usage.condition === 'import' ? 'require' : 'import',
+        folded,
+      ),
+    )
   if (e.bump.direct && e.usage.status !== 'disabled') {
     for (const r of p.reasons) {
       if (r.code !== 'entry-removed') continue

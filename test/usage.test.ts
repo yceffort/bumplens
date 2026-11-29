@@ -278,6 +278,62 @@ describe('scanUsage', () => {
       })
   })
 
+  it('says which condition our files read the package under, when they all tell the same one', async () => {
+    const condition = async (files: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), 'bumplens-usage-condition-'))
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, path)), {recursive: true})
+        writeFileSync(join(dir, path), content)
+      }
+      await runOk('git', ['init', '-q'], {cwd: dir})
+      await runOk('git', ['add', '.'], {cwd: dir})
+      const usage = await scanUsage({
+        cwd: dir,
+        importNames: ['pkg'],
+        importers: ['.'],
+        allImporters: ['.'],
+      })
+      return usage.condition
+    }
+    const esm = "import {a} from 'pkg'\n"
+    const module = JSON.stringify({type: 'module'})
+    // In a package with "type": "module" a file is an ES module, whatever compiles it.
+    expect(await condition({'package.json': module, 'src/a.ts': esm})).toBe(
+      'import',
+    )
+    // Without it a compiler or a bundler decides: a TypeScript import may become a require.
+    expect(await condition({'package.json': '{}', 'src/a.ts': esm})).toBe(
+      undefined,
+    )
+    expect(await condition({'src/a.ts': esm})).toBe(undefined)
+    // The nearest package.json decides, not one above it.
+    expect(
+      await condition({
+        'package.json': module,
+        'packages/x/package.json': '{}',
+        'packages/x/a.ts': esm,
+      }),
+    ).toBe(undefined)
+    // The extension tells by itself, and require() is CommonJS wherever it is written.
+    expect(await condition({'a.mts': esm, 'b.mjs': esm})).toBe('import')
+    expect(
+      await condition({
+        'package.json': module,
+        'a.cts': esm,
+        'b.cjs': "const {a} = require('pkg')\n",
+        'c.js': "const {b} = require('pkg')\n",
+      }),
+    ).toBe('require')
+    // Files that read it under different conditions: neither is said.
+    expect(
+      await condition({
+        'package.json': module,
+        'a.ts': esm,
+        'b.cjs': "require('pkg')\n",
+      }),
+    ).toBe(undefined)
+  })
+
   it('is disabled outside a git repository', async () => {
     const plain = mkdtempSync(join(tmpdir(), 'bumplens-plain-'))
     const usage = await scanUsage({
