@@ -919,7 +919,12 @@ function declarationHead(text: string): string {
   return (text.replace(/\s+/g, ' ').split('{')[0] as string).trim()
 }
 
-function declaration(change: ApiChange, m: Messages): string {
+/** What changed in a declaration; the members named in `first` are shown before the others. */
+function declaration(
+  change: ApiChange,
+  m: Messages,
+  first?: Set<string>,
+): string {
   if (change.members?.length) {
     // Member changes do not show a change to the declaration itself, such as becoming type-only.
     const heads =
@@ -933,7 +938,13 @@ function declaration(change: ApiChange, m: Messages): string {
             ),
           ]
         : []
-    const shown = change.members.slice(0, MAX_MEMBERS).map((member) => {
+    const members = first
+      ? [
+          ...change.members.filter((member) => first.has(member.name)),
+          ...change.members.filter((member) => !first.has(member.name)),
+        ]
+      : change.members
+    const shown = members.slice(0, MAX_MEMBERS).map((member) => {
       const name = `${code(clip(member.name, MAX_NAME))} ${m.memberKind[member.kind]}`
       if (member.kind === 'changed' && member.before && member.after)
         return `${name} (${beforeAfter(member.before, member.after)})`
@@ -1051,15 +1062,42 @@ function alerts(p: PackageReport, m: Messages): string[] {
   ]
 }
 
+/**
+ * The members our code takes from the named import `name` of `specifier` (`z.object`), or null when
+ * the scan saw none; `open` when the import is also used whole, so that any member may be taken.
+ * Like `usedFor`, by the real specifier.
+ */
+function takenFrom(
+  e: PackageReport['evidence'],
+  specifier: string,
+  name: string,
+): {members: string[]; open: boolean} | null {
+  // An import named `toString` must not find what every object has.
+  const own = (names: Record<string, string[]>, key: string) =>
+    Object.hasOwn(names, key) ? (names[key] as string[]) : []
+  const used = Object.entries(e.usage.usedMembers ?? {}).filter(
+    ([spec]) =>
+      realSpecifier(spec, e.bump.importNames, e.bump.name) === specifier,
+  )
+  const taken = new Set(used.flatMap(([, names]) => own(names, name)))
+  if (taken.size === 0) return null
+  // Used whole itself, or the package held whole somewhere (a namespace, a re-export).
+  const whole = used.some(([, names]) => own(names, '*').length > 0)
+  const open = taken.delete('*') || whole
+  return {members: [...taken].sort(), open}
+}
+
 function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
   const e = p.evidence
-  const api: string[] = []
+  // A removal is an item of its own: its code has to change. Changed declarations all end in the
+  // same thing to do, which is said once when there are several.
+  const api: {text: string; advice?: string}[] = []
   for (const {change, specifier, conditions} of usedChanges(p)) {
     const at = where(sitesFor(p, specifier, change.name), m, codeUrl)
     const name = code(clip(change.name, MAX_NAME))
     if (change.kind === 'removed')
-      api.push(
-        m.checkRemoved(
+      api.push({
+        text: m.checkRemoved(
           name,
           conditionsText(conditions),
           change.before
@@ -1067,10 +1105,11 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
             : '',
           at,
         ),
-      )
+      })
     else if (change.via)
-      api.push(
-        m.checkVia(
+      api.push({
+        advice: m.adviceVia,
+        text: m.checkVia(
           name,
           conditionsText(conditions),
           escapeText(
@@ -1096,20 +1135,64 @@ function checks(p: PackageReport, m: Messages, codeUrl?: string): string[] {
             .slice(0, MAX_MEMBERS)
             .join(', '),
         ),
-      )
-    else
-      api.push(
-        m.checkChanged(
+      })
+    else {
+      // The exports of a namespace are taken through the import (`z.object`), so the scan knows
+      // which ones our code takes. A class is used through its instances: nothing is said of it.
+      const taken =
+        change.namespace && change.members
+          ? takenFrom(e, specifier, change.name)
+          : null
+      const list = (names: string[]) =>
+        names
+          .slice(0, MAX_WHERE)
+          .map((n) => code(clip(n, MAX_NAME)))
+          .join(', ') +
+        (names.length > MAX_WHERE ? m.more(names.length - MAX_WHERE) : '')
+      const changed = (change.members ?? [])
+        .map((member) => member.name)
+        .filter((member) => taken?.members.includes(member))
+      api.push({
+        advice: m.adviceChanged,
+        text: m.checkChanged(
           name,
           conditionsText(conditions),
-          declaration(change, m),
+          declaration(change, m, taken ? new Set(taken.members) : undefined),
           at,
+          // That none of the changed members is taken can be said only when every use of the
+          // import was seen to take a member: passed on whole, or in a file the scan could not
+          // read, any of them may be.
+          taken &&
+            (changed.length > 0 ||
+              (!taken.open &&
+                taken.members.length > 0 &&
+                e.usage.status === 'ok'))
+            ? m.takenMembers(list(changed), list(taken.members))
+            : '',
         ),
-      )
+      })
+    }
   }
   // Long API lists are capped on their own, so they never push vulnerabilities or failures out.
-  const out = api.slice(0, MAX_LIST)
-  if (api.length > MAX_LIST) out.push(`… +${api.length - MAX_LIST}`)
+  const listed = api.slice(0, MAX_LIST)
+  const more = api.length > MAX_LIST ? [`… +${api.length - MAX_LIST}`] : []
+  const typed = api.filter((item) => item.advice)
+  const out =
+    typed.length > 1
+      ? [
+          ...listed.filter((item) => !item.advice).map((item) => item.text),
+          [
+            m.checkTypes(typed.length),
+            ...listed.filter((item) => item.advice).map((item) => item.text),
+            ...more,
+          ].join('\n  - '),
+        ]
+      : [
+          ...listed.map((item) =>
+            item.advice ? `${item.text} ${item.advice}` : item.text,
+          ),
+          ...more,
+        ]
   if (e.bump.direct && e.usage.status !== 'disabled') {
     for (const r of p.reasons) {
       if (r.code !== 'entry-removed') continue

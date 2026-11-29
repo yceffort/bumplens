@@ -23,6 +23,13 @@ export interface UsageSite {
   calls?: UsageCall[]
   /** Calls past `MAX_CALLS`, seen but not kept: the list is not all the site does. */
   callsOmitted?: number
+  /**
+   * Members taken from a named import, by the imported name: `{z: ['object']}` for `z.object()`,
+   * with `*` when the import is also used whole (called, passed on), so any member may be taken.
+   * Under the name `*` when the site holds the package whole (a namespace, a default import, a
+   * re-export): any member of any export may then be taken through it.
+   */
+  namedMembers?: Record<string, string[]>
 }
 
 export interface UsageCall {
@@ -55,6 +62,13 @@ export interface Usage {
   usedNames: string[]
   /** Names used per specifier (`pkg`, `pkg/sub`), across all sites. */
   usedBySpecifier: Record<string, string[]>
+  /**
+   * Members our code takes from a named import, per specifier and imported name, across all sites:
+   * `z.object` of `import {z} from 'zod'`, with `*` when the import is also used whole and any
+   * member may be taken. They are no exports of the package and never count as used names; they
+   * tell which changes of a namespace export are in what our code takes from it.
+   */
+  usedMembers?: Record<string, Record<string, string[]>>
   /**
    * Scripts of the importers' package.json that run a command the package installs: how a compiler
    * or a test runner is used, which no import shows. For the report and the LLM; no rule reads it.
@@ -138,6 +152,10 @@ interface PendingSite extends UsageSite {
   owners: ts.Identifier[]
   /** Every local binding (named imports and destructured names too), used to pick snippet lines. */
   bindings: ts.Identifier[]
+  /** The imported name behind a binding that is a named import or a destructured name. */
+  names: Map<ts.Identifier, string>
+  /** Members taken from those bindings, by imported name. */
+  taken: Map<string, Set<string>>
 }
 
 /** Every identifier a binding name declares, through nested object and array patterns. */
@@ -173,6 +191,8 @@ function scanFile(
       calls: [],
       owners: [],
       bindings: [],
+      names: new Map(),
+      taken: new Map(),
     }
     sites.push(site)
     return site
@@ -195,8 +215,11 @@ function scanFile(
       }
       // `{config: {timeout}}` uses the export `config`; the nested name is not a package export.
       const key = element.propertyName ?? element.name
-      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
+      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) {
         site.members.push(key.text)
+        if (ts.isIdentifier(element.name))
+          site.names.set(element.name, key.text)
+      }
       site.bindings.push(...identifiersIn(element.name))
     }
     return rests
@@ -270,8 +293,10 @@ function scanFile(
         site.bindings.push(named.name)
       } else if (named) {
         for (const element of named.elements) {
-          site.imported.push((element.propertyName ?? element.name).text)
+          const imported = (element.propertyName ?? element.name).text
+          site.imported.push(imported)
           site.bindings.push(element.name)
+          site.names.set(element.name, imported)
         }
       }
     } else if (
@@ -331,6 +356,8 @@ function scanFile(
   const owner = new Map<ts.Symbol, PendingSite>()
   const binding = new Map<ts.Symbol, PendingSite>()
   const declared = new Set<ts.Node>()
+  /** The imported name a binding stands for, when it is a named import or a destructured name. */
+  const named = new Map<ts.Symbol, string>()
   const register = (
     map: Map<ts.Symbol, PendingSite>,
     id: ts.Identifier,
@@ -338,7 +365,10 @@ function scanFile(
   ) => {
     declared.add(id)
     const symbol = checker.getSymbolAtLocation(id)
-    if (symbol) map.set(symbol, site)
+    if (!symbol) return
+    map.set(symbol, site)
+    const name = site.names.get(id)
+    if (name !== undefined) named.set(symbol, name)
   }
   for (const site of sites) {
     for (const id of site.owners) register(owner, id, site)
@@ -700,24 +730,65 @@ function scanFile(
     })
   }
   if (rooted) {
+    /**
+     * What a reference to a named import takes from it: the member of `z.object`, `z['object']` and
+     * the type `z.infer`, the names of `const {object} = z`, and `*` for any other use (a call, an
+     * argument, a re-export), after which any member may be taken.
+     */
+    const take = (id: ts.Identifier, symbol: ts.Symbol, site: PendingSite) => {
+      const name = named.get(symbol)
+      if (name === undefined) return
+      let members = site.taken.get(name)
+      if (!members) site.taken.set(name, (members = new Set()))
+      const parent = id.parent
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === id)
+        members.add(parent.name.text)
+      else if (
+        ts.isElementAccessExpression(parent) &&
+        parent.expression === id &&
+        ts.isStringLiteralLike(parent.argumentExpression)
+      )
+        members.add(parent.argumentExpression.text)
+      else if (ts.isQualifiedName(parent) && parent.left === id)
+        members.add(parent.right.text)
+      else if (
+        ts.isVariableDeclaration(parent) &&
+        parent.initializer === id &&
+        ts.isObjectBindingPattern(parent.name)
+      )
+        for (const element of parent.name.elements) {
+          const key = element.propertyName ?? element.name
+          members.add(
+            !element.dotDotDotToken &&
+              (ts.isIdentifier(key) || ts.isStringLiteralLike(key))
+              ? key.text
+              : '*',
+          )
+        }
+      else members.add('*')
+    }
     const collect = (node: ts.Node) => {
       if (ts.isIdentifier(node) && !declared.has(node)) {
-        // In `{create}` the identifier resolves to the property; the value is the import binding.
+        // In `{create}` the identifier resolves to the property, and in `export {create}` to the
+        // export; the value is the import binding.
         const symbol =
           ts.isShorthandPropertyAssignment(node.parent) &&
           node.parent.name === node
             ? checker.getShorthandAssignmentValueSymbol(node.parent)
-            : checker.getSymbolAtLocation(node)
+            : ts.isExportSpecifier(node.parent)
+              ? checker.getExportSpecifierLocalTargetSymbol(node.parent)
+              : checker.getSymbolAtLocation(node)
         const site = symbol && binding.get(symbol)
-        if (site) {
+        if (symbol && site) {
           let set = usedLines.get(site)
           if (!set) usedLines.set(site, (set = new Set()))
           set.add(lineOf(node) - 1)
+          take(node, symbol, site)
         }
       }
-      if (ts.isPropertyAccessExpression(node))
+      if (ts.isPropertyAccessExpression(node)) {
         siteOf(node.expression)?.members.push(node.name.text)
-      else if (
+      } else if (
         ts.isElementAccessExpression(node) &&
         ts.isStringLiteralLike(node.argumentExpression)
       ) {
@@ -733,7 +804,14 @@ function scanFile(
 
   const lines = text.split('\n')
   return sites.map((pending) => {
-    const {owners: _owners, bindings: _bindings, ...site} = pending
+    const {owners, bindings: _bindings, names: _names, taken, ...site} = pending
+    // Held whole, the package gives up its exports where the scan does not follow: `p.z.string()`
+    // through a namespace or a default import (`import {default as p}` too), a re-export,
+    // `require('p').z.string()`. Only a static import of names alone is followed all the way.
+    const whole =
+      owners.length > 0 ||
+      site.kind !== 'import' ||
+      site.imported.includes('default')
     const picked = new Set<number>()
     for (const index of usedLines.get(pending) ?? []) {
       for (
@@ -753,6 +831,17 @@ function scanFile(
       imported: [...new Set(site.imported)],
       members: [...new Set(site.members)].sort(),
       calls: (site.calls ?? []).sort((a, b) => a.line - b.line),
+      ...(taken.size > 0 || whole
+        ? {
+            namedMembers: Object.fromEntries([
+              ...[...taken].map(([name, members]) => [
+                name,
+                [...members].sort(),
+              ]),
+              ...(whole ? [['*', ['*']]] : []),
+            ]),
+          }
+        : {}),
       snippet:
         snippet.length > 0
           ? snippet
@@ -783,6 +872,16 @@ export async function scanUsage(opts: {
         names.add(name)
       }
     }
+    // Maps, not records: an import named `toString` must not find what every object has.
+    const members = new Map<string, Map<string, Set<string>>>()
+    for (const site of all)
+      for (const [name, taken] of Object.entries(site.namedMembers ?? {})) {
+        let names = members.get(site.specifier)
+        if (!names) members.set(site.specifier, (names = new Map()))
+        let all = names.get(name)
+        if (!all) names.set(name, (all = new Set()))
+        for (const member of taken) all.add(member)
+      }
     return {
       status,
       sites: all.slice(0, MAX_SITES),
@@ -792,6 +891,18 @@ export async function scanUsage(opts: {
       usedBySpecifier: Object.fromEntries(
         [...bySpecifier].map(([spec, names]) => [spec, [...names].sort()]),
       ),
+      ...(members.size > 0
+        ? {
+            usedMembers: Object.fromEntries(
+              [...members].map(([spec, names]) => [
+                spec,
+                Object.fromEntries(
+                  [...names].map(([name, taken]) => [name, [...taken].sort()]),
+                ),
+              ]),
+            ),
+          }
+        : {}),
     }
   }
   const listed = await run('git', ['ls-files', '-z'], {cwd: opts.cwd})

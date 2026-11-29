@@ -33,6 +33,8 @@ export interface ApiChange {
   /** What changed in the first of the `via` types, for the report; the prompt gets the names only. */
   viaDetails?: ViaChange[]
   members?: MemberChange[]
+  /** A module namespace (`export * as z from './z.js'`): `members` are the exports of that module. */
+  namespace?: boolean
 }
 
 export interface ApiDiff {
@@ -50,6 +52,8 @@ interface ExportInfo {
   typeOnly: boolean
   deprecated: boolean
   members: Map<string, string> | null
+  /** A module namespace (`export * as z from './z.js'`): `members` are the module's exports. */
+  namespace: boolean
   refs: Map<string, string>
 }
 
@@ -123,6 +127,69 @@ function membersOf(
 
 function within(file: string, root: string): boolean {
   return !relative(root, file).startsWith('..')
+}
+
+/**
+ * The exports of a module namespace, each with its declarations, or null when the symbol is not
+ * one. Its own text is only the file that lists them (`export * from './schemas.js'`), which says
+ * that something changed and not what.
+ */
+function namespaceMembers(
+  checker: ts.TypeChecker,
+  target: ts.Symbol,
+  root: string,
+): Map<string, string> | null {
+  const files = (target.declarations ?? []).filter(ts.isSourceFile)
+  // What `export * from 'another-package'` exports cannot be read: a member missing from the list
+  // is then not known to be gone. Its members cannot show a wildcard turned type-only either. In
+  // both cases the text of the module is all there is to compare.
+  const seen = new Set<ts.SourceFile>()
+  const unreadable = (file: ts.SourceFile): boolean => {
+    if (seen.has(file)) return false
+    seen.add(file)
+    return file.statements.some((statement) => {
+      if (
+        !ts.isExportDeclaration(statement) ||
+        statement.exportClause ||
+        !statement.moduleSpecifier
+      )
+        return false
+      // `export type * from` takes the values of a module away with every declaration as it was.
+      if (statement.isTypeOnly) return true
+      const next = checker.getSymbolAtLocation(
+        statement.moduleSpecifier,
+      )?.valueDeclaration
+      if (!next || !ts.isSourceFile(next)) return true
+      return within(next.fileName, root) ? unreadable(next) : true
+    })
+  }
+  if (files.length === 0 || files.some(unreadable)) return null
+  const members = new Map<string, string>()
+  for (const symbol of checker.getExportsOfModule(target)) {
+    const alias = Boolean(symbol.flags & ts.SymbolFlags.Alias)
+    const resolved = alias ? checker.getAliasedSymbol(symbol) : symbol
+    const decls = (resolved.declarations ?? []).filter((d) =>
+      within(d.getSourceFile().fileName, root),
+    )
+    // `export type {foo}`, `export type * as sub` and an `import type {foo}` exported as it is leave
+    // the declaration as it was and take the value away: any step of the alias can be type-only.
+    let typeOnly = false
+    for (
+      let step: ts.Symbol | undefined = symbol, hops = 0;
+      step && step.flags & ts.SymbolFlags.Alias && hops < 16 && !typeOnly;
+      step = checker.getImmediateAliasedSymbol(step), hops++
+    )
+      typeOnly = (step.declarations ?? []).some(
+        ts.isTypeOnlyImportOrExportDeclaration,
+      )
+    members.set(
+      symbol.name,
+      decls.length > 0
+        ? `${typeOnly ? 'export type ' : ''}${decls.map(print).join('\n')}`
+        : UNRESOLVED,
+    )
+  }
+  return members
 }
 
 function collectRefs(
@@ -290,6 +357,8 @@ function surface(
       }
     }
     walk(source, false)
+    // `z` and `default` are often the same module: its exports are printed once.
+    const namespaces = new Map<ts.Symbol, Map<string, string> | null>()
     for (const [name, symbol] of exported) {
       const target =
         symbol.flags & ts.SymbolFlags.Alias
@@ -302,6 +371,9 @@ function surface(
         result.unresolved.push(name)
         continue
       }
+      if (!namespaces.has(target))
+        namespaces.set(target, namespaceMembers(checker, target, realRoot))
+      const namespace = namespaces.get(target) ?? null
       result.exports.set(name, {
         text: decls.map(print).join('\n'),
         typeOnly:
@@ -322,7 +394,8 @@ function surface(
         deprecated: decls.some(
           (d) => ts.getJSDocDeprecatedTag(d) !== undefined,
         ),
-        members: membersOf(decls),
+        members: namespace ?? membersOf(decls),
+        namespace: namespace !== null,
         refs: collectRefs(checker, decls, realRoot, target),
       })
     }
@@ -420,11 +493,15 @@ function compareSurfaces(a: Surface, b: Surface): ApiChange[] {
         before.members && after.members
           ? diffMembers(before.members, after.members)
           : []
+      // The text of a module namespace is the file that lists its exports: when the exports tell
+      // what changed, it adds nothing to them.
+      const listed = before.namespace && after.namespace && members.length > 0
       changes.push({
         name,
         kind: 'changed',
-        before: before.text,
-        after: after.text,
+        ...(listed
+          ? {namespace: true}
+          : {before: before.text, after: after.text}),
         ...(members.length > 0 ? {members} : {}),
       })
     } else {

@@ -139,6 +139,102 @@ describe('diffApi', async () => {
     ])
   })
 
+  it('tells what changed in a module namespace by its exports, not by the file that lists them', async () => {
+    const [d] = await diffApi({
+      name: 'edge10',
+      dirA: fixture('edge10-v1'),
+      dirB: fixture('edge10-v2'),
+      specifiers: [],
+    })
+    // `import * as z from './external.js'; export {z}`: z is the module, its exports are its members.
+    expect(d!.changes).toEqual([
+      {
+        name: 'z',
+        kind: 'changed',
+        namespace: true,
+        members: [
+          {
+            name: 'INVALID',
+            kind: 'added',
+            // A variable is printed as its declaration, as a top-level one is.
+            after: 'INVALID: unique symbol',
+          },
+          // Exported as a type alone now: no longer there as a value, though declared the same.
+          {
+            name: 'helper',
+            kind: 'changed',
+            before: 'export declare function helper(): void;',
+            after: 'export type export declare function helper(): void;',
+          },
+          // Imported as a type alone now and exported as before: gone as a value all the same.
+          {
+            name: 'run',
+            kind: 'changed',
+            before: 'export declare function run(): void;',
+            after: 'export type export declare function run(): void;',
+          },
+          {
+            name: 'string',
+            kind: 'changed',
+            before: 'export declare function string(): string;',
+            after: 'export declare function string(params?: object): string;',
+          },
+          // A namespace inside it, now for types alone.
+          {
+            name: 'sub',
+            kind: 'changed',
+            before: 'export declare const one: 1;\n',
+            after: 'export type export declare const one: 1;\n',
+          },
+          {
+            name: 'withParser',
+            kind: 'added',
+            after: 'export declare function withParser(): void;',
+          },
+        ],
+      },
+    ])
+  })
+
+  it('does not call the exports of a namespace removed when it re-exports a module it cannot resolve', async () => {
+    const [d] = await diffApi({
+      name: 'edge11',
+      dirA: fixture('edge11-v1'),
+      dirB: fixture('edge11-v2'),
+      specifiers: [],
+    })
+    // `export * from 'external-package'`: what it exports cannot be read, so `local` is not known
+    // to be gone. The text of the module is all there is to compare.
+    expect(d!.changes).toEqual([
+      {
+        name: 'ns',
+        kind: 'changed',
+        before: "export * from './local.js';\n",
+        after: "export * from 'external-package';\n",
+      },
+    ])
+  })
+
+  it('keeps the text of a namespace whose wildcard became type-only, which its members cannot show', async () => {
+    const [d] = await diffApi({
+      name: 'edge12',
+      dirA: fixture('edge12-v1'),
+      dirB: fixture('edge12-v2'),
+      specifiers: [],
+    })
+    // `export type * from './defs.js'`: `ns.run` is declared as before and gone as a value.
+    expect(d!.changes).toEqual([
+      {
+        name: 'ns',
+        kind: 'changed',
+        before:
+          "export * from './defs.js';\nexport declare const extra: string;\n",
+        after:
+          "export type * from './defs.js';\nexport declare const extra: number;\n",
+      },
+    ])
+  })
+
   it('does not call an export removed when it moved to an unresolved re-export', async () => {
     const [edge] = await diffApi({
       name: 'edge',
