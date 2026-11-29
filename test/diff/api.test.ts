@@ -139,6 +139,42 @@ describe('diffApi', async () => {
     ])
   })
 
+  it('tells what changed in a module namespace by its exports, not by the file that lists them', async () => {
+    const [d] = await diffApi({
+      name: 'edge10',
+      dirA: fixture('edge10-v1'),
+      dirB: fixture('edge10-v2'),
+      specifiers: [],
+    })
+    // `import * as z from './external.js'; export {z}`: z is the module, its exports are its members.
+    expect(d!.changes).toEqual([
+      {
+        name: 'z',
+        kind: 'changed',
+        namespace: true,
+        members: [
+          {
+            name: 'INVALID',
+            kind: 'added',
+            // A variable is printed as its declaration, as a top-level one is.
+            after: 'INVALID: unique symbol',
+          },
+          {
+            name: 'string',
+            kind: 'changed',
+            before: 'export declare function string(): string;',
+            after: 'export declare function string(params?: object): string;',
+          },
+          {
+            name: 'withParser',
+            kind: 'added',
+            after: 'export declare function withParser(): void;',
+          },
+        ],
+      },
+    ])
+  })
+
   it('does not call an export removed when it moved to an unresolved re-export', async () => {
     const [edge] = await diffApi({
       name: 'edge',
