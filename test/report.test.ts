@@ -2337,6 +2337,94 @@ describe('what changed', () => {
     )
   })
 
+  it('shows a usage site named in a sentence as its location, linked like the cited ones', () => {
+    const answer = llm([
+      {
+        kind: 'fix',
+        breaking: false,
+        applies: 'yes',
+        title: 'U7: trailers on HTTP/2',
+        summary: 'U7 sets a trailer, as F1 expects.',
+        refs: ['F1', 'U7'],
+      },
+    ])
+    const p = pkg('fastify', 'review', {
+      refs: [
+        ...refs,
+        {
+          id: 'U7',
+          kind: 'usage',
+          label: 'src/my_plugins/a (1).ts:6',
+          short: 'src/my_plugins/a (1).ts:6',
+          location: 'src/my_plugins/a (1).ts:6',
+        },
+      ],
+      llm: {
+        ...answer,
+        headline: 'U7 trailers',
+        checks: [
+          {
+            title: 'check U7',
+            detail:
+              'U7 sends *one* trailer; see https://x.example and @someone.',
+            refs: ['U7'],
+          },
+        ],
+        recommendation: 'Merge once U7 is checked.',
+      },
+    })
+    const site =
+      '[`src/my_plugins/a (1).ts:6`](https://github.com/o/r/blob/abc/src/my_plugins/a%20%281%29.ts#L6)'
+    const md = renderMarkdown(report([p]), {
+      codeUrl: 'https://github.com/o/r/blob/abc/',
+    })
+    expect(md).toContain(`Merge once ${site} is checked.`)
+    // The text on both sides of the link is escaped as before.
+    expect(md).toContain(
+      `1. **check ${site}**: ${site} sends \\*one\\* trailer; see https:\u200b//x.example and @\u200bsomeone. 근거: ${site}`,
+    )
+    expect(md).toContain(`  - ${site}: trailers on HTTP/2 _(`)
+    expect(md).toContain(
+      `- **${site}: trailers on HTTP/2**: ${site} sets a trailer, as lib/adapters/fetch.js expects.`,
+    )
+    // In the table a pipe in a path would end the cell, and the summary box has no commit to link
+    // into: the location stays text there, and a code span in the box.
+    expect(md).toContain('| src/my\\_plugins/a (1).ts:6 trailers |')
+    expect(md).toContain('주요 변경: `src/my_plugins/a (1).ts:6` trailers.')
+    // Without a commit to link into (the CLI), a code span.
+    expect(renderMarkdown(report([p]))).toContain(
+      'Merge once `src/my_plugins/a (1).ts:6` is checked.',
+    )
+  })
+
+  it('fits the Korean particle after an evidence id to the location that replaces it', () => {
+    const at = (line: number): PackageReport['refs'][number] => ({
+      id: `U${line}`,
+      kind: 'usage',
+      label: `src/a.ts:${line}`,
+      short: `src/a.ts:${line}`,
+      location: `src/a.ts:${line}`,
+    })
+    const p = pkg('fastify', 'review', {
+      refs: [...refs, at(1), at(2), at(3), at(4), at(7)],
+      llm: {
+        ...llm([]),
+        checks: [
+          {
+            title: 't',
+            // Written for the id (U1 유원, U4 유포), read as the line number (1 일, 4 사).
+            detail:
+              'U1는 호출하고 U2은 읽습니다. U3를 U4과 비교하고 U7으로 보냅니다. U3로도 갑니다. U1이며 U2이후는 그대로. F1는 그대로.',
+            refs: ['U1'],
+          },
+        ],
+      },
+    })
+    expect(renderMarkdown(report([p]))).toContain(
+      '`src/a.ts:1`은 호출하고 `src/a.ts:2`는 읽습니다. `src/a.ts:3`을 `src/a.ts:4`와 비교하고 `src/a.ts:7`로 보냅니다. `src/a.ts:3`로도 갑니다. `src/a.ts:1`이며 `src/a.ts:2`이후는 그대로. lib/adapters/fetch.js는 그대로.',
+    )
+  })
+
   it('marks a change only the notes back, and names the evidence never mentions in the details only', () => {
     const p = pkg('axios', 'review', {
       refs,
@@ -2421,7 +2509,7 @@ describe('what changed', () => {
         '',
         '#### 올리기 전에 확인할 것',
         '',
-        '1. **Check the trailer in src/server.ts:22**: src/server.ts:22 sets a trailer; run the HTTP/2 test. 근거: `src/server.ts:22`, `lib/adapters/fetch.js:10-80` (일부만 봄)',
+        '1. **Check the trailer in `src/server.ts:22`**: `src/server.ts:22` sets a trailer; run the HTTP/2 test. 근거: `src/server.ts:22`, `lib/adapters/fetch.js:10-80` (일부만 봄)',
         '2. **Run `tsc`**: AxiosError changed. 근거: `axios: AxiosError changed`',
         '',
         '- 새로 생기는 취약점 [GHSA-new](https://osv.dev/vulnerability/GHSA-new) (HIGH). 우리 사용 방식이 영향 조건에 해당하는지 확인하세요.',

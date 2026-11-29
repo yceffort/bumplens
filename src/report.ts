@@ -94,12 +94,55 @@ export function escapeText(value: string): string {
   )
 }
 
+/** An evidence id in a sentence, with the Korean particle written right after it, if one is. */
+const CITED = /\b([ACFILMRUV]\d+)\b(으로|[은는이가을를과와로](?![가-힣]))?/g
+/** Particles that depend on how the word before them ends: after a final consonant, after none. */
+const PARTICLES = [
+  ['은', '는'],
+  ['이', '가'],
+  ['을', '를'],
+  ['과', '와'],
+  ['으로', '로'],
+] as const
+
 /**
- * Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels. A
- * balanced code span stays a code span: markdown, HTML and mentions are inert inside one. A pipe in
- * it is escaped only in a table cell; anywhere else GitHub would show the backslash.
+ * The particle that fits `word`. The LLM chose it for the id (`U4는`), and the reader gets the label
+ * (`src/a.ts:1`): a last digit is read by its name (1 일, 2 이), a Hangul syllable as written. After
+ * anything else it stays: how a file extension or an English name is read aloud is not ours to guess.
  */
-function prose(text: string, refs: EvidenceRef[], table = false): string {
+function particleFor(word: string, particle: string): string {
+  const last = word.at(-1) ?? ''
+  // 0 영, 1 일, 3 삼, 6 육, 7 칠, 8 팔 end in a consonant, and of those 일, 칠 and 팔 in ㄹ.
+  const final = /\d/.test(last)
+    ? '178'.includes(last)
+      ? 8
+      : '036'.includes(last)
+        ? 1
+        : 0
+    : /[가-힣]/.test(last)
+      ? (last.charCodeAt(0) - 0xac00) % 28
+      : undefined
+  const pair = PARTICLES.find((p) =>
+    (p as readonly string[]).includes(particle),
+  )
+  if (final === undefined || !pair) return particle
+  // 로 follows ㄹ as it follows a vowel: 1로, 3으로.
+  if (pair[0] === '으로') return final === 0 || final === 8 ? '로' : '으로'
+  return final === 0 ? pair[1] : pair[0]
+}
+
+/**
+ * Escapes LLM prose and replaces evidence ids it mentions (A4, I1, ...) with their short labels; a
+ * usage site becomes its location, linked into `codeUrl` like a cited one, except in a table cell,
+ * where a pipe in a path would end the cell. A balanced code span stays a code span: markdown, HTML
+ * and mentions are inert inside one. A pipe in it is escaped only in a table cell; anywhere else
+ * GitHub would show the backslash.
+ */
+function prose(
+  text: string,
+  refs: EvidenceRef[],
+  opts: {table?: boolean; codeUrl?: string} = {},
+): string {
   const byId = new Map(refs.map((r) => [r.id, r]))
   return text
     .trim()
@@ -109,12 +152,26 @@ function prose(text: string, refs: EvidenceRef[], table = false): string {
       // A span of only spaces would become an empty pair of backticks, which joins the closing
       // backtick of the span before it and ends neither: it is escaped as text instead.
       if (i % 2 === 1 && inner)
-        return table ? code(inner, true) : `\`${inner}\``
-      // Ids first, then the escaping over the result: a label must not complete a link with the
-      // text around it (an export named `https` cited as `A1://...`).
-      return escapeText(
-        part.replace(/\b[ACFILMRUV]\d+\b/g, (id) => byId.get(id)?.short ?? id),
-      )
+        return opts.table ? code(inner, true) : `\`${inner}\``
+      // Labels first, then the escaping over the result: a label must not complete a link with the
+      // text around it (an export named `https` cited as `A1://...`). A usage site is our own
+      // markup, so the text is escaped on each side of it.
+      const out: string[] = []
+      let plain = ''
+      let last = 0
+      for (const match of part.matchAll(CITED)) {
+        const ref = byId.get(match[1] as string)
+        if (!ref) continue
+        plain += part.slice(last, match.index)
+        last = match.index + match[0].length
+        const particle = match[2] ? particleFor(ref.short, match[2]) : ''
+        if (ref.kind === 'usage' && !opts.table) {
+          out.push(escapeText(plain), usageCite(ref, opts.codeUrl))
+          plain = particle
+        } else plain += `${ref.short}${particle}`
+      }
+      out.push(escapeText(plain + part.slice(last)))
+      return out.join('')
     })
     .join('')
 }
@@ -1278,7 +1335,7 @@ function interpretation(
       `#### ${m.knownIssues}`,
       '',
       ...p.llm.knownIssues.map(
-        (k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs)}`,
+        (k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs, {codeUrl})}`,
       ),
     )
   }
@@ -1287,7 +1344,9 @@ function interpretation(
       ...(out.length > 0 ? [''] : []),
       `#### ${m.impact}`,
       '',
-      ...p.llm.impact.map((k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs)}`),
+      ...p.llm.impact.map(
+        (k) => `- ${cite(k.ref)}: ${prose(k.note, p.refs, {codeUrl})}`,
+      ),
     )
   }
   // The recommendation is the verdict line above the change list.
@@ -1492,8 +1551,9 @@ function changesSection(
     const summary = prose(
       compact ? clip(c.summary, MAX_ENTRY) : c.summary,
       p.refs,
+      {codeUrl},
     )
-    return `- **${prose(c.title, p.refs)}**: ${summary}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
+    return `- **${prose(c.title, p.refs, {codeUrl})}**: ${summary}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}${basis}`
   }
   const list: string[] = []
   const limit = compact ? MAX_CHANGES_COMPACT : changes.length
@@ -1542,7 +1602,7 @@ function changesSection(
 function changeHeadline(p: PackageReport, m: Messages, table: boolean): string {
   // Whole: the prompt keeps it short, and a cut summary tells the reader nothing.
   if (p.llm && p.llm.changes.length > 0)
-    return prose(p.llm.headline, p.refs, table)
+    return prose(p.llm.headline, p.refs, {table})
   const first = p.evidence.changelog.entries[0]
   // Whole as well: an entry is at most 300 characters, and the comment budget bounds the table.
   if (first) return escapeText(first.text)
@@ -1610,7 +1670,7 @@ function openChanges(
         ...evidenceTags(c, refs, m, false),
       ]
       out.push(
-        `  - ${prose(c.title, p.refs)}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}`,
+        `  - ${prose(c.title, p.refs, {codeUrl})}${tags.length > 0 ? ` _(${tags.join(', ')})_` : ''}`,
       )
     }
     left -= items.length
@@ -1634,7 +1694,7 @@ function openChanges(
  * stricter verdict than the LLM's, their reason stands instead, since the LLM's advice to merge
  * would contradict it; without an LLM, the rules' reason is all there is.
  */
-function decision(p: PackageReport, m: Messages): string {
+function decision(p: PackageReport, m: Messages, codeUrl?: string): string {
   const lead = leadOf(p)
   const head = `**${m.decision}**: ${m.verdict[p.verdict]}`
   const rules = lead ? `, ${leadText(lead, m, false)}` : ''
@@ -1642,7 +1702,7 @@ function decision(p: PackageReport, m: Messages): string {
   if (p.llm.verdict !== p.verdict)
     return `${head}${rules}. ${m.rulesStricter(m.verdict[p.llm.verdict])}`
   const advice = p.llm.recommendation.trim()
-  return `${head}.${advice ? ` ${prose(advice, p.refs)}` : ''}`
+  return `${head}.${advice ? ` ${prose(advice, p.refs, {codeUrl})}` : ''}`
 }
 
 const MAX_CHECKS_TIGHT = 3
@@ -1670,7 +1730,7 @@ function mergeChecks(
       ]
       const basis =
         cited.length > 0 ? ` ${m.evidence}: ${cited.join(', ')}` : ''
-      return `${i + 1}. **${prose(c.title, p.refs)}**: ${prose(c.detail, p.refs)}${basis}`
+      return `${i + 1}. **${prose(c.title, p.refs, {codeUrl})}**: ${prose(c.detail, p.refs, {codeUrl})}${basis}`
     })
   if (tight && given.length > MAX_CHECKS_TIGHT)
     lines.push(`${MAX_CHECKS_TIGHT + 1}. … +${given.length - MAX_CHECKS_TIGHT}`)
@@ -1704,7 +1764,7 @@ function packageBlock(
   return [
     `### ${code(p.bump.name)} ${escapeText(versions(p.bump))}`,
     '',
-    decision(p, m),
+    decision(p, m, opts.codeUrl),
     '',
     `#### ${m.beforeMerge}`,
     '',
