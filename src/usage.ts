@@ -872,14 +872,16 @@ const RUNNERS = new Set([
   'dotenv',
 ])
 
-/** Flags of those runners that take the next word as their value, which is then no command. */
+/**
+ * Flags that take the next word as their value under every one of those runners, which is then no
+ * command. Not `-w`: a value for npm, none for pnpm.
+ */
 const VALUE_FLAGS = new Set([
   '--filter',
   '-F',
   '-C',
   '--dir',
   '--prefix',
-  '-w',
   '--workspace',
   '--cwd',
   '-p',
@@ -923,10 +925,16 @@ function shellCommands(script: string): string[][] {
  * Whether a script runs one of `bins`: as the first word of a command, or after `VAR=value` words,
  * runners (`npx`, `pnpm exec`, `cross-env`) and their flags, by its name or by its path in
  * `node_modules/.bin`. A name that is an argument is not a run: `rimraf coverage/vitest`,
- * `echo "run tsc first"`. A wrapper not listed here hides the command it runs.
+ * `echo "run tsc first"`. Nor is one a runner takes for a script of that name (`npm run tsc`,
+ * `pnpm tsc`): that script is read on its own. A wrapper not listed here hides the command it runs.
  */
-function runs(script: string, bins: Set<string>): boolean {
-  for (const words of shellCommands(script))
+function runs(
+  script: string,
+  bins: Set<string>,
+  scripts: Set<string>,
+): boolean {
+  for (const words of shellCommands(script)) {
+    let runner = false
     for (let i = 0; i < words.length; i++) {
       const word = words[i] as string
       if (word.startsWith('-')) {
@@ -934,9 +942,14 @@ function runs(script: string, bins: Set<string>): boolean {
         continue
       }
       const at = word.lastIndexOf('.bin/')
-      if (bins.has(at === -1 ? word : word.slice(at + 5))) return true
-      if (!/^\w+=/.test(word) && !RUNNERS.has(word)) break
+      if (bins.has(at === -1 ? word : word.slice(at + 5))) {
+        if (runner && scripts.has(word)) break
+        return true
+      }
+      if (RUNNERS.has(word)) runner = true
+      else if (!/^\w+=/.test(word)) break
     }
+  }
   return false
 }
 
@@ -975,13 +988,17 @@ export function scanScripts(opts: {
     const listed = properties(source.statements[0]?.expression).findLast(
       (p) => ts.isStringLiteral(p.name) && p.name.text === 'scripts',
     )
-    for (const script of properties(listed?.initializer)) {
+    const all = properties(listed?.initializer)
+    const names = new Set(
+      all.flatMap((p) => (ts.isStringLiteral(p.name) ? [p.name.text] : [])),
+    )
+    for (const script of all) {
       const {name, initializer: text} = script
       if (
         scripts.length >= MAX_SCRIPTS ||
         !ts.isStringLiteral(name) ||
         !ts.isStringLiteral(text) ||
-        !runs(text.text, bins)
+        !runs(text.text, bins, names)
       )
         continue
       scripts.push({

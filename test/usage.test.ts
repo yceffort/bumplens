@@ -867,10 +867,13 @@ describe('scripts that run a package as a command', () => {
       hint: 'echo "Please run tsc before committing"',
       quoted: 'echo "Do not run; tsc --noEmit"',
       add: 'pnpm add -D vitest',
-      serve: 'vite serve',
       // A runner's own flag takes no word after it, and the value of one that does is no command.
       other: 'npx --no-install echo vitest',
       value: 'pnpm --filter vitest exec eslint .',
+      root: 'pnpm -w echo tsc',
+      // A runner given the name of a script runs that script, which is read on its own.
+      dispatch: 'npm run serve && pnpm serve',
+      serve: 'vite serve',
       // Past assignments, runners and their flags, the command is run.
       env: 'NODE_ENV=production tsc -p .',
       cross: 'cross-env NODE_ENV=test vitest run',
@@ -879,6 +882,8 @@ describe('scripts that run a package as a command', () => {
       dotenv: 'dotenv -e .env -- vitest',
       sub: 'echo $(tsc --version)',
       path: '"./node_modules/.bin/tsc" --noEmit',
+      workspace: 'pnpm -w tsc --noEmit',
+      run: 'yarn run vitest',
     }
     writeFileSync(join(dir, 'package.json'), JSON.stringify({scripts}))
     expect(
@@ -887,6 +892,16 @@ describe('scripts that run a package as a command', () => {
         importers: ['.'],
         bins: ['tsc', 'vitest', 'serve'],
       }).scripts.map((s) => s.name),
-    ).toEqual(['env', 'cross', 'npx', 'filter', 'dotenv', 'sub', 'path'])
+    ).toEqual([
+      'env',
+      'cross',
+      'npx',
+      'filter',
+      'dotenv',
+      'sub',
+      'path',
+      'workspace',
+      'run',
+    ])
   })
 })
