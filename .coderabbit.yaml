@@ -3,3 +3,6 @@ language: ko-KR
 reviews:
   path_filters:
     - "!dist/**"
+  # One automatic review, when the pull request opens. Every later push would spend another review from the hourly allowance; ask for one with `@coderabbitai review` when the branch is ready.
+  auto_review:
+    auto_incremental_review: false
