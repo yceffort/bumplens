@@ -32,11 +32,17 @@ const saved = values.from
 const runs = Number(values.runs)
 const language = parseLanguage(values.language as string)
 const env = process.env
+const maxTokens = env.BUMPLENS_LLM_MAX_TOKENS
+if (maxTokens && !/^\d+$/.test(maxTokens)) {
+  console.error('BUMPLENS_LLM_MAX_TOKENS must be a whole number')
+  process.exit(1)
+}
 const provider = selectProvider({
   ...(env.BUMPLENS_LLM_COMMAND ? {command: env.BUMPLENS_LLM_COMMAND} : {}),
   ...(env.BUMPLENS_LLM_BASE_URL ? {baseUrl: env.BUMPLENS_LLM_BASE_URL} : {}),
   ...(env.BUMPLENS_LLM_MODEL ? {model: env.BUMPLENS_LLM_MODEL} : {}),
   ...(env.BUMPLENS_LLM_API_KEY ? {apiKey: env.BUMPLENS_LLM_API_KEY} : {}),
+  ...(maxTokens ? {maxTokens: Number(maxTokens)} : {}),
 })
 if (!provider && !saved) {
   console.error(
