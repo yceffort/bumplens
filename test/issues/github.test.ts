@@ -106,15 +106,34 @@ describe('fetchUpstream', () => {
       fetchImpl: fetch,
     })
     expect(down.range.map((r) => r.version)).toEqual(['1.2.0'])
+    // 1.1.0 is in the range without a release, and no release at or below 1.0.0 is listed.
+    clearReleaseCache()
     const missing = await fetchUpstream({
       repository: 'o/r',
       name: 'pkg',
       from: '1.0.0',
-      to: '1.1.0',
+      to: '1.2.0',
       versions,
-      fetchImpl: fetch,
+      fetchImpl: fakeFetch({releases: [release('v1.2.0')]}).fetch,
     })
+    expect(missing.range.map((r) => r.version)).toEqual(['1.2.0'])
     expect(missing.status).toBe('partial')
+  })
+
+  it('needs no release at or below the range when every version in it has one', async () => {
+    clearReleaseCache()
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.2.0',
+      versions,
+      fetchImpl: fakeFetch({
+        releases: [release('v1.2.0'), release('v1.1.0')],
+      }).fetch,
+    })
+    expect(result.range.map((r) => r.version)).toEqual(['1.1.0', '1.2.0'])
+    expect(result.status).toBe('ok')
   })
 
   it('needs no release of the version below the range when an older one is listed', async () => {
@@ -129,12 +148,13 @@ describe('fetchUpstream', () => {
         fetchImpl: fakeFetch({releases: tags.map((t) => release(t))}).fetch,
       })
     }
-    // 1.1.0 was tagged without a release: nothing in (1.1.0, 1.2.0] is missing for that.
-    const up = await run(['v1.2.0', 'v1.0.0'], '1.1.0', '1.2.0')
-    expect(up.range.map((r) => r.version)).toEqual(['1.2.0'])
+    // 1.1.0 and 1.2.0 were tagged without a release. The list is whole and goes back to 1.0.0, so
+    // nothing in (1.1.0, 2.0.0] is missing from it.
+    const up = await run(['v2.0.0', 'v1.0.0'], '1.1.0', '2.0.0')
+    expect(up.range.map((r) => r.version)).toEqual(['2.0.0'])
     expect(up.status).toBe('ok')
-    const down = await run(['v1.2.0', 'v1.0.0'], '1.2.0', '1.1.0')
-    expect(down.range.map((r) => r.version)).toEqual(['1.2.0'])
+    const down = await run(['v2.0.0', 'v1.0.0'], '2.0.0', '1.1.0')
+    expect(down.range.map((r) => r.version)).toEqual(['2.0.0'])
     expect(down.status).toBe('ok')
     // The top of the range is in it, so its release is needed.
     expect((await run(['v1.1.0', 'v1.0.0'], '1.0.0', '1.2.0')).status).toBe(
@@ -337,7 +357,7 @@ describe('fetchUpstream', () => {
         const page = Number(url.searchParams.get('page'))
         pages.push(page)
         const tags = Array.from({length: 100}, (_, i) => `v0.${page}.${i}`)
-        if (page === 3) tags[0] = 'v1.1.0'
+        if (page === 3) tags[0] = 'v1.2.0'
         return Response.json(tags.map((t) => release(t)))
       }
       return Response.json({items: [], incomplete_results: false})
@@ -346,13 +366,40 @@ describe('fetchUpstream', () => {
       repository: 'o/r',
       name: 'pkg',
       from: '1.0.0',
-      to: '1.1.0',
+      to: '1.2.0',
       versions: [...versions],
       fetchImpl,
     })
     expect(pages).toEqual([1, 2, 3])
+    // 1.1.0 has no release here, and the pages not read may be what holds it.
     expect(result.status).toBe('partial')
-    expect(result.range.map((r) => r.version)).toEqual(['1.1.0'])
+    expect(result.range.map((r) => r.version)).toEqual(['1.2.0'])
+  })
+
+  it('calls a cut list ok when every published version in the range has its release', async () => {
+    clearReleaseCache()
+    const tags = Array.from({length: 300}, (_, i) => `v0.0.${i}`)
+    // 1.2.0-beta.1 is published too, and a stable range does not ask for its release.
+    tags.splice(0, 2, 'v1.2.0', 'v1.1.0')
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input))
+      if (!url.pathname.endsWith('/releases'))
+        return Response.json({items: [], incomplete_results: false})
+      const page = Number(url.searchParams.get('page'))
+      return Response.json(
+        tags.slice((page - 1) * 100, page * 100).map((t) => release(t)),
+      )
+    }) as typeof fetch
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name: 'pkg',
+      from: '1.0.0',
+      to: '1.2.0',
+      versions: [...versions],
+      fetchImpl,
+    })
+    expect(result.range.map((r) => r.version)).toEqual(['1.1.0', '1.2.0'])
+    expect(result.status).toBe('ok')
   })
 
   it('ignores draft releases', async () => {
