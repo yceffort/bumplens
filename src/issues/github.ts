@@ -216,10 +216,10 @@ export async function fetchUpstream(opts: {
         semver.major(r.version) === semver.major(to) &&
         !semver.prerelease(r.version),
     )
-    const found = (v: string | undefined) =>
-      !v || releases.some((r) => r.version === v)
-    result.status =
-      found(from) && found(to) && !list.truncated ? 'ok' : 'partial'
+    // The version below the range is not in it: a release at or below it shows the list reaches that far.
+    const reached = !low || releases.some((r) => semver.lte(r.version, low))
+    const top = releases.some((r) => r.version === high)
+    result.status = reached && top && !list.truncated ? 'ok' : 'partial'
   } catch {
     result.status = 'failed'
   }

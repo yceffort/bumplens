@@ -117,6 +117,34 @@ describe('fetchUpstream', () => {
     expect(missing.status).toBe('partial')
   })
 
+  it('needs no release of the version below the range when an older one is listed', async () => {
+    const run = (tags: string[], from: string, to: string) => {
+      clearReleaseCache()
+      return fetchUpstream({
+        repository: 'o/r',
+        name: 'pkg',
+        from,
+        to,
+        versions,
+        fetchImpl: fakeFetch({releases: tags.map((t) => release(t))}).fetch,
+      })
+    }
+    // 1.1.0 was tagged without a release: nothing in (1.1.0, 1.2.0] is missing for that.
+    const up = await run(['v1.2.0', 'v1.0.0'], '1.1.0', '1.2.0')
+    expect(up.range.map((r) => r.version)).toEqual(['1.2.0'])
+    expect(up.status).toBe('ok')
+    const down = await run(['v1.2.0', 'v1.0.0'], '1.2.0', '1.1.0')
+    expect(down.range.map((r) => r.version)).toEqual(['1.2.0'])
+    expect(down.status).toBe('ok')
+    // The top of the range is in it, so its release is needed.
+    expect((await run(['v1.1.0', 'v1.0.0'], '1.0.0', '1.2.0')).status).toBe(
+      'partial',
+    )
+    expect((await run(['v1.1.0', 'v1.0.0'], '1.2.0', '1.0.0')).status).toBe(
+      'partial',
+    )
+  })
+
   it('matches monorepo tags of this package only', async () => {
     clearReleaseCache()
     const {fetch} = fakeFetch({
