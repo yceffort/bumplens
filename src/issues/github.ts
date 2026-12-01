@@ -138,18 +138,23 @@ function loadReleases(
   return cached
 }
 
-/** Maps a tag (`v1.2.3`, `1.2.3`, `name@1.2.3`) to a published version of `name`, or null. */
+/**
+ * Maps a tag (`v1.2.3`, `1.2.3`, `name@1.2.3`, `name-v1.2.3`, `name-1.2.3`) to a published version
+ * of `name`, or null. A monorepo may leave the scope out of the tag: `pkg-v1.2.3` (release-please)
+ * or `pkg@1.2.3` (the Vite repositories) for `@scope/pkg`.
+ */
 function tagVersion(
   tag: string,
   name: string,
   versions: Set<string>,
 ): string | null {
-  const candidate = tag.startsWith(`${name}@`)
-    ? tag.slice(name.length + 1)
-    : /^v?\d/.test(tag)
-      ? tag.replace(/^v/, '')
-      : null
-  return candidate && versions.has(candidate) ? candidate : null
+  const unscoped = name.replace(/^@[^/]+\//, '')
+  const prefix =
+    [`${name}@`, `${name}-`, `${unscoped}@`, `${unscoped}-`].find((p) =>
+      tag.startsWith(p),
+    ) ?? ''
+  const candidate = tag.slice(prefix.length).replace(/^v/, '')
+  return versions.has(candidate) ? candidate : null
 }
 
 export async function fetchUpstream(opts: {
@@ -213,10 +218,10 @@ export async function fetchUpstream(opts: {
         semver.major(r.version) === semver.major(to) &&
         !semver.prerelease(r.version),
     )
-    const found = (v: string | undefined) =>
-      !v || releases.some((r) => r.version === v)
-    result.status =
-      found(from) && found(to) && !list.truncated ? 'ok' : 'partial'
+    // The version below the range is not in it: a release at or below it shows the list reaches that far.
+    const reached = !low || releases.some((r) => semver.lte(r.version, low))
+    const top = releases.some((r) => r.version === high)
+    result.status = reached && top && !list.truncated ? 'ok' : 'partial'
   } catch {
     result.status = 'failed'
   }

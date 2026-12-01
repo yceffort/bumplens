@@ -117,6 +117,34 @@ describe('fetchUpstream', () => {
     expect(missing.status).toBe('partial')
   })
 
+  it('needs no release of the version below the range when an older one is listed', async () => {
+    const run = (tags: string[], from: string, to: string) => {
+      clearReleaseCache()
+      return fetchUpstream({
+        repository: 'o/r',
+        name: 'pkg',
+        from,
+        to,
+        versions,
+        fetchImpl: fakeFetch({releases: tags.map((t) => release(t))}).fetch,
+      })
+    }
+    // 1.1.0 was tagged without a release: nothing in (1.1.0, 1.2.0] is missing for that.
+    const up = await run(['v1.2.0', 'v1.0.0'], '1.1.0', '1.2.0')
+    expect(up.range.map((r) => r.version)).toEqual(['1.2.0'])
+    expect(up.status).toBe('ok')
+    const down = await run(['v1.2.0', 'v1.0.0'], '1.2.0', '1.1.0')
+    expect(down.range.map((r) => r.version)).toEqual(['1.2.0'])
+    expect(down.status).toBe('ok')
+    // The top of the range is in it, so its release is needed.
+    expect((await run(['v1.1.0', 'v1.0.0'], '1.0.0', '1.2.0')).status).toBe(
+      'partial',
+    )
+    expect((await run(['v1.1.0', 'v1.0.0'], '1.2.0', '1.0.0')).status).toBe(
+      'partial',
+    )
+  })
+
   it('matches monorepo tags of this package only', async () => {
     clearReleaseCache()
     const {fetch} = fakeFetch({
@@ -136,6 +164,36 @@ describe('fetchUpstream', () => {
     })
     expect(result.range.map((r) => [r.version, r.body])).toEqual([
       ['1.1.0', 'notes @scope/pkg@1.1.0'],
+    ])
+  })
+
+  it.each([
+    ['pkg', 'pkg-v'],
+    ['pkg', 'pkg-'],
+    ['@scope/pkg', '@scope/pkg-v'],
+    // release-please leaves the scope out of the tag, and so do the Vite repositories.
+    ['@scope/pkg', 'pkg-v'],
+    ['@scope/pkg', 'pkg@'],
+  ])('reads the releases of %s tagged %s<version>', async (name, prefix) => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({
+      releases: [
+        release(`${prefix}1.1.0`),
+        release('pkg-cli-v1.1.0', 'other'),
+        release(`${prefix}1.0.0`),
+      ],
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name,
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.status).toBe('ok')
+    expect(result.range.map((r) => [r.version, r.body])).toEqual([
+      ['1.1.0', `notes ${prefix}1.1.0`],
     ])
   })
 
