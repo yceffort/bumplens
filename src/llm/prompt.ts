@@ -298,24 +298,25 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
         grew = true
       }
     }
-  }
-  // A first hunk too long to show whole gets what room is left, up to a file's most.
-  for (const p of turns.flat()) {
-    const s = shown.get(p)
-    if (!s?.cut) continue
-    const first = render(p, 1)
-    const patch = trimPatch(
-      first,
-      Math.min(EXCERPT_MAX, s.patch.length + room - used),
-    )
-    if (
-      patch.length <= s.patch.length ||
-      (p.head && !showsChange(patch.slice(headerLength(p))))
-    )
-      continue
-    used += patch.length - s.patch.length
-    // Grown to the whole hunk, it is no longer cut.
-    shown.set(p, {n: 1, patch, cut: patch !== first})
+    // A first hunk too long to show whole gets what room is left, up to a file's most: of a changed
+    // file before the whole files take their turn.
+    for (const p of turn) {
+      const s = shown.get(p)
+      if (!s?.cut) continue
+      const first = render(p, 1)
+      const patch = trimPatch(
+        first,
+        Math.min(EXCERPT_MAX, s.patch.length + room - used),
+      )
+      if (
+        patch.length <= s.patch.length ||
+        (p.head && !showsChange(patch.slice(headerLength(p))))
+      )
+        continue
+      used += patch.length - s.patch.length
+      // Grown to the whole hunk, it is no longer cut.
+      shown.set(p, {n: 1, patch, cut: patch !== first})
+    }
   }
   return files.flatMap((p) => {
     const s = shown.get(p)

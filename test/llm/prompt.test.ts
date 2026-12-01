@@ -956,6 +956,42 @@ describe('buildPrompt for what changed', () => {
     expect(data.diffExcerpts.some((x) => x.truncated)).toBe(true)
   })
 
+  it('gives a changed file the rest of a hunk too long to show whole before a whole file grows', () => {
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          ...Array.from({length: 20}, (_, f) =>
+            excerpt(
+              `dist/w${f}.js`,
+              `--- a/dist/w${f}.js\n+++ b/dist/w${f}.js\n@@ -0,0 +1,60 @@\n${Array.from({length: 60}, (_, i) => `+w${f} line ${i} ${'x'.repeat(26)}`).join('\n')}\n`,
+              {category: 'bundle'},
+            ),
+          ),
+          // One hunk of changed lines, longer with its header than a file may show.
+          excerpt(
+            'dist/index.js',
+            `--- a/dist/index.mjs\n+++ b/dist/index.js\n@@ -1,100 +1,100 @@\n${Array.from({length: 100}, (_, i) => `-old ${i} ${'o'.repeat(30)}\n+new ${i} ${'n'.repeat(30)}`).join('\n')}\n`,
+            {category: 'bundle', truncated: true},
+          ),
+        ],
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string; patch: string; truncated: boolean}[]
+    }
+    const changed = data.diffExcerpts.find((x) => x.path === 'dist/index.js')
+    // The room that is left goes to it first, not to making whole files whole.
+    expect(changed?.patch.length).toBeGreaterThan(5_000)
+    expect(
+      data.diffExcerpts.some((x) => x.path !== 'dist/index.js' && x.truncated),
+    ).toBe(true)
+  })
+
   it('thins the excerpts by about as much as the budget is over, not far more', () => {
     const e = crowded()
     e.files.excerpts.push(
