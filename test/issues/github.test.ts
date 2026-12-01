@@ -139,6 +139,35 @@ describe('fetchUpstream', () => {
     ])
   })
 
+  it.each([
+    ['pkg', 'pkg-v'],
+    ['pkg', 'pkg-'],
+    ['@scope/pkg', '@scope/pkg-v'],
+    // release-please leaves the scope out of the tag.
+    ['@scope/pkg', 'pkg-v'],
+  ])('reads the releases of %s tagged %s<version>', async (name, prefix) => {
+    clearReleaseCache()
+    const {fetch} = fakeFetch({
+      releases: [
+        release(`${prefix}1.1.0`),
+        release('pkg-cli-v1.1.0', 'other'),
+        release(`${prefix}1.0.0`),
+      ],
+    })
+    const result = await fetchUpstream({
+      repository: 'o/r',
+      name,
+      from: '1.0.0',
+      to: '1.1.0',
+      versions,
+      fetchImpl: fetch,
+    })
+    expect(result.status).toBe('ok')
+    expect(result.range.map((r) => [r.version, r.body])).toEqual([
+      ['1.1.0', `notes ${prefix}1.1.0`],
+    ])
+  })
+
   it('keeps releases when issue search is rate limited', async () => {
     clearReleaseCache()
     const {fetch} = fakeFetch({releases, searchStatus: 403})

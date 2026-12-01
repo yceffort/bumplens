@@ -138,18 +138,21 @@ function loadReleases(
   return cached
 }
 
-/** Maps a tag (`v1.2.3`, `1.2.3`, `name@1.2.3`) to a published version of `name`, or null. */
+/**
+ * Maps a tag (`v1.2.3`, `1.2.3`, `name@1.2.3`, `name-v1.2.3`, `name-1.2.3`) to a published version
+ * of `name`, or null. release-please leaves the scope out of the tag: `pkg-v1.2.3` for `@scope/pkg`.
+ */
 function tagVersion(
   tag: string,
   name: string,
   versions: Set<string>,
 ): string | null {
-  const candidate = tag.startsWith(`${name}@`)
-    ? tag.slice(name.length + 1)
-    : /^v?\d/.test(tag)
-      ? tag.replace(/^v/, '')
-      : null
-  return candidate && versions.has(candidate) ? candidate : null
+  const unscoped = name.replace(/^@[^/]+\//, '')
+  const prefix =
+    [`${name}@`, `${name}-`, `${unscoped}-`].find((p) => tag.startsWith(p)) ??
+    ''
+  const candidate = tag.slice(prefix.length).replace(/^v/, '')
+  return versions.has(candidate) ? candidate : null
 }
 
 export async function fetchUpstream(opts: {
