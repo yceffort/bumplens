@@ -332,7 +332,7 @@ npm 6 이하(lockfileVersion 1), pnpm 8 이하(lockfileVersion 6 이하), yarn, 
 
 둘 중 하나를 고릅니다.
 
-- **OpenAI 호환 HTTP**(LiteLLM, OpenAI, vLLM, Ollama 등): `--llm-base-url`, `--llm-model`, `BUMPLENS_LLM_API_KEY`. `POST <base-url>/chat/completions`를 호출합니다.
+- **OpenAI 호환 HTTP**(LiteLLM, OpenAI, vLLM, Ollama 등): `--llm-base-url`, `--llm-model`, `BUMPLENS_LLM_API_KEY`. `POST <base-url>/chat/completions`를 호출하고, 출력 토큰을 16,000개까지 요청합니다(`max_tokens`). 이 값을 보내지 않으면 엔드포인트가 정하는데, LiteLLM 프록시는 Anthropic 모델에 4,096을 넣어서 큰 범프의 답이 중간에 잘립니다. `--llm-max-tokens`나 `BUMPLENS_LLM_MAX_TOKENS`로 바꿉니다. 출력 한도가 더 작거나 컨텍스트 창이 작은 모델이면 낮추고, 이 필드를 거부하는 모델이면 `0`으로 한도를 보내지 않습니다(OpenAI의 추론 모델은 `max_completion_tokens`를 받습니다). 엔드포인트가 한도에서 자른 답은 쓴 토큰 수와 함께 잘렸다고 보고하고, 다시 묻지 않습니다.
 - **명령 실행**: `--llm-command "<명령>"`이 stdin으로 프롬프트를 받아 stdout으로 답을 냅니다. 비어 있는 임시 폴더에서 실행됩니다. 다만 에이전트 CLI는 자기 도구와 네트워크를 쓸 수 있고 bumplens는 이를 막지 못합니다. 그래서 `claude -p --tools "" --strict-mcp-config`처럼 도구를 끄고 쓰세요.
 
 둘 다 없어도 동작하며, 결정론적 판정만 냅니다.
@@ -365,12 +365,13 @@ node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 | `--max-packages <n>` | `20` | 분석할 최대 개수, 나머지는 표에만 표시 |
 | `--max-llm-packages <n>` | 전부 | 분석한 것 중 LLM에 물을 최대 개수. 나머지는 결정론적 판정과 수집한 근거만 표시 |
 | `--llm-base-url`, `--llm-model` | | OpenAI 호환 엔드포인트 |
+| `--llm-max-tokens <n>` | `16000` | 엔드포인트의 답이 쓸 수 있는 출력 토큰 수. `0`이면 한도를 보내지 않음 |
 | `--llm-command <cmd>` | | 명령 실행 방식 |
 | `--llm-cache <dir>` | | LLM 답을 이 폴더에 저장하고, 같은 모델에 같은 프롬프트가 다시 오면 재사용 |
 | `--no-osv`, `--no-github` | | OSV나 upstream GitHub 조회 생략 |
 | `--no-diagrams` | | 마크다운 리포트에서 Mermaid 다이어그램 생략 |
 
-환경 변수: `BUMPLENS_LLM_API_KEY`, `BUMPLENS_LLM_BASE_URL`, `BUMPLENS_LLM_MODEL`, `BUMPLENS_LLM_COMMAND`, `BUMPLENS_UPSTREAM_GITHUB_TOKEN`(api.github.com용. 토큰 없는 이슈 검색은 분당 10회로 제한됩니다). 비밀값은 명령줄 인자로 받지 않습니다.
+환경 변수: `BUMPLENS_LLM_API_KEY`, `BUMPLENS_LLM_BASE_URL`, `BUMPLENS_LLM_MODEL`, `BUMPLENS_LLM_MAX_TOKENS`, `BUMPLENS_LLM_COMMAND`, `BUMPLENS_UPSTREAM_GITHUB_TOKEN`(api.github.com용. 토큰 없는 이슈 검색은 분당 10회로 제한됩니다). 비밀값은 명령줄 인자로 받지 않습니다.
 
 ## GitHub Action
 
@@ -404,7 +405,7 @@ jobs:
           llm-model: gpt-5
 ```
 
-입력: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `max-llm-packages`, `fail-on`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. 출력: `report-path`(전체 JSON 결과 경로. `actions/upload-artifact`와 함께 쓰면 좋습니다), `verdict`(전체 판정. 분석한 패키지 중 가장 심한 것으로 `risky`, `review`, `unknown`, `safe` 중 하나이고, 분석한 패키지가 없으면 `none`. 새로 들어오는 패키지에 확인할 것이 있으면 최소 `review`).
+입력: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-max-tokens`, `llm-command`, `llm-cache`, `language`, `max-packages`, `max-llm-packages`, `fail-on`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. 출력: `report-path`(전체 JSON 결과 경로. `actions/upload-artifact`와 함께 쓰면 좋습니다), `verdict`(전체 판정. 분석한 패키지 중 가장 심한 것으로 `risky`, `review`, `unknown`, `safe` 중 하나이고, 분석한 패키지가 없으면 `none`. 새로 들어오는 패키지에 확인할 것이 있으면 최소 `review`).
 
 `fail-on`에 `risky`나 `review`를 주면 전체 판정이 그 이상일 때 댓글을 단 뒤 단계를 실패시킵니다(`review`는 `risky`에서도 실패). 기본은 판정과 상관없이 성공입니다. 판정은 LLM 답에 따라 실행마다 달라질 수 있으니, `verdict`로 자동 승인이나 자동 merge를 걸 때는 `llm-cache`를 함께 쓰세요.
 

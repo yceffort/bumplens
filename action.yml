@@ -16,6 +16,9 @@ inputs:
   llm-model:
     description: Model name for llm-base-url
     default: ''
+  llm-max-tokens:
+    description: Output tokens an answer from llm-base-url may take, sent as max_tokens. 16000 when empty; 0 sends no limit and leaves it to the endpoint
+    default: ''
   llm-command:
     description: Command that reads the prompt on stdin and prints the answer, used instead of llm-base-url
     default: ''

@@ -41,6 +41,7 @@ Options:
   --max-llm-packages <n>  Ask the LLM about at most n of them, those our code uses first (default: all)
   --llm-base-url <url>    OpenAI-compatible endpoint, for example a LiteLLM proxy
   --llm-model <model>     Model name for the endpoint
+  --llm-max-tokens <n>    Output tokens an answer from the endpoint may take (default: 16000); 0 sends no limit
   --llm-command <cmd>     Command that reads the prompt on stdin, for example "claude -p --tools ''"
   --llm-cache <dir>       Keep LLM answers in dir and reuse one when the same prompt comes again
   --no-osv                Skip the OSV vulnerability lookup
@@ -49,7 +50,7 @@ Options:
 
 Environment:
   BUMPLENS_LLM_API_KEY             API key for --llm-base-url
-  BUMPLENS_LLM_BASE_URL, BUMPLENS_LLM_MODEL, BUMPLENS_LLM_COMMAND
+  BUMPLENS_LLM_BASE_URL, BUMPLENS_LLM_MODEL, BUMPLENS_LLM_MAX_TOKENS, BUMPLENS_LLM_COMMAND
   BUMPLENS_UPSTREAM_GITHUB_TOKEN   Token for api.github.com
 `
 
@@ -64,6 +65,7 @@ const COMMON = {
   'max-llm-packages': {type: 'string'},
   'llm-base-url': {type: 'string'},
   'llm-model': {type: 'string'},
+  'llm-max-tokens': {type: 'string'},
   'llm-command': {type: 'string'},
   'llm-cache': {type: 'string'},
   'no-osv': {type: 'boolean', default: false},
@@ -80,6 +82,7 @@ type CommonValues = {
   'max-llm-packages'?: string
   'llm-base-url'?: string
   'llm-model'?: string
+  'llm-max-tokens'?: string
   'llm-command'?: string
   'llm-cache'?: string
   'no-osv'?: boolean
@@ -117,6 +120,9 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
   const model = values['llm-model'] ?? env.BUMPLENS_LLM_MODEL
   const command = values['llm-command'] ?? env.BUMPLENS_LLM_COMMAND
   const apiKey = env.BUMPLENS_LLM_API_KEY
+  const maxTokens = values['llm-max-tokens'] ?? env.BUMPLENS_LLM_MAX_TOKENS
+  if (maxTokens && !/^\d+$/.test(maxTokens))
+    throw new UsageError('--llm-max-tokens must be a whole number')
   return {
     cwd: resolve(values.cwd ?? '.'),
     format,
@@ -126,6 +132,7 @@ function common(values: CommonValues, env: NodeJS.ProcessEnv) {
       ...(baseUrl ? {baseUrl} : {}),
       ...(model ? {model} : {}),
       ...(apiKey ? {apiKey} : {}),
+      ...(maxTokens ? {maxTokens: Number(maxTokens)} : {}),
       ...(command ? {command} : {}),
     }),
     osv: !values['no-osv'],

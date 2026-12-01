@@ -14,14 +14,27 @@ export interface LlmProvider {
  */
 const LLM_TIMEOUT_MS = 600_000
 
+/**
+ * The output tokens an answer may take, sent as `max_tokens`. Left out, the endpoint decides, and a
+ * LiteLLM proxy gives an Anthropic model 4,096: the answer for a large bump is longer than that and
+ * came back cut in the middle of its JSON.
+ */
+export const LLM_MAX_TOKENS = 16_000
+
 export function httpProvider(opts: {
   baseUrl: string
   model: string
   apiKey?: string
+  /** Output tokens to ask for (`LLM_MAX_TOKENS` when left out); 0 sends no limit, for a model that refuses the field. */
+  maxTokens?: number
   timeoutMs?: number
   fetchImpl?: typeof fetch
 }): LlmProvider {
   const fetchImpl = opts.fetchImpl ?? fetch
+  const maxTokens = opts.maxTokens ?? LLM_MAX_TOKENS
+  // Digits enough to read as Infinity pass a check for digits and would go out as `null`.
+  if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+    throw new Error('llm-max-tokens must be a whole number')
   const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`
   return {
     label: opts.model,
@@ -39,6 +52,7 @@ export function httpProvider(opts: {
             {role: 'system', content: system},
             {role: 'user', content: user},
           ],
+          ...(maxTokens > 0 ? {max_tokens: maxTokens} : {}),
         }),
         signal: AbortSignal.timeout(opts.timeoutMs ?? LLM_TIMEOUT_MS),
       })
@@ -48,9 +62,19 @@ export function httpProvider(opts: {
         )
       }
       const data = (await response.json()) as {
-        choices?: {message?: {content?: unknown}}[]
+        choices?: {message?: {content?: unknown}; finish_reason?: unknown}[]
+        usage?: {completion_tokens?: unknown}
       }
-      const content = data.choices?.[0]?.message?.content
+      const choice = data.choices?.[0]
+      // A cut answer is not the JSON asked for, and the same prompt would be cut at the same place:
+      // it is an error of its own, so the caller neither reads it as a bad answer nor asks again.
+      if (choice?.finish_reason === 'length') {
+        const tokens = data.usage?.completion_tokens
+        throw new Error(
+          `LLM answer was cut at the output token limit${typeof tokens === 'number' ? ` after ${tokens} tokens` : ''} (max_tokens sent: ${maxTokens > 0 ? maxTokens : 'none'})`,
+        )
+      }
+      const content = choice?.message?.content
       if (typeof content !== 'string')
         throw new Error('LLM response has no choices[0].message.content')
       return content
@@ -96,6 +120,7 @@ export function selectProvider(opts: {
   baseUrl?: string
   model?: string
   apiKey?: string
+  maxTokens?: number
   command?: string
 }): LlmProvider | null {
   if (opts.command) return commandProvider({command: opts.command})
@@ -104,6 +129,7 @@ export function selectProvider(opts: {
       baseUrl: opts.baseUrl,
       model: opts.model,
       ...(opts.apiKey ? {apiKey: opts.apiKey} : {}),
+      ...(opts.maxTokens === undefined ? {} : {maxTokens: opts.maxTokens}),
     })
   }
   return null

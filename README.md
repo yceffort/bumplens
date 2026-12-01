@@ -329,7 +329,7 @@ npm 6 and older (lockfileVersion 1), pnpm 8 and older (lockfileVersion 6 and old
 
 Pick one:
 
-- **OpenAI-compatible HTTP** (LiteLLM, OpenAI, vLLM, Ollama and others): `--llm-base-url`, `--llm-model`, and `BUMPLENS_LLM_API_KEY`. bumplens calls `POST <base-url>/chat/completions`.
+- **OpenAI-compatible HTTP** (LiteLLM, OpenAI, vLLM, Ollama and others): `--llm-base-url`, `--llm-model`, and `BUMPLENS_LLM_API_KEY`. bumplens calls `POST <base-url>/chat/completions` and asks for up to 16,000 output tokens (`max_tokens`). Without that field the endpoint decides, and a LiteLLM proxy gives an Anthropic model 4,096, which cuts the answer for a large bump. Change it with `--llm-max-tokens` or `BUMPLENS_LLM_MAX_TOKENS`: lower for a model that allows fewer output tokens or has a small context window, `0` to send no limit for a model that refuses the field (OpenAI's reasoning models take `max_completion_tokens` instead). An answer the endpoint cut at its limit is reported as cut, with the tokens it took, and is not asked for again.
 - **Command**: `--llm-command "<command>"` receives the prompt on stdin and prints the answer. It runs in an empty temporary directory. Agent CLIs can still use their own tools and network, which bumplens cannot prevent, so turn tools off, for example `claude -p --tools "" --strict-mcp-config`.
 
 With neither, bumplens still runs and reports the deterministic verdict.
@@ -362,12 +362,13 @@ node dist/cli.js pkg axios 1.11.0 1.12.0 --format json --out report.json
 | `--max-packages <n>` | `20` | Analyze at most n bumps; the rest are listed |
 | `--max-llm-packages <n>` | all | Ask the LLM about at most n of the analyzed ones; the rest show the deterministic verdict and the collected evidence |
 | `--llm-base-url`, `--llm-model` | | OpenAI-compatible endpoint |
+| `--llm-max-tokens <n>` | `16000` | Output tokens an answer from the endpoint may take; `0` sends no limit |
 | `--llm-command <cmd>` | | Command backend |
 | `--llm-cache <dir>` | | Keep LLM answers in dir and reuse one when the same model gets the same prompt again |
 | `--no-osv`, `--no-github` | | Skip OSV or upstream GitHub lookups |
 | `--no-diagrams` | | Leave Mermaid diagrams out of the markdown report |
 
-Environment variables: `BUMPLENS_LLM_API_KEY`, `BUMPLENS_LLM_BASE_URL`, `BUMPLENS_LLM_MODEL`, `BUMPLENS_LLM_COMMAND`, `BUMPLENS_UPSTREAM_GITHUB_TOKEN` (for api.github.com; unauthenticated issue search is limited to 10 requests per minute). Secrets are never read from command line arguments.
+Environment variables: `BUMPLENS_LLM_API_KEY`, `BUMPLENS_LLM_BASE_URL`, `BUMPLENS_LLM_MODEL`, `BUMPLENS_LLM_MAX_TOKENS`, `BUMPLENS_LLM_COMMAND`, `BUMPLENS_UPSTREAM_GITHUB_TOKEN` (for api.github.com; unauthenticated issue search is limited to 10 requests per minute). Secrets are never read from command line arguments.
 
 ## GitHub Action
 
@@ -402,7 +403,7 @@ jobs:
           language: en
 ```
 
-Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-command`, `llm-cache`, `language`, `max-packages`, `max-llm-packages`, `fail-on`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Outputs: `report-path` (the full JSON report, useful with `actions/upload-artifact`) and `verdict` (the overall verdict: the most severe one of the analyzed packages, `risky`, `review`, `unknown` or `safe`, or `none` when nothing was analyzed; at least `review` when a package new to the lockfile has something to check).
+Inputs: `github-token`, `upstream-github-token`, `llm-base-url`, `llm-api-key`, `llm-model`, `llm-max-tokens`, `llm-command`, `llm-cache`, `language`, `max-packages`, `max-llm-packages`, `fail-on`, `lockfile`, `working-directory`, `osv`, `upstream-github`, `diagrams`, `npm-registry`. Outputs: `report-path` (the full JSON report, useful with `actions/upload-artifact`) and `verdict` (the overall verdict: the most severe one of the analyzed packages, `risky`, `review`, `unknown` or `safe`, or `none` when nothing was analyzed; at least `review` when a package new to the lockfile has something to check).
 
 With `fail-on` set to `risky` or `review`, the step fails after the comment is written when the overall verdict is that or worse (`review` fails on `risky` too). By default it succeeds whatever the verdict. A verdict can change from run to run with the LLM's answer, so use `llm-cache` when an approval or an auto-merge hangs on `verdict`.
 
