@@ -417,7 +417,7 @@ describe('the same file in another module format', () => {
   const changed = (patch: string) =>
     patch.split('\n').filter((l) => /^[+-](?![+-])/.test(l))
 
-  it('diffs an added script against the removed one of its name, whitespace aside', async () => {
+  it('diffs an added script against the removed one of its name, indentation aside', async () => {
     const x = tree({'dist/index.mjs': source('  ', true)})
     const y = tree({'dist/index.js': source('\t', false)})
     const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
@@ -433,6 +433,31 @@ describe('the same file in another module format', () => {
     ).toBe(true)
     expect(changed(patch)).toEqual(["-    dedupe: ['react'],"])
     expect(diff.omitted).toEqual([])
+  })
+
+  it('still shows a change that is whitespace inside a string', async () => {
+    const x = tree({
+      'dist/index.mjs': 'const header = "Bearer " + token\nexport {header}\n',
+    })
+    const y = tree({
+      'dist/index.js': 'const header = "Bearer" + token\nexport {header}\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(changed(diff.excerpts[0]?.patch ?? '')).toEqual([
+      '-const header = "Bearer " + token',
+      '+const header = "Bearer" + token',
+    ])
+  })
+
+  it('matches the formats of thousands of files without comparing each with all the others', async () => {
+    const names = Array.from({length: 6_000}, (_, i) => `lib/f${i}`)
+    const x = tree(Object.fromEntries(names.map((n) => [`${n}.mjs`, 'a\n'])))
+    const y = tree(Object.fromEntries(names.map((n) => [`${n}.js`, 'a\n'])))
+    const started = performance.now()
+    const diff = await diffFiles(x, y, {budgetChars: 0, hints: []})
+    const took = performance.now() - started
+    expect(diff.files).toHaveLength(12_000)
+    expect(took).toBeLessThan(2_500)
   })
 
   it('takes the removed script closest to the added one, and shows the other format of it nowhere', async () => {

@@ -179,8 +179,9 @@ async function patchFor(
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
-    // Another bundler indents anew: between two formats only what the lines say counts.
-    ...(from ? ['--ignore-all-space'] : []),
+    // Another bundler indents anew: between two formats how much space there is does not count.
+    // Space against none still does, as in `"Bearer "` against `"Bearer"`.
+    ...(from ? ['--ignore-space-change'] : []),
     // Fixed context, so a user's diff.context setting cannot change what fits the budget. Two lines,
     // not git's three: changes close together stay apart, an import block in its own hunk instead of
     // at the head of the code change below it, and less context leaves more room for changed lines.
@@ -351,30 +352,28 @@ export async function diffFiles(
   // A package that changes its module format ships the same file under another name: `index.mjs`
   // gone, `index.js` new. The new one is compared with the removed one closest to it, and a removed
   // format whose name another changed file has gets no excerpt: it would say that file over again.
-  const formats = files.filter((c) => !excluded(c) && formatKey(c.path))
-  const sameFile = (x: FileChange, y: FileChange) =>
-    formatKey(x.path) === formatKey(y.path)
-  const comparedWith = new Map<string, {path: string; lines: number}>()
-  for (const added of formats.filter((c) => c.change === 'added')) {
-    const now = readFileSync(after.get(added.path) as string)
-    const closest = formats
-      .filter((c) => c.change === 'removed' && sameFile(c, added))
-      .map((c) => ({
-        path: c.path,
-        lines: changedLines(readFileSync(before.get(c.path) as string), now),
-      }))
-      .sort((x, y) => x.lines - y.lines)[0]
-    if (closest) comparedWith.set(added.path, closest)
+  const formats = new Map<string, FileChange[]>()
+  for (const change of files) {
+    const key = excluded(change) ? null : formatKey(change.path)
+    if (key) formats.set(key, [...(formats.get(key) ?? []), change])
   }
-  const repeated = new Set(
-    formats
-      .filter(
-        (c) =>
-          c.change === 'removed' &&
-          formats.some((o) => o.change !== 'removed' && sameFile(o, c)),
-      )
-      .map((c) => c.path),
-  )
+  const comparedWith = new Map<string, {path: string; lines: number}>()
+  const repeated = new Set<string>()
+  for (const group of formats.values()) {
+    const removed = group.filter((c) => c.change === 'removed')
+    if (removed.length === 0 || removed.length === group.length) continue
+    for (const c of removed) repeated.add(c.path)
+    for (const added of group.filter((c) => c.change === 'added')) {
+      const now = readFileSync(after.get(added.path) as string)
+      const [closest] = removed
+        .map((c) => ({
+          path: c.path,
+          lines: changedLines(readFileSync(before.get(c.path) as string), now),
+        }))
+        .sort((x, y) => x.lines - y.lines)
+      comparedWith.set(added.path, closest as {path: string; lines: number})
+    }
+  }
 
   const hinted = (change: FileChange) =>
     opts.hints.some((hint) => hint && change.path.includes(hint))
