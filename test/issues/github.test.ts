@@ -171,8 +171,9 @@ describe('fetchUpstream', () => {
     ['pkg', 'pkg-v'],
     ['pkg', 'pkg-'],
     ['@scope/pkg', '@scope/pkg-v'],
-    // release-please leaves the scope out of the tag.
+    // release-please leaves the scope out of the tag, and so do the Vite repositories.
     ['@scope/pkg', 'pkg-v'],
+    ['@scope/pkg', 'pkg@'],
   ])('reads the releases of %s tagged %s<version>', async (name, prefix) => {
     clearReleaseCache()
     const {fetch} = fakeFetch({
