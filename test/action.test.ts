@@ -239,6 +239,25 @@ describe('runAction', () => {
     expect(calls.length).toBeGreaterThan(0)
   })
 
+  it('asks the endpoint for llm-max-tokens output tokens, and rejects a value that is not a whole number', async () => {
+    for (const value of ['-1', 'many', '1.5']) {
+      await expect(
+        runAction(deps({...env(), 'INPUT_LLM-MAX-TOKENS': value})),
+      ).rejects.toThrow('llm-max-tokens must be a whole number')
+    }
+    expect(calls).toHaveLength(0)
+    await runAction(
+      deps({
+        ...env(),
+        'INPUT_LLM-BASE-URL': `${api}/v1`,
+        'INPUT_LLM-MODEL': 'm',
+        'INPUT_LLM-MAX-TOKENS': '1234',
+      }),
+    )
+    const asked = calls.find((call) => call.url === '/v1/chat/completions')
+    expect(asked?.body).toMatchObject({max_tokens: 1234})
+  })
+
   it('fails the step on the verdict fail-on names, after the comment is written', async () => {
     // The fixture bump matches no rule, so the verdict is the LLM's; without one it is unknown.
     const run = async (failOn: string, llm?: 'risky' | 'review') => {

@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {beforeAll, describe, expect, it} from 'vitest'
 
 import {analyzeBumps, type AnalyzeOptions} from '../src/analyze.ts'
-import type {LlmProvider} from '../src/llm/provider.ts'
+import {type LlmProvider, httpProvider} from '../src/llm/provider.ts'
 import type {Bump} from '../src/types.ts'
 import {
   fakeNpm,
@@ -109,6 +109,30 @@ describe('analyzeBumps', () => {
     expect(llm.calls).toHaveLength(2)
     expect(llm.calls[1]).toContain('Return only the JSON object')
     expect(report.packages[0]?.llm).toBeDefined()
+  })
+
+  it('does not ask again when the answer was cut at the output token limit', async () => {
+    let asked = 0
+    const cut = httpProvider({
+      baseUrl: 'https://llm.example.com/v1',
+      model: 'm',
+      fetchImpl: (async () => {
+        asked++
+        return Response.json({
+          choices: [
+            {message: {content: answer.slice(0, 40)}, finish_reason: 'length'},
+          ],
+          usage: {completion_tokens: 4096},
+        })
+      }) as typeof fetch,
+    })
+    const report = await analyzeBumps(input([bump]), options(cut))
+    // The same prompt would be cut at the same place: a second call only costs.
+    expect(asked).toBe(1)
+    expect(report.packages[0]?.llmError).toContain(
+      'cut at the output token limit after 4096 tokens',
+    )
+    expect(report.packages[0]?.verdict).toBe('risky')
   })
 
   it('keeps the deterministic verdict when the LLM keeps failing', async () => {

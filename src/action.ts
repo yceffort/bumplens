@@ -144,6 +144,9 @@ export async function runAction(deps: ActionDeps): Promise<number> {
   // word about none, spending or skipping the LLM without a sign of it.
   if (maxLlmPackages && !/^\d+$/.test(maxLlmPackages))
     throw new Error('max-llm-packages must be a whole number')
+  const maxTokens = input(env, 'llm-max-tokens')
+  if (maxTokens && !/^\d+$/.test(maxTokens))
+    throw new Error('llm-max-tokens must be a whole number')
   const failOn = input(env, 'fail-on')
   if (failOn && failOn !== 'risky' && failOn !== 'review')
     throw new Error('fail-on must be risky or review')
@@ -162,6 +165,7 @@ export async function runAction(deps: ActionDeps): Promise<number> {
       ...(baseUrl ? {baseUrl} : {}),
       ...(model ? {model} : {}),
       ...(apiKey ? {apiKey} : {}),
+      ...(maxTokens ? {maxTokens: Number(maxTokens)} : {}),
       ...(command ? {command} : {}),
     }),
     language: parseLanguage(input(env, 'language') || 'ko'),

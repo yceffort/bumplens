@@ -1,4 +1,6 @@
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {createServer} from 'node:http'
+import type {AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
@@ -213,6 +215,70 @@ describe('main', () => {
     expect(bad.out.stderr).toContain(
       '--max-llm-packages must be a whole number',
     )
+  })
+
+  it('asks for --llm-max-tokens output tokens, and reports an answer cut at the limit without asking again', async () => {
+    const bodies: {max_tokens?: number}[] = []
+    const server = createServer((req, res) => {
+      let raw = ''
+      req.on('data', (chunk) => (raw += chunk))
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw))
+        res.setHeader('content-type', 'application/json')
+        res.end(
+          JSON.stringify({
+            choices: [
+              {message: {content: '{"verdict":'}, finish_reason: 'length'},
+            ],
+            usage: {completion_tokens: 1234},
+          }),
+        )
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    const args = [
+      'pkg',
+      'fixture-api',
+      '1.0.0',
+      '2.0.0',
+      '--cwd',
+      repo,
+      '--format',
+      'json',
+      '--no-github',
+      '--llm-base-url',
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+      '--llm-model',
+      'm',
+    ]
+    try {
+      const {out, io} = capture()
+      expect(await main([...args, '--llm-max-tokens', '1234'], io, deps)).toBe(
+        0,
+      )
+      expect(bodies.map((body) => body.max_tokens)).toEqual([1234])
+      expect(JSON.parse(out.stdout).packages[0].llmError).toBe(
+        'LLM answer was cut at the output token limit after 1234 tokens (max_tokens sent: 1234)',
+      )
+      // The environment sets it too, and 0 names no limit.
+      await main(args, capture().io, {
+        ...deps,
+        env: {BUMPLENS_LLM_MAX_TOKENS: '0'},
+      })
+      expect(bodies[1]).not.toHaveProperty('max_tokens')
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()))
+    }
+    for (const value of ['many', '1.5', '-1']) {
+      const bad = capture()
+      expect(
+        await main([...args, `--llm-max-tokens=${value}`], bad.io, deps),
+      ).toBe(2)
+      expect(bad.out.stderr).toContain(
+        '--llm-max-tokens must be a whole number',
+      )
+    }
+    expect(bodies).toHaveLength(2)
   })
 
   it('records the commits it compared', async () => {

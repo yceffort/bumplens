@@ -15,6 +15,8 @@ const requests: {
   url?: string
 }[] = []
 let status = 200
+const HELLO = {choices: [{message: {content: 'hello'}}]}
+let reply: unknown = HELLO
 let base = ''
 const server = createServer((req, res) => {
   let raw = ''
@@ -27,7 +29,7 @@ const server = createServer((req, res) => {
     })
     res.statusCode = status
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({choices: [{message: {content: 'hello'}}]}))
+    res.end(JSON.stringify(reply))
   })
 })
 
@@ -55,7 +57,69 @@ describe('httpProvider', () => {
         {role: 'system', content: 'sys'},
         {role: 'user', content: 'usr'},
       ],
+      max_tokens: 16000,
     })
+  })
+
+  it('asks for the output tokens it is given, and names no limit for 0', async () => {
+    requests.length = 0
+    status = 200
+    await httpProvider({baseUrl: base, model: 'm', maxTokens: 1234}).complete(
+      's',
+      'u',
+    )
+    expect(requests[0]?.body).toMatchObject({max_tokens: 1234})
+    // 0 leaves the limit to the endpoint: some models refuse the field.
+    await httpProvider({baseUrl: base, model: 'm', maxTokens: 0}).complete(
+      's',
+      'u',
+    )
+    expect(requests[1]?.body).not.toHaveProperty('max_tokens')
+    await selectProvider({
+      baseUrl: base,
+      model: 'm',
+      maxTokens: 2000,
+    })?.complete('s', 'u')
+    expect(requests[2]?.body).toMatchObject({max_tokens: 2000})
+  })
+
+  it('throws when the answer was cut at the output token limit', async () => {
+    status = 200
+    reply = {
+      choices: [
+        {
+          message: {content: '{"verdict":"safe","head'},
+          finish_reason: 'length',
+        },
+      ],
+      usage: {completion_tokens: 4096},
+    }
+    try {
+      await expect(
+        httpProvider({baseUrl: base, model: 'm'}).complete('s', 'u'),
+      ).rejects.toThrow(
+        'LLM answer was cut at the output token limit after 4096 tokens (max_tokens sent: 16000)',
+      )
+      await expect(
+        httpProvider({baseUrl: base, model: 'm', maxTokens: 0}).complete(
+          's',
+          'u',
+        ),
+      ).rejects.toThrow('after 4096 tokens (max_tokens sent: none)')
+      // An endpoint that does not count the tokens still says the answer was cut.
+      reply = {choices: [{message: {content: '{'}, finish_reason: 'length'}]}
+      await expect(
+        httpProvider({baseUrl: base, model: 'm'}).complete('s', 'u'),
+      ).rejects.toThrow(
+        'LLM answer was cut at the output token limit (max_tokens sent: 16000)',
+      )
+      reply = {choices: [{message: {content: 'whole'}, finish_reason: 'stop'}]}
+      expect(
+        await httpProvider({baseUrl: base, model: 'm'}).complete('s', 'u'),
+      ).toBe('whole')
+    } finally {
+      reply = HELLO
+    }
   })
 
   it('omits the authorization header without a key and throws on errors', async () => {
