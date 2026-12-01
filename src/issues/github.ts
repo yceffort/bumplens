@@ -207,21 +207,28 @@ export async function fetchUpstream(opts: {
     releases.sort((a, b) => semver.compare(a.version, b.version))
     const {from, to} = opts
     const [low, high] = from && semver.gt(from, to) ? [to, from] : [from, to]
-    result.range = low
-      ? releases.filter(
-          (r) => semver.gt(r.version, low) && semver.lte(r.version, high),
-        )
-      : []
+    const inRange = (v: string) =>
+      low !== undefined && semver.gt(v, low) && semver.lte(v, high)
+    result.range = releases.filter((r) => inRange(r.version))
     result.later = releases.filter(
       (r) =>
         semver.gt(r.version, to) &&
         semver.major(r.version) === semver.major(to) &&
         !semver.prerelease(r.version),
     )
+    // With a release for every published version in the range, nothing in it is missing, whatever
+    // the page limit cut from the list and however far back the list goes.
+    const read = new Set(result.range.map((r) => r.version))
+    const published = opts.versions.filter(
+      (v) =>
+        semver.valid(v) && inRange(v) && (includePre || !semver.prerelease(v)),
+    )
+    const complete = published.every((v) => read.has(v))
     // The version below the range is not in it: a release at or below it shows the list reaches that far.
     const reached = !low || releases.some((r) => semver.lte(r.version, low))
     const top = releases.some((r) => r.version === high)
-    result.status = reached && top && !list.truncated ? 'ok' : 'partial'
+    result.status =
+      top && (complete || (reached && !list.truncated)) ? 'ok' : 'partial'
   } catch {
     result.status = 'failed'
   }
