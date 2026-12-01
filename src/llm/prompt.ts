@@ -376,6 +376,7 @@ export function buildPrompt(
   // A deep copy: shrinking it below must never touch the collected evidence the report keeps.
   // Every collected excerpt gets its id now: growing the excerpts at the end can bring in files the
   // first fit left out. Ids the prompt does not show are dropped with the rest below.
+  const sameFiles = e.files.files.filter((f) => f.sameFileAs)
   const pool = e.files.excerpts.map((x) =>
     pooled(ref('F', {kind: 'file', label: x.path, short: x.path}), x),
   )
@@ -620,12 +621,14 @@ export function buildPrompt(
         ]),
       ),
       // A file without an excerpt for being another format of a changed one is listed whatever
-      // it is: for a bundle this line is all the prompt says of it.
-      sample: e.files.files
-        .filter(
+      // it is, and first: this line is all the prompt says of it.
+      sample: [
+        ...sameFiles,
+        ...e.files.files.filter(
           (f) =>
-            f.sameFileAs || (f.category !== 'bundle' && f.category !== 'test'),
-        )
+            !f.sameFileAs && f.category !== 'bundle' && f.category !== 'test',
+        ),
+      ]
         .slice(0, 100)
         .map(
           (f) =>
@@ -732,7 +735,11 @@ export function buildPrompt(
           5,
         )
       }
-      evidence.changedFiles.sample = []
+      // The lines of files that have no excerpt stay: nothing else says they are gone.
+      evidence.changedFiles.sample = evidence.changedFiles.sample.slice(
+        0,
+        sameFiles.length,
+      )
       evidence.manifestChanges = evidence.manifestChanges.slice(0, 20)
     },
   ]
@@ -816,6 +823,7 @@ export function buildPrompt(
     evidence.manifestChanges,
     evidence.changelog.entries,
     evidence.diffExcerpts,
+    evidence.changedFiles.sample,
   ]
   while (size() > PROMPT_BUDGET) {
     const longest = lists().reduce((a, b) => (b.length > a.length ? b : a))

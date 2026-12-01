@@ -871,6 +871,56 @@ describe('buildPrompt for what changed', () => {
     ])
   })
 
+  it('keeps the line of a removed format when the file list goes to make the budget', () => {
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [
+          {
+            path: 'dist/index.cjs',
+            category: 'bundle',
+            change: 'removed',
+            binary: false,
+            sizeBefore: 10,
+            sizeAfter: 0,
+            changedLines: 3,
+            sameFileAs: 'dist/index.mjs',
+          },
+          ...Array.from({length: 40}, (_, i) => ({
+            path: `lib/f${i}.js`,
+            category: 'code' as const,
+            change: 'modified' as const,
+            binary: false,
+            sizeBefore: 10,
+            sizeAfter: 10,
+            changedLines: 3,
+          })),
+        ],
+        omitted: [],
+        excerpts: [],
+      },
+      upstream: {
+        status: 'ok',
+        range: Array.from({length: 12}, (_, i) => ({
+          version: `1.${i + 1}.0`,
+          tag: `v1.${i + 1}.0`,
+          url: `https://github.com/o/r/releases/tag/v1.${i + 1}.0`,
+          body: `note ${i} ${'n'.repeat(8_000)}`,
+        })),
+        later: [],
+        issues: [],
+        issuesStatus: 'ok',
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {changedFiles: {sample: string[]}}
+    // The other lines went; the excerpt of this file was never made, so its line is all there is.
+    expect(data.changedFiles.sample).toEqual([
+      'removed dist/index.cjs (bundle, 3 lines, another format of dist/index.mjs)',
+    ])
+  })
+
   it('lets a file that changed show its hunks before a file added or removed whole takes the room', () => {
     const whole = (f: number, removed: boolean) =>
       excerpt(
