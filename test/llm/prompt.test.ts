@@ -841,6 +841,36 @@ describe('buildPrompt for what changed', () => {
     expect(excerptsCut).toBe(0)
   })
 
+  it('lists a file left without an excerpt as another format of a changed one, a bundle too', () => {
+    const file = (path: string, change: 'removed' | 'modified') => ({
+      path,
+      category: 'bundle' as const,
+      change,
+      binary: false,
+      sizeBefore: 10,
+      sizeAfter: change === 'removed' ? 0 : 10,
+      changedLines: 3,
+    })
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [
+          {...file('dist/index.cjs', 'removed'), sameFileAs: 'dist/index.mjs'},
+          file('dist/index.mjs', 'modified'),
+        ],
+        omitted: [],
+        excerpts: [],
+      },
+    })
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      changedFiles: {sample: string[]}
+    }
+    // Bundles are left out of the list as a rule; this one would otherwise be nowhere in the prompt.
+    expect(data.changedFiles.sample).toEqual([
+      'removed dist/index.cjs (bundle, 3 lines, another format of dist/index.mjs)',
+    ])
+  })
+
   it('lets a file that changed show its hunks before a file added or removed whole takes the room', () => {
     const whole = (f: number, removed: boolean) =>
       excerpt(

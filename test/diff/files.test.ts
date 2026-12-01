@@ -453,9 +453,9 @@ describe('the same file in another module format', () => {
     const x = tree({'dist/index.mjs': source('  ', true)})
     const y = tree({'dist/index.js': source('\t', true)})
     const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
-    expect(diff.files.map((f) => [f.path, f.change])).toEqual([
-      ['dist/index.js', 'added'],
-      ['dist/index.mjs', 'removed'],
+    expect(diff.files.map((f) => [f.path, f.change, f.sameFileAs])).toEqual([
+      ['dist/index.js', 'added', 'dist/index.mjs'],
+      ['dist/index.mjs', 'removed', 'dist/index.js'],
     ])
     expect(diff.excerpts).toEqual([])
     expect(diff.omitted).toEqual([])
@@ -508,9 +508,19 @@ describe('the same file in another module format', () => {
       'dist/index.d.ts',
       'dist/index.mjs',
     ])
+    // Each stays in the file list and says which changed file it is a format of.
     expect(
-      diff.files.filter((f) => f.change === 'removed').map((f) => f.path),
-    ).toEqual(['dist/index.cjs', 'dist/index.d.cts', 'dist/index.d.mts'])
+      diff.files
+        .filter((f) => f.change === 'removed')
+        .map((f) => [f.path, f.sameFileAs]),
+    ).toEqual([
+      ['dist/index.cjs', 'dist/index.mjs'],
+      ['dist/index.d.cts', 'dist/index.d.ts'],
+      ['dist/index.d.mts', 'dist/index.d.ts'],
+    ])
+    expect(
+      diff.files.find((f) => f.path === 'dist/index.mjs'),
+    ).not.toHaveProperty('sameFileAs')
     expect(diff.omitted).toEqual([])
   })
 

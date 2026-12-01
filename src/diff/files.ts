@@ -28,6 +28,12 @@ export interface FileChange {
   sizeAfter: number
   /** Lines present on only one side, a cheap stand-in for the size of the change; null for binary or oversized files. */
   changedLines: number | null
+  /**
+   * It has no excerpt because it is that file over again: a removed module format of that changed
+   * file (`index.cjs` of `index.mjs`), or an added file that is that removed one but for its name
+   * and its spacing.
+   */
+  sameFileAs?: string
 }
 
 export interface Excerpt {
@@ -369,11 +375,11 @@ export async function diffFiles(
     if (key) formats.set(key, [...(formats.get(key) ?? []), change])
   }
   const comparedWith = new Map<string, {path: string; lines: number}>()
-  const repeated = new Set<string>()
   for (const group of formats.values()) {
     const removed = group.filter((c) => c.change === 'removed')
-    if (removed.length === 0 || removed.length === group.length) continue
-    for (const c of removed) repeated.add(c.path)
+    const kept = group.find((c) => c.change !== 'removed')
+    if (removed.length === 0 || !kept) continue
+    for (const c of removed) c.sameFileAs = kept.path
     for (const added of group.filter((c) => c.change === 'added')) {
       const now = readFileSync(after.get(added.path) as string)
       const [closest] = removed
@@ -385,7 +391,7 @@ export async function diffFiles(
         {path: string; was: Buffer; lines: number},
       ]
       if (spaceSquashed(closest.was) === spaceSquashed(now))
-        repeated.add(added.path)
+        added.sameFileAs = closest.path
       else
         comparedWith.set(added.path, {path: closest.path, lines: closest.lines})
     }
@@ -396,7 +402,7 @@ export async function diffFiles(
   const lines = (change: FileChange) =>
     comparedWith.get(change.path)?.lines ?? change.changedLines ?? 0
   let candidates = files
-    .filter((change) => !excluded(change) && !repeated.has(change.path))
+    .filter((change) => !excluded(change) && !change.sameFileAs)
     .sort(
       (x, y) =>
         TIER[x.category] - TIER[y.category] ||

@@ -619,12 +619,17 @@ export function buildPrompt(
           e.files.files.filter((f) => f.category === c).length,
         ]),
       ),
+      // A file without an excerpt for being another format of a changed one is listed whatever
+      // it is: for a bundle this line is all the prompt says of it.
       sample: e.files.files
-        .filter((f) => f.category !== 'bundle' && f.category !== 'test')
+        .filter(
+          (f) =>
+            f.sameFileAs || (f.category !== 'bundle' && f.category !== 'test'),
+        )
         .slice(0, 100)
         .map(
           (f) =>
-            `${f.change} ${f.path} (${f.category}, ${f.changedLines ?? '?'} lines)`,
+            `${f.change} ${f.path} (${f.category}, ${f.changedLines ?? '?'} lines${f.sameFileAs ? `, another format of ${f.sameFileAs}` : ''})`,
         ),
     },
     diffExcerpts: fitExcerpts(pool, EXCERPT_SHARE),
