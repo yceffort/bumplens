@@ -841,6 +841,41 @@ describe('buildPrompt for what changed', () => {
     expect(excerptsCut).toBe(0)
   })
 
+  it('lets a file that changed show its hunks before a file added or removed whole takes the room', () => {
+    const whole = (f: number, removed: boolean) =>
+      excerpt(
+        `dist/w${f}.js`,
+        `--- a/dist/w${f}.js\n+++ b/dist/w${f}.js\n@@ ${removed ? '-1,150 +0,0' : '-0,0 +1,150'} @@\n${Array.from({length: 150}, (_, i) => `${removed ? '-' : '+'}w${f} line ${i} ${'x'.repeat(32)}`).join('\n')}\n`,
+        {category: 'bundle'},
+      )
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          ...Array.from({length: 6}, (_, f) => whole(f, f % 2 === 1)),
+          excerpt(
+            'dist/index.js',
+            `--- a/dist/index.mjs\n+++ b/dist/index.js\n${Array.from({length: 12}, (_, h) => hunk(h * 10 + 1, `changed${h}`, 600)).join('\n')}\n`,
+            {category: 'bundle', hunks: 12, hunksShown: 12},
+          ),
+        ],
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string; hunksShown: number; truncated: boolean}[]
+    }
+    // Six whole files of about 7,000 characters each do not fit; the changed file is not what gives way.
+    expect(
+      data.diffExcerpts.find((x) => x.path === 'dist/index.js'),
+    ).toMatchObject({hunksShown: 12, truncated: false})
+    expect(data.diffExcerpts).toHaveLength(7)
+    expect(data.diffExcerpts.some((x) => x.truncated)).toBe(true)
+  })
+
   it('thins the excerpts by about as much as the budget is over, not far more', () => {
     const e = crowded()
     e.files.excerpts.push(

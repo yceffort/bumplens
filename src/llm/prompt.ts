@@ -219,6 +219,14 @@ function headerLength(p: Pooled): number {
   return p.head ? p.head.length + 1 : 0
 }
 
+/** A file added or removed whole: its one hunk has no lines on one side. */
+function wholeFile(p: Pooled): boolean {
+  return (
+    p.hunks.length === 1 &&
+    /^@@ -(0,0 \+\d+(,\d+)?|\d+(,\d+)? \+0,0) @@/.test(p.hunks[0] as string)
+  )
+}
+
 /** The header and the first `n` hunks in room order, shown in file order. */
 function render(p: Pooled, n: number): string {
   const picked = p.order.slice(0, n).sort((a, b) => a - b)
@@ -265,26 +273,34 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
     shown.set(p, {n: 1, patch, cut: true})
     used += patch.length
   }
-  for (let grew = true; grew;) {
-    grew = false
-    for (const p of files) {
-      const s = shown.get(p)
-      if (!s) continue
-      const n = s.cut ? 1 : s.n + 1
-      if (n > p.hunks.length) continue
-      const patch = render(p, n)
-      if (
-        patch.length > EXCERPT_MAX ||
-        used + patch.length - s.patch.length > room
-      )
-        continue
-      used += patch.length - s.patch.length
-      shown.set(p, {n, patch, cut: false})
-      grew = true
+  // A file that changed says what is different now. One added or removed whole says that it is
+  // there or gone, which the file list says too: it grows with the room the changed ones leave.
+  const turns = [
+    files.filter((p) => !wholeFile(p)),
+    files.filter((p) => wholeFile(p)),
+  ]
+  for (const turn of turns) {
+    for (let grew = true; grew;) {
+      grew = false
+      for (const p of turn) {
+        const s = shown.get(p)
+        if (!s) continue
+        const n = s.cut ? 1 : s.n + 1
+        if (n > p.hunks.length) continue
+        const patch = render(p, n)
+        if (
+          patch.length > EXCERPT_MAX ||
+          used + patch.length - s.patch.length > room
+        )
+          continue
+        used += patch.length - s.patch.length
+        shown.set(p, {n, patch, cut: false})
+        grew = true
+      }
     }
   }
   // A first hunk too long to show whole gets what room is left, up to a file's most.
-  for (const p of files) {
+  for (const p of turns.flat()) {
     const s = shown.get(p)
     if (!s?.cut) continue
     const first = render(p, 1)
