@@ -83,6 +83,26 @@ describe('httpProvider', () => {
     expect(requests[2]?.body).toMatchObject({max_tokens: 2000})
   })
 
+  it('takes only a whole number of output tokens', () => {
+    // Digits enough to read as Infinity would go out as `"max_tokens": null`.
+    for (const maxTokens of [Number('9'.repeat(400)), Number.NaN, -1, 1.5]) {
+      expect(() =>
+        httpProvider({baseUrl: base, model: 'm', maxTokens}),
+      ).toThrow('llm-max-tokens must be a whole number')
+      expect(() =>
+        selectProvider({baseUrl: base, model: 'm', maxTokens}),
+      ).toThrow('llm-max-tokens must be a whole number')
+    }
+    for (const maxTokens of [0, 1234, undefined])
+      expect(() =>
+        httpProvider({
+          baseUrl: base,
+          model: 'm',
+          ...(maxTokens === undefined ? {} : {maxTokens}),
+        }),
+      ).not.toThrow()
+  })
+
   it('throws when the answer was cut at the output token limit', async () => {
     status = 200
     reply = {

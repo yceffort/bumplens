@@ -32,6 +32,9 @@ export function httpProvider(opts: {
 }): LlmProvider {
   const fetchImpl = opts.fetchImpl ?? fetch
   const maxTokens = opts.maxTokens ?? LLM_MAX_TOKENS
+  // Digits enough to read as Infinity pass a check for digits and would go out as `null`.
+  if (!Number.isSafeInteger(maxTokens) || maxTokens < 0)
+    throw new Error('llm-max-tokens must be a whole number')
   const url = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`
   return {
     label: opts.model,
