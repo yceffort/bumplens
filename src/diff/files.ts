@@ -69,6 +69,14 @@ function formatKey(path: string): string | null {
   return `${ending.startsWith('.d.') ? 'types' : 'script'} ${path.slice(0, -ending.length)}`
 }
 
+/** A file as `git diff --ignore-space-change` reads it: runs of space as one, none at a line's end. */
+function spaceSquashed(buffer: Buffer): string {
+  return buffer
+    .toString('utf8')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\r?\n/g, '\n')
+}
+
 function walk(root: string): Map<string, string> {
   const files = new Map<string, string>()
   const visit = (dir: string) => {
@@ -179,8 +187,9 @@ async function patchFor(
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
-    // Another bundler indents anew: between two formats how much space there is does not count.
-    // Space against none still does, as in `"Bearer "` against `"Bearer"`.
+    // Another bundler indents anew: between two formats how much space there is does not count,
+    // nor space at the end of a line. Space against none inside a line still does, as in
+    // `"Bearer "` against `"Bearer"`.
     ...(from ? ['--ignore-space-change'] : []),
     // Fixed context, so a user's diff.context setting cannot change what fits the budget. Two lines,
     // not git's three: changes close together stay apart, an import block in its own hunk instead of
@@ -352,6 +361,8 @@ export async function diffFiles(
   // A package that changes its module format ships the same file under another name: `index.mjs`
   // gone, `index.js` new. The new one is compared with the removed one closest to it, and a removed
   // format whose name another changed file has gets no excerpt: it would say that file over again.
+  // Nor does a new one that differs from the removed one in its spacing at most: git is not run
+  // to find nothing, once for each of a package's files.
   const formats = new Map<string, FileChange[]>()
   for (const change of files) {
     const key = excluded(change) ? null : formatKey(change.path)
@@ -366,12 +377,17 @@ export async function diffFiles(
     for (const added of group.filter((c) => c.change === 'added')) {
       const now = readFileSync(after.get(added.path) as string)
       const [closest] = removed
-        .map((c) => ({
-          path: c.path,
-          lines: changedLines(readFileSync(before.get(c.path) as string), now),
-        }))
-        .sort((x, y) => x.lines - y.lines)
-      comparedWith.set(added.path, closest as {path: string; lines: number})
+        .map((c) => {
+          const was = readFileSync(before.get(c.path) as string)
+          return {path: c.path, was, lines: changedLines(was, now)}
+        })
+        .sort((x, y) => x.lines - y.lines) as [
+        {path: string; was: Buffer; lines: number},
+      ]
+      if (spaceSquashed(closest.was) === spaceSquashed(now))
+        repeated.add(added.path)
+      else
+        comparedWith.set(added.path, {path: closest.path, lines: closest.lines})
     }
   }
 

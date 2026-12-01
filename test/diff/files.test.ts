@@ -449,14 +449,27 @@ describe('the same file in another module format', () => {
     ])
   })
 
-  it('matches the formats of thousands of files without comparing each with all the others', async () => {
+  it('shows nothing of a file that changed its format and its indentation and no more', async () => {
+    const x = tree({'dist/index.mjs': source('  ', true)})
+    const y = tree({'dist/index.js': source('\t', true)})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.files.map((f) => [f.path, f.change])).toEqual([
+      ['dist/index.js', 'added'],
+      ['dist/index.mjs', 'removed'],
+    ])
+    expect(diff.excerpts).toEqual([])
+    expect(diff.omitted).toEqual([])
+  })
+
+  it('goes through thousands of files that only changed their format without comparing each with all the others or running git for each', async () => {
     const names = Array.from({length: 6_000}, (_, i) => `lib/f${i}`)
     const x = tree(Object.fromEntries(names.map((n) => [`${n}.mjs`, 'a\n'])))
     const y = tree(Object.fromEntries(names.map((n) => [`${n}.js`, 'a\n'])))
     const started = performance.now()
-    const diff = await diffFiles(x, y, {budgetChars: 0, hints: []})
+    const diff = await diffFiles(x, y, {budgetChars: 60_000, hints: []})
     const took = performance.now() - started
     expect(diff.files).toHaveLength(12_000)
+    expect(diff.excerpts).toEqual([])
     expect(took).toBeLessThan(2_500)
   })
 
