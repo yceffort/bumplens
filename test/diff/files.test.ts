@@ -224,6 +224,35 @@ describe('hunkOrder of large hunks', () => {
   })
 })
 
+describe('a hunk too long for any file', () => {
+  it('shows its start beside the hunks that fit, not nothing of it', async () => {
+    const big = (c: string) =>
+      Array.from({length: 300}, (_, i) => `const big${i} = '${c.repeat(30)}'`)
+    const keep = Array.from({length: 20}, (_, i) => `keep${i}()`)
+    const x = tree({
+      'lib/a.js': [...big('x'), ...keep, 'const last = 1'].join('\n'),
+    })
+    const y = tree({
+      'lib/a.js': [...big('y'), ...keep, 'const last = 2'].join('\n'),
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 60_000, hints: []})
+    const patch = diff.excerpts[0]?.patch ?? ''
+    expect(patch).toContain('+const last = 2')
+    expect(patch).toContain("-const big0 = 'xxx")
+    expect(patch).toContain('… (hunk cut)')
+    expect(patch.length).toBeLessThanOrEqual(8_000)
+    // The long hunk is first in the file, and its cut end comes before the hunk after it.
+    expect(patch.indexOf('… (hunk cut)')).toBeLessThan(
+      patch.indexOf('+const last = 2'),
+    )
+    expect(diff.excerpts[0]).toMatchObject({
+      hunks: 2,
+      hunksShown: 2,
+      truncated: true,
+    })
+  })
+})
+
 describe('diffFiles small budgets and odd lines', () => {
   it('leaves a file out rather than show a hunk header with none of its lines', async () => {
     // git puts the enclosing function after `@@`: a long name makes a long hunk header.
@@ -489,6 +518,32 @@ describe('the same file in another module format', () => {
     expect(diff.excerpts.map((e) => e.path)).toEqual(['dist/index.js'])
     expect(diff.excerpts[0]?.patch).toContain('--- a/dist/index.mjs\n')
     expect(diff.omitted).toEqual([])
+  })
+
+  it('takes the removed script closest in what it says, not in how it is indented', async () => {
+    // The CommonJS one is indented like the new file; the ES module one is the new file, spacing aside.
+    const cjs = `'use strict'\n${source('\t', true).replace('export default plugin', 'module.exports = plugin')}`
+    const x = tree({
+      'dist/index.cjs': cjs,
+      'dist/index.mjs': source('  ', true),
+    })
+    const y = tree({'dist/index.js': source('\t', true)})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts).toEqual([])
+    expect(diff.files.find((f) => f.path === 'dist/index.js')?.sameFileAs).toBe(
+      'dist/index.mjs',
+    )
+  })
+
+  it('reads space at the end of a last line without a newline as git does', async () => {
+    const x = tree({'dist/index.mjs': 'export const a = 1 '})
+    const y = tree({'dist/index.js': 'export const a = 1'})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts).toEqual([])
+    // Known the same before git is asked: it would be run for nothing, a file at a time.
+    expect(diff.files.find((f) => f.path === 'dist/index.js')?.sameFileAs).toBe(
+      'dist/index.mjs',
+    )
   })
 
   it('shows no removed format of a script or a declaration file whose name another changed file has', async () => {

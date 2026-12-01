@@ -61,6 +61,8 @@ const FIRST_CAP = 2_000
 const FILE_CAP = 8_000
 /** A hunk this long would take more than half of what one file may show. */
 const LARGE_HUNK = FILE_CAP / 2
+/** The start of a hunk that is cut takes a place only with this much room: less says too little. */
+const CUT_FLOOR = 500
 /** The ending that names a module format: of a script, or of a declaration file. */
 const MODULE_FORMAT = /(\.d\.[cm]?ts|\.[cm]?js)$/
 
@@ -81,6 +83,7 @@ function spaceSquashed(buffer: Buffer): string {
     .toString('utf8')
     .replace(/[ \t]+/g, ' ')
     .replace(/ ?\r?\n/g, '\n')
+    .replace(/ $/, '')
 }
 
 function walk(root: string): Map<string, string> {
@@ -318,13 +321,25 @@ function fit(
       truncated: true,
     }
   }
-  const patch = `${head}${picked
+  const shown = new Map(picked.map((i) => [i, `${hunks[i]}\n`]))
+  // A hunk longer than a file may ever show cannot wait for more room, and after the hunks that
+  // fit it is no longer the first: its start goes into the room they leave.
+  const next = order[picked.length]
+  if (
+    next !== undefined &&
+    head.length + (hunks[next] as string).length + 1 > FILE_CAP &&
+    cap - size >= CUT_FLOOR
+  ) {
+    const kept = leadingLines(hunks[next] as string, cap - size - 40)
+    if (showsChange(kept)) shown.set(next, `${kept}… (hunk cut)\n`)
+  }
+  const patch = `${head}${[...shown.keys()]
     .sort((a, b) => a - b)
-    .map((i) => `${hunks[i]}\n`)
+    .map((i) => shown.get(i))
     .join('')}`
   return {
     patch,
-    hunksShown: picked.length,
+    hunksShown: shown.size,
     truncated: picked.length < hunks.length,
   }
 }
@@ -381,17 +396,21 @@ export async function diffFiles(
     if (removed.length === 0 || !kept) continue
     for (const c of removed) c.sameFileAs = kept.path
     for (const added of group.filter((c) => c.change === 'added')) {
-      const now = readFileSync(after.get(added.path) as string)
+      // Closest as the comparison will read the two: not by how each is indented.
+      const now = spaceSquashed(readFileSync(after.get(added.path) as string))
       const [closest] = removed
         .map((c) => {
-          const was = readFileSync(before.get(c.path) as string)
-          return {path: c.path, was, lines: changedLines(was, now)}
+          const was = spaceSquashed(readFileSync(before.get(c.path) as string))
+          return {
+            path: c.path,
+            same: was === now,
+            lines: changedLines(Buffer.from(was), Buffer.from(now)),
+          }
         })
-        .sort((x, y) => x.lines - y.lines) as [
-        {path: string; was: Buffer; lines: number},
-      ]
-      if (spaceSquashed(closest.was) === spaceSquashed(now))
-        added.sameFileAs = closest.path
+        .sort(
+          (x, y) => Number(y.same) - Number(x.same) || x.lines - y.lines,
+        ) as [{path: string; same: boolean; lines: number}]
+      if (closest.same) added.sameFileAs = closest.path
       else
         comparedWith.set(added.path, {path: closest.path, lines: closest.lines})
     }
