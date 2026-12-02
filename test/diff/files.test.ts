@@ -55,11 +55,12 @@ describe('diffFiles', () => {
       budgetChars: 100_000,
       hints: ['client'],
     })
+    // Code that changed, then code removed or added whole, and only then the changed types.
     expect(diff.excerpts.map((e) => e.path)).toEqual([
       'lib/client.js',
+      'lib/other.js',
       'lib/gone.js',
       'lib/new.js',
-      'lib/other.js',
       'index.d.ts',
     ])
     expect(diff.files.find((f) => f.path === 'CHANGELOG.md')?.category).toBe(
@@ -599,6 +600,56 @@ describe('the same file in another module format', () => {
       'lib/a.d.cts',
       'lib/a.js',
       'lib/gone.cjs',
+    ])
+  })
+})
+
+describe('files added or removed whole', () => {
+  const lines = (n: number, word: string) =>
+    Array.from({length: n}, (_, i) => `${word}${i}()\n`).join('')
+  // Forty files of 400 lines gone at once: any ten of them use up the budget below.
+  const gone = Object.fromEntries(
+    Array.from({length: 40}, (_, i) => [
+      `old/gone${i}.js`,
+      lines(400, `gone${i}_`),
+    ]),
+  )
+
+  it('gives a file that changed its excerpt before larger files that are only on one side', async () => {
+    const x = tree({'src/parse.js': `${lines(30, 'keep')}old()\n`, ...gone})
+    const y = tree({
+      'src/parse.js': `${lines(30, 'keep')}now()\n`,
+      'src/added.js': lines(400, 'added'),
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 20_000, hints: []})
+    expect(diff.excerpts[0]?.path).toBe('src/parse.js')
+    expect(diff.excerpts[0]?.patch).toContain('-old()\n+now()')
+    expect(diff.omitted).not.toContain('src/parse.js')
+    // What room is left still goes to the files that came or went whole.
+    expect(diff.excerpts.length).toBeGreaterThan(1)
+  })
+
+  it('counts a file compared with its removed format as one that changed', async () => {
+    const x = tree({'lib/index.mjs': `${lines(30, 'keep')}old()\n`, ...gone})
+    const y = tree({'lib/index.js': `${lines(30, 'keep')}now()\n`})
+    const diff = await diffFiles(x, y, {budgetChars: 20_000, hints: []})
+    expect(diff.excerpts[0]?.path).toBe('lib/index.js')
+    expect(diff.excerpts[0]?.patch).toContain('-old()\n+now()')
+  })
+
+  it('still puts a file our code names first, changed or gone', async () => {
+    const x = tree({
+      'src/parse.js': `${lines(30, 'keep')}old()\n`,
+      'src/client.js': lines(5, 'client'),
+    })
+    const y = tree({'src/parse.js': `${lines(30, 'keep')}now()\n`})
+    const diff = await diffFiles(x, y, {
+      budgetChars: 20_000,
+      hints: ['src/client'],
+    })
+    expect(diff.excerpts.map((e) => e.path)).toEqual([
+      'src/client.js',
+      'src/parse.js',
     ])
   })
 })
