@@ -209,6 +209,50 @@ describe('hunkOrder', () => {
   })
 })
 
+describe('hunkOrder of large hunks', () => {
+  it('gives a hunk that would take more than half of a file its turn after the other code hunks', () => {
+    const big = `@@ -1,1 +1,1 @@\n-${'a'.repeat(4_100)}\n+b`
+    const small = (n: number) => `@@ -${n},1 +${n},1 @@\n-x${n}\n+y${n}`
+    const imports =
+      "@@ -90,1 +90,1 @@\n-import a from './a.js'\n+import b from './b.js'"
+    expect(hunkOrder([big, small(10), imports, small(20)])).toEqual([
+      1, 3, 0, 2,
+    ])
+    // Half or less is no large hunk: file order stays.
+    const half = `@@ -1,1 +1,1 @@\n-${'a'.repeat(3_900)}\n+b`
+    expect(hunkOrder([half, small(10)])).toEqual([0, 1])
+  })
+})
+
+describe('a hunk too long for any file', () => {
+  it('shows its start beside the hunks that fit, not nothing of it', async () => {
+    const big = (c: string) =>
+      Array.from({length: 300}, (_, i) => `const big${i} = '${c.repeat(30)}'`)
+    const keep = Array.from({length: 20}, (_, i) => `keep${i}()`)
+    const x = tree({
+      'lib/a.js': [...big('x'), ...keep, 'const last = 1'].join('\n'),
+    })
+    const y = tree({
+      'lib/a.js': [...big('y'), ...keep, 'const last = 2'].join('\n'),
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 60_000, hints: []})
+    const patch = diff.excerpts[0]?.patch ?? ''
+    expect(patch).toContain('+const last = 2')
+    expect(patch).toContain("-const big0 = 'xxx")
+    expect(patch).toContain('… (hunk cut)')
+    expect(patch.length).toBeLessThanOrEqual(8_000)
+    // The long hunk is first in the file, and its cut end comes before the hunk after it.
+    expect(patch.indexOf('… (hunk cut)')).toBeLessThan(
+      patch.indexOf('+const last = 2'),
+    )
+    expect(diff.excerpts[0]).toMatchObject({
+      hunks: 2,
+      hunksShown: 2,
+      truncated: true,
+    })
+  })
+})
+
 describe('diffFiles small budgets and odd lines', () => {
   it('leaves a file out rather than show a hunk header with none of its lines', async () => {
     // git puts the enclosing function after `@@`: a long name makes a long hunk header.
@@ -256,7 +300,8 @@ describe('diffFiles small budgets and odd lines', () => {
   })
 
   it('judges an import line with a long run of spaces quickly', () => {
-    const line = `+import dep${' '.repeat(4096)}from 'dep'; // comment`
+    // Short of a large hunk, which would wait for the other one whatever it is.
+    const line = `+import dep${' '.repeat(3000)}from 'dep'; // comment`
     const started = performance.now()
     expect(hunkOrder([`@@ -1 +1 @@\n${line}`, '@@ -9 +9 @@\n+run()'])).toEqual([
       0, 1,
@@ -379,5 +424,181 @@ describe('excerpt selection', () => {
     })
     expect(diff.excerpts).toEqual([])
     expect(diff.omitted).toEqual([long])
+  })
+})
+
+describe('the same file in another module format', () => {
+  const source = (indent: string, dedupe: boolean) =>
+    [
+      'function plugin() {',
+      `${indent}const name = 'plugin'`,
+      `${indent}const order = 'pre'`,
+      `${indent}return {`,
+      `${indent}${indent}name,`,
+      `${indent}${indent}order,`,
+      ...(dedupe ? [`${indent}${indent}dedupe: ['react'],`] : []),
+      `${indent}${indent}apply: 'serve',`,
+      `${indent}}`,
+      '}',
+      'export default plugin',
+      '',
+    ].join('\n')
+  const changed = (patch: string) =>
+    patch.split('\n').filter((l) => /^[+-](?![+-])/.test(l))
+
+  it('diffs an added script against the removed one of its name, indentation aside', async () => {
+    const x = tree({'dist/index.mjs': source('  ', true)})
+    const y = tree({'dist/index.js': source('\t', false)})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.files.map((f) => [f.path, f.change])).toEqual([
+      ['dist/index.js', 'added'],
+      ['dist/index.mjs', 'removed'],
+    ])
+    // One excerpt, of what changed between the two: the lines indented anew are not in it.
+    expect(diff.excerpts.map((e) => e.path)).toEqual(['dist/index.js'])
+    const patch = diff.excerpts[0]?.patch ?? ''
+    expect(
+      patch.startsWith('--- a/dist/index.mjs\n+++ b/dist/index.js\n'),
+    ).toBe(true)
+    expect(changed(patch)).toEqual(["-    dedupe: ['react'],"])
+    expect(diff.omitted).toEqual([])
+  })
+
+  it('still shows a change that is whitespace inside a string', async () => {
+    const x = tree({
+      'dist/index.mjs': 'const header = "Bearer " + token\nexport {header}\n',
+    })
+    const y = tree({
+      'dist/index.js': 'const header = "Bearer" + token\nexport {header}\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(changed(diff.excerpts[0]?.patch ?? '')).toEqual([
+      '-const header = "Bearer " + token',
+      '+const header = "Bearer" + token',
+    ])
+  })
+
+  it('shows nothing of a file that changed its format and its indentation and no more', async () => {
+    const x = tree({'dist/index.mjs': source('  ', true)})
+    const y = tree({'dist/index.js': source('\t', true)})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.files.map((f) => [f.path, f.change, f.sameFileAs])).toEqual([
+      ['dist/index.js', 'added', 'dist/index.mjs'],
+      ['dist/index.mjs', 'removed', 'dist/index.js'],
+    ])
+    expect(diff.excerpts).toEqual([])
+    expect(diff.omitted).toEqual([])
+  })
+
+  it('goes through thousands of files that only changed their format without comparing each with all the others or running git for each', async () => {
+    const names = Array.from({length: 6_000}, (_, i) => `lib/f${i}`)
+    const x = tree(Object.fromEntries(names.map((n) => [`${n}.mjs`, 'a\n'])))
+    const y = tree(Object.fromEntries(names.map((n) => [`${n}.js`, 'a\n'])))
+    const started = performance.now()
+    const diff = await diffFiles(x, y, {budgetChars: 60_000, hints: []})
+    const took = performance.now() - started
+    expect(diff.files).toHaveLength(12_000)
+    expect(diff.excerpts).toEqual([])
+    expect(took).toBeLessThan(2_500)
+  })
+
+  it('takes the removed script closest to the added one, and shows the other format of it nowhere', async () => {
+    const cjs = `'use strict'\n${source('  ', true).replace('export default plugin', 'module.exports = plugin')}`
+    const x = tree({
+      'dist/index.cjs': cjs,
+      'dist/index.mjs': source('  ', true),
+    })
+    const y = tree({'dist/index.js': source('  ', false)})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.files.map((f) => f.path)).toEqual([
+      'dist/index.cjs',
+      'dist/index.js',
+      'dist/index.mjs',
+    ])
+    expect(diff.excerpts.map((e) => e.path)).toEqual(['dist/index.js'])
+    expect(diff.excerpts[0]?.patch).toContain('--- a/dist/index.mjs\n')
+    expect(diff.omitted).toEqual([])
+  })
+
+  it('takes the removed script closest in what it says, not in how it is indented', async () => {
+    // The CommonJS one is indented like the new file; the ES module one is the new file, spacing aside.
+    const cjs = `'use strict'\n${source('\t', true).replace('export default plugin', 'module.exports = plugin')}`
+    const x = tree({
+      'dist/index.cjs': cjs,
+      'dist/index.mjs': source('  ', true),
+    })
+    const y = tree({'dist/index.js': source('\t', true)})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts).toEqual([])
+    expect(diff.files.find((f) => f.path === 'dist/index.js')?.sameFileAs).toBe(
+      'dist/index.mjs',
+    )
+  })
+
+  it('reads space at the end of a last line without a newline as git does', async () => {
+    const x = tree({'dist/index.mjs': 'export const a = 1 '})
+    const y = tree({'dist/index.js': 'export const a = 1'})
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts).toEqual([])
+    // Known the same before git is asked: it would be run for nothing, a file at a time.
+    expect(diff.files.find((f) => f.path === 'dist/index.js')?.sameFileAs).toBe(
+      'dist/index.mjs',
+    )
+  })
+
+  it('shows no removed format of a script or a declaration file whose name another changed file has', async () => {
+    const x = tree({
+      'dist/index.cjs': source('  ', true),
+      'dist/index.mjs': source('  ', true),
+      'dist/index.d.ts': 'export declare const a: 1\n',
+      'dist/index.d.cts': 'export declare const a: 1\n',
+      'dist/index.d.mts': 'export declare const a: 1\n',
+    })
+    const y = tree({
+      'dist/index.mjs': source('  ', false),
+      'dist/index.d.ts': 'export declare const a: 2\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts.map((e) => e.path).sort()).toEqual([
+      'dist/index.d.ts',
+      'dist/index.mjs',
+    ])
+    // Each stays in the file list and says which changed file it is a format of.
+    expect(
+      diff.files
+        .filter((f) => f.change === 'removed')
+        .map((f) => [f.path, f.sameFileAs]),
+    ).toEqual([
+      ['dist/index.cjs', 'dist/index.mjs'],
+      ['dist/index.d.cts', 'dist/index.d.ts'],
+      ['dist/index.d.mts', 'dist/index.d.ts'],
+    ])
+    expect(
+      diff.files.find((f) => f.path === 'dist/index.mjs'),
+    ).not.toHaveProperty('sameFileAs')
+    expect(diff.omitted).toEqual([])
+  })
+
+  it('keeps a removed file that is no other format of a changed one', async () => {
+    const x = tree({
+      // A declaration file is no format of a script, nor a file in another folder.
+      'lib/a.d.cts': 'export declare const a: 1\n',
+      'lib/a.js': 'export const a = 1\n',
+      'cjs/b.js': 'exports.b = 1\n',
+      'esm/b.js': 'export const b = 1\n',
+      'lib/gone.cjs': 'exports.gone = 1\n',
+    })
+    const y = tree({
+      'lib/a.js': 'export const a = 2\n',
+      'esm/b.js': 'export const b = 2\n',
+    })
+    const diff = await diffFiles(x, y, {budgetChars: 100_000, hints: []})
+    expect(diff.excerpts.map((e) => e.path).sort()).toEqual([
+      'cjs/b.js',
+      'esm/b.js',
+      'lib/a.d.cts',
+      'lib/a.js',
+      'lib/gone.cjs',
+    ])
   })
 })

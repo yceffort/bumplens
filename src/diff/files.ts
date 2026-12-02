@@ -28,6 +28,12 @@ export interface FileChange {
   sizeAfter: number
   /** Lines present on only one side, a cheap stand-in for the size of the change; null for binary or oversized files. */
   changedLines: number | null
+  /**
+   * It has no excerpt because it is that file over again: a removed module format of that changed
+   * file (`index.cjs` of `index.mjs`), or an added file that is that removed one but for its name
+   * and its spacing.
+   */
+  sameFileAs?: string
 }
 
 export interface Excerpt {
@@ -53,6 +59,32 @@ const MAX_EXCERPT_FILE_BYTES = 300 * 1024
 /** First pass: a little of every file; second pass: more of the files that were cut. */
 const FIRST_CAP = 2_000
 const FILE_CAP = 8_000
+/** A hunk this long would take more than half of what one file may show. */
+const LARGE_HUNK = FILE_CAP / 2
+/** The start of a hunk that is cut takes a place only with this much room: less says too little. */
+const CUT_FLOOR = 500
+/** The ending that names a module format: of a script, or of a declaration file. */
+const MODULE_FORMAT = /(\.d\.[cm]?ts|\.[cm]?js)$/
+
+/**
+ * A script or a declaration file without its module format: `script dist/index` for `dist/index.mjs`,
+ * `types dist/index` for `dist/index.d.cts`. The same key under two names is one file built twice,
+ * or one that changed its format.
+ */
+function formatKey(path: string): string | null {
+  const ending = MODULE_FORMAT.exec(path)?.[0]
+  if (!ending) return null
+  return `${ending.startsWith('.d.') ? 'types' : 'script'} ${path.slice(0, -ending.length)}`
+}
+
+/** A file as `git diff --ignore-space-change` reads it: runs of space as one, none at a line's end. */
+function spaceSquashed(buffer: Buffer): string {
+  return buffer
+    .toString('utf8')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\r?\n/g, '\n')
+    .replace(/ $/, '')
+}
 
 function walk(root: string): Map<string, string> {
   const files = new Map<string, string>()
@@ -148,9 +180,14 @@ async function patchFor(
   change: FileChange,
   dirA: string,
   dirB: string,
+  /** The removed file an added one is compared with: the same file in its older module format. */
+  from?: string,
 ): Promise<string[]> {
-  const before =
-    change.change === 'added' ? '/dev/null' : join(dirA, change.path)
+  const before = from
+    ? join(dirA, from)
+    : change.change === 'added'
+      ? '/dev/null'
+      : join(dirA, change.path)
   const after =
     change.change === 'removed' ? '/dev/null' : join(dirB, change.path)
   const result = await run('git', [
@@ -159,6 +196,10 @@ async function patchFor(
     '--no-color',
     '--no-renames',
     '--no-ext-diff',
+    // Another bundler indents anew: between two formats how much space there is does not count,
+    // nor space at the end of a line. Space against none inside a line still does, as in
+    // `"Bearer "` against `"Bearer"`.
+    ...(from ? ['--ignore-space-change'] : []),
     // Fixed context, so a user's diff.context setting cannot change what fits the budget. Two lines,
     // not git's three: changes close together stay apart, an import block in its own hunk instead of
     // at the head of the code change below it, and less context leaves more room for changed lines.
@@ -205,14 +246,20 @@ function importOnly(hunk: string): boolean {
   )
 }
 
-/** Hunk indexes in the order they get room: hunks that change code first, import-only ones last. */
+/**
+ * Hunk indexes in the order they get room: hunks that change code first, import-only ones last. A
+ * code hunk that would take more than half of a file's room waits for the other code hunks, so one
+ * rewritten block does not hide every change after it.
+ */
 export function hunkOrder(hunks: string[]): number[] {
   const indexes = hunks.map((_, i) => i)
   const imports = indexes.filter((i) => importOnly(hunks[i] as string))
-  return [...indexes.filter((i) => !imports.includes(i)), ...imports]
+  const code = indexes.filter((i) => !imports.includes(i))
+  const large = code.filter((i) => (hunks[i] as string).length > LARGE_HUNK)
+  return [...code.filter((i) => !large.includes(i)), ...large, ...imports]
 }
 
-const header = (path: string) => `--- a/${path}\n+++ b/${path}\n`
+const header = (path: string, from = path) => `--- a/${from}\n+++ b/${path}\n`
 
 /** Whether hunk text from its `@@` line on shows a changed line, not only its header and context. */
 export const showsChange = (hunk: string) => /\n[+-]/.test(hunk)
@@ -245,13 +292,15 @@ function fit(
   path: string,
   hunks: string[],
   cap: number,
+  from?: string,
 ): {
   patch: string
   hunksShown: number
   truncated: boolean
 } | null {
+  const head = header(path, from)
   const order = hunkOrder(hunks)
-  let size = header(path).length
+  let size = head.length
   const picked: number[] = []
   for (const i of order) {
     const hunk = hunks[i] as string
@@ -262,23 +311,35 @@ function fit(
   if (picked.length === 0 && hunks.length > 0) {
     const kept = leadingLines(
       hunks[order[0] as number] as string,
-      cap - header(path).length - 40,
+      cap - head.length - 40,
     )
     // A hunk cut before its first changed line is no excerpt: the file is left out instead.
     if (!showsChange(kept)) return null
     return {
-      patch: `${header(path)}${kept}… (hunk cut)\n`,
+      patch: `${head}${kept}… (hunk cut)\n`,
       hunksShown: 1,
       truncated: true,
     }
   }
-  const patch = `${header(path)}${picked
+  const shown = new Map(picked.map((i) => [i, `${hunks[i]}\n`]))
+  // A hunk longer than a file may ever show cannot wait for more room, and after the hunks that
+  // fit it is no longer the first: its start goes into the room they leave.
+  const next = order[picked.length]
+  if (
+    next !== undefined &&
+    head.length + (hunks[next] as string).length + 1 > FILE_CAP &&
+    cap - size >= CUT_FLOOR
+  ) {
+    const kept = leadingLines(hunks[next] as string, cap - size - 40)
+    if (showsChange(kept)) shown.set(next, `${kept}… (hunk cut)\n`)
+  }
+  const patch = `${head}${[...shown.keys()]
     .sort((a, b) => a - b)
-    .map((i) => `${hunks[i]}\n`)
+    .map((i) => shown.get(i))
     .join('')}`
   return {
     patch,
-    hunksShown: picked.length,
+    hunksShown: shown.size,
     truncated: picked.length < hunks.length,
   }
 }
@@ -318,15 +379,54 @@ export async function diffFiles(
     files.push(change)
   }
 
+  // A package that changes its module format ships the same file under another name: `index.mjs`
+  // gone, `index.js` new. The new one is compared with the removed one closest to it, and a removed
+  // format whose name another changed file has gets no excerpt: it would say that file over again.
+  // Nor does a new one that differs from the removed one in its spacing at most: git is not run
+  // to find nothing, once for each of a package's files.
+  const formats = new Map<string, FileChange[]>()
+  for (const change of files) {
+    const key = excluded(change) ? null : formatKey(change.path)
+    if (key) formats.set(key, [...(formats.get(key) ?? []), change])
+  }
+  const comparedWith = new Map<string, {path: string; lines: number}>()
+  for (const group of formats.values()) {
+    const removed = group.filter((c) => c.change === 'removed')
+    const kept = group.find((c) => c.change !== 'removed')
+    if (removed.length === 0 || !kept) continue
+    for (const c of removed) c.sameFileAs = kept.path
+    for (const added of group.filter((c) => c.change === 'added')) {
+      // Closest as the comparison will read the two: not by how each is indented.
+      const now = spaceSquashed(readFileSync(after.get(added.path) as string))
+      const [closest] = removed
+        .map((c) => {
+          const was = spaceSquashed(readFileSync(before.get(c.path) as string))
+          return {
+            path: c.path,
+            same: was === now,
+            lines: changedLines(Buffer.from(was), Buffer.from(now)),
+          }
+        })
+        .sort(
+          (x, y) => Number(y.same) - Number(x.same) || x.lines - y.lines,
+        ) as [{path: string; same: boolean; lines: number}]
+      if (closest.same) added.sameFileAs = closest.path
+      else
+        comparedWith.set(added.path, {path: closest.path, lines: closest.lines})
+    }
+  }
+
   const hinted = (change: FileChange) =>
     opts.hints.some((hint) => hint && change.path.includes(hint))
+  const lines = (change: FileChange) =>
+    comparedWith.get(change.path)?.lines ?? change.changedLines ?? 0
   let candidates = files
-    .filter((change) => !excluded(change))
+    .filter((change) => !excluded(change) && !change.sameFileAs)
     .sort(
       (x, y) =>
         TIER[x.category] - TIER[y.category] ||
         Number(hinted(y)) - Number(hinted(x)) ||
-        (y.changedLines ?? 0) - (x.changedLines ?? 0) ||
+        lines(y) - lines(x) ||
         (x.path < y.path ? -1 : x.path > y.path ? 1 : 0),
     )
   // Bundles repeat the code they were built from; they are read only when no other code changed.
@@ -339,14 +439,15 @@ export async function diffFiles(
   let used = 0
   for (const change of candidates) {
     const room = Math.min(FIRST_CAP, opts.budgetChars - used)
+    const from = comparedWith.get(change.path)?.path
     // Room for the header and some of a hunk, or the file is listed as left out.
-    if (room < header(change.path).length + 120) {
+    if (room < header(change.path, from).length + 120) {
       omitted.push(change.path)
       continue
     }
-    const hunks = await patchFor(change, dirA, dirB)
+    const hunks = await patchFor(change, dirA, dirB, from)
     if (hunks.length === 0) continue
-    const first = fit(change.path, hunks, room)
+    const first = fit(change.path, hunks, room, from)
     if (!first) {
       omitted.push(change.path)
       continue
@@ -371,7 +472,12 @@ export async function diffFiles(
       excerpt.patch.length + opts.budgetChars - used,
     )
     if (room <= excerpt.patch.length) continue
-    const more = fit(excerpt.path, all.get(excerpt) as string[], room)
+    const more = fit(
+      excerpt.path,
+      all.get(excerpt) as string[],
+      room,
+      comparedWith.get(excerpt.path)?.path,
+    )
     if (!more || more.patch.length <= excerpt.patch.length) continue
     used += more.patch.length - excerpt.patch.length
     excerpt.patch = more.patch

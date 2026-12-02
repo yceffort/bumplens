@@ -841,6 +841,157 @@ describe('buildPrompt for what changed', () => {
     expect(excerptsCut).toBe(0)
   })
 
+  it('lists a file left without an excerpt as another format of a changed one, a bundle too', () => {
+    const file = (path: string, change: 'removed' | 'modified') => ({
+      path,
+      category: 'bundle' as const,
+      change,
+      binary: false,
+      sizeBefore: 10,
+      sizeAfter: change === 'removed' ? 0 : 10,
+      changedLines: 3,
+    })
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [
+          {...file('dist/index.cjs', 'removed'), sameFileAs: 'dist/index.mjs'},
+          file('dist/index.mjs', 'modified'),
+        ],
+        omitted: [],
+        excerpts: [],
+      },
+    })
+    const data = JSON.parse(buildPrompt(e, 'en').user) as {
+      changedFiles: {sample: string[]}
+    }
+    // Bundles are left out of the list as a rule; this one would otherwise be nowhere in the prompt.
+    expect(data.changedFiles.sample).toEqual([
+      'removed dist/index.cjs (bundle, 3 lines, another format of dist/index.mjs)',
+    ])
+  })
+
+  it('keeps the line of a removed format when the file list goes to make the budget', () => {
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [
+          {
+            path: 'dist/index.cjs',
+            category: 'bundle',
+            change: 'removed',
+            binary: false,
+            sizeBefore: 10,
+            sizeAfter: 0,
+            changedLines: 3,
+            sameFileAs: 'dist/index.mjs',
+          },
+          ...Array.from({length: 40}, (_, i) => ({
+            path: `lib/f${i}.js`,
+            category: 'code' as const,
+            change: 'modified' as const,
+            binary: false,
+            sizeBefore: 10,
+            sizeAfter: 10,
+            changedLines: 3,
+          })),
+        ],
+        omitted: [],
+        excerpts: [],
+      },
+      upstream: {
+        status: 'ok',
+        range: Array.from({length: 12}, (_, i) => ({
+          version: `1.${i + 1}.0`,
+          tag: `v1.${i + 1}.0`,
+          url: `https://github.com/o/r/releases/tag/v1.${i + 1}.0`,
+          body: `note ${i} ${'n'.repeat(8_000)}`,
+        })),
+        later: [],
+        issues: [],
+        issuesStatus: 'ok',
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {changedFiles: {sample: string[]}}
+    // The other lines went; the excerpt of this file was never made, so its line is all there is.
+    expect(data.changedFiles.sample).toEqual([
+      'removed dist/index.cjs (bundle, 3 lines, another format of dist/index.mjs)',
+    ])
+  })
+
+  it('lets a file that changed show its hunks before a file added or removed whole takes the room', () => {
+    const whole = (f: number, removed: boolean) =>
+      excerpt(
+        `dist/w${f}.js`,
+        `--- a/dist/w${f}.js\n+++ b/dist/w${f}.js\n@@ ${removed ? '-1,150 +0,0' : '-0,0 +1,150'} @@\n${Array.from({length: 150}, (_, i) => `${removed ? '-' : '+'}w${f} line ${i} ${'x'.repeat(32)}`).join('\n')}\n`,
+        {category: 'bundle'},
+      )
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          ...Array.from({length: 6}, (_, f) => whole(f, f % 2 === 1)),
+          excerpt(
+            'dist/index.js',
+            `--- a/dist/index.mjs\n+++ b/dist/index.js\n${Array.from({length: 12}, (_, h) => hunk(h * 10 + 1, `changed${h}`, 600)).join('\n')}\n`,
+            {category: 'bundle', hunks: 12, hunksShown: 12},
+          ),
+        ],
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string; hunksShown: number; truncated: boolean}[]
+    }
+    // Six whole files of about 7,000 characters each do not fit; the changed file is not what gives way.
+    expect(
+      data.diffExcerpts.find((x) => x.path === 'dist/index.js'),
+    ).toMatchObject({hunksShown: 12, truncated: false})
+    expect(data.diffExcerpts).toHaveLength(7)
+    expect(data.diffExcerpts.some((x) => x.truncated)).toBe(true)
+  })
+
+  it('gives a changed file the rest of a hunk too long to show whole before a whole file grows', () => {
+    const e = makeEvidence({
+      files: {
+        status: 'ok',
+        files: [],
+        omitted: [],
+        excerpts: [
+          ...Array.from({length: 20}, (_, f) =>
+            excerpt(
+              `dist/w${f}.js`,
+              `--- a/dist/w${f}.js\n+++ b/dist/w${f}.js\n@@ -0,0 +1,60 @@\n${Array.from({length: 60}, (_, i) => `+w${f} line ${i} ${'x'.repeat(26)}`).join('\n')}\n`,
+              {category: 'bundle'},
+            ),
+          ),
+          // One hunk of changed lines, longer with its header than a file may show.
+          excerpt(
+            'dist/index.js',
+            `--- a/dist/index.mjs\n+++ b/dist/index.js\n@@ -1,100 +1,100 @@\n${Array.from({length: 100}, (_, i) => `-old ${i} ${'o'.repeat(30)}\n+new ${i} ${'n'.repeat(30)}`).join('\n')}\n`,
+            {category: 'bundle', truncated: true},
+          ),
+        ],
+      },
+    })
+    const {user} = buildPrompt(e, 'en')
+    expect(user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+    const data = JSON.parse(user) as {
+      diffExcerpts: {path: string; patch: string; truncated: boolean}[]
+    }
+    const changed = data.diffExcerpts.find((x) => x.path === 'dist/index.js')
+    // The room that is left goes to it first, not to making whole files whole.
+    expect(changed?.patch.length).toBeGreaterThan(5_000)
+    expect(
+      data.diffExcerpts.some((x) => x.path !== 'dist/index.js' && x.truncated),
+    ).toBe(true)
+  })
+
   it('thins the excerpts by about as much as the budget is over, not far more', () => {
     const e = crowded()
     e.files.excerpts.push(

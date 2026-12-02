@@ -219,6 +219,14 @@ function headerLength(p: Pooled): number {
   return p.head ? p.head.length + 1 : 0
 }
 
+/** A file added or removed whole: its one hunk has no lines on one side. */
+function wholeFile(p: Pooled): boolean {
+  return (
+    p.hunks.length === 1 &&
+    /^@@ -(0,0 \+\d+(,\d+)?|\d+(,\d+)? \+0,0) @@/.test(p.hunks[0] as string)
+  )
+}
+
 /** The header and the first `n` hunks in room order, shown in file order. */
 function render(p: Pooled, n: number): string {
   const picked = p.order.slice(0, n).sort((a, b) => a - b)
@@ -265,41 +273,50 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
     shown.set(p, {n: 1, patch, cut: true})
     used += patch.length
   }
-  for (let grew = true; grew;) {
-    grew = false
-    for (const p of files) {
+  // A file that changed says what is different now. One added or removed whole says that it is
+  // there or gone, which the file list says too: it grows with the room the changed ones leave.
+  const turns = [
+    files.filter((p) => !wholeFile(p)),
+    files.filter((p) => wholeFile(p)),
+  ]
+  for (const turn of turns) {
+    for (let grew = true; grew;) {
+      grew = false
+      for (const p of turn) {
+        const s = shown.get(p)
+        if (!s) continue
+        const n = s.cut ? 1 : s.n + 1
+        if (n > p.hunks.length) continue
+        const patch = render(p, n)
+        if (
+          patch.length > EXCERPT_MAX ||
+          used + patch.length - s.patch.length > room
+        )
+          continue
+        used += patch.length - s.patch.length
+        shown.set(p, {n, patch, cut: false})
+        grew = true
+      }
+    }
+    // A first hunk too long to show whole gets what room is left, up to a file's most: of a changed
+    // file before the whole files take their turn.
+    for (const p of turn) {
       const s = shown.get(p)
-      if (!s) continue
-      const n = s.cut ? 1 : s.n + 1
-      if (n > p.hunks.length) continue
-      const patch = render(p, n)
+      if (!s?.cut) continue
+      const first = render(p, 1)
+      const patch = trimPatch(
+        first,
+        Math.min(EXCERPT_MAX, s.patch.length + room - used),
+      )
       if (
-        patch.length > EXCERPT_MAX ||
-        used + patch.length - s.patch.length > room
+        patch.length <= s.patch.length ||
+        (p.head && !showsChange(patch.slice(headerLength(p))))
       )
         continue
       used += patch.length - s.patch.length
-      shown.set(p, {n, patch, cut: false})
-      grew = true
+      // Grown to the whole hunk, it is no longer cut.
+      shown.set(p, {n: 1, patch, cut: patch !== first})
     }
-  }
-  // A first hunk too long to show whole gets what room is left, up to a file's most.
-  for (const p of files) {
-    const s = shown.get(p)
-    if (!s?.cut) continue
-    const first = render(p, 1)
-    const patch = trimPatch(
-      first,
-      Math.min(EXCERPT_MAX, s.patch.length + room - used),
-    )
-    if (
-      patch.length <= s.patch.length ||
-      (p.head && !showsChange(patch.slice(headerLength(p))))
-    )
-      continue
-    used += patch.length - s.patch.length
-    // Grown to the whole hunk, it is no longer cut.
-    shown.set(p, {n: 1, patch, cut: patch !== first})
   }
   return files.flatMap((p) => {
     const s = shown.get(p)
@@ -360,6 +377,7 @@ export function buildPrompt(
   // A deep copy: shrinking it below must never touch the collected evidence the report keeps.
   // Every collected excerpt gets its id now: growing the excerpts at the end can bring in files the
   // first fit left out. Ids the prompt does not show are dropped with the rest below.
+  const sameFiles = e.files.files.filter((f) => f.sameFileAs)
   const pool = e.files.excerpts.map((x) =>
     pooled(ref('F', {kind: 'file', label: x.path, short: x.path}), x),
   )
@@ -603,12 +621,19 @@ export function buildPrompt(
           e.files.files.filter((f) => f.category === c).length,
         ]),
       ),
-      sample: e.files.files
-        .filter((f) => f.category !== 'bundle' && f.category !== 'test')
+      // A file without an excerpt for being another format of a changed one is listed whatever
+      // it is, and first: this line is all the prompt says of it.
+      sample: [
+        ...sameFiles,
+        ...e.files.files.filter(
+          (f) =>
+            !f.sameFileAs && f.category !== 'bundle' && f.category !== 'test',
+        ),
+      ]
         .slice(0, 100)
         .map(
           (f) =>
-            `${f.change} ${f.path} (${f.category}, ${f.changedLines ?? '?'} lines)`,
+            `${f.change} ${f.path} (${f.category}, ${f.changedLines ?? '?'} lines${f.sameFileAs ? `, another format of ${f.sameFileAs}` : ''})`,
         ),
     },
     diffExcerpts: fitExcerpts(pool, EXCERPT_SHARE),
@@ -711,7 +736,11 @@ export function buildPrompt(
           5,
         )
       }
-      evidence.changedFiles.sample = []
+      // The lines of files that have no excerpt stay: nothing else says they are gone.
+      evidence.changedFiles.sample = evidence.changedFiles.sample.slice(
+        0,
+        sameFiles.length,
+      )
       evidence.manifestChanges = evidence.manifestChanges.slice(0, 20)
     },
   ]
@@ -795,6 +824,7 @@ export function buildPrompt(
     evidence.manifestChanges,
     evidence.changelog.entries,
     evidence.diffExcerpts,
+    evidence.changedFiles.sample,
   ]
   while (size() > PROMPT_BUDGET) {
     const longest = lists().reduce((a, b) => (b.length > a.length ? b : a))
