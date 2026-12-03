@@ -420,12 +420,17 @@ export async function diffFiles(
     opts.hints.some((hint) => hint && change.path.includes(hint))
   const lines = (change: FileChange) =>
     comparedWith.get(change.path)?.lines ?? change.changedLines ?? 0
+  // Every line of a file added or removed whole counts as changed, so by lines alone such files
+  // stand first and a package that drops thousands of them leaves the files that changed no room.
+  const whole = (change: FileChange) =>
+    change.change !== 'modified' && !comparedWith.has(change.path)
   let candidates = files
     .filter((change) => !excluded(change) && !change.sameFileAs)
     .sort(
       (x, y) =>
         TIER[x.category] - TIER[y.category] ||
         Number(hinted(y)) - Number(hinted(x)) ||
+        Number(whole(x)) - Number(whole(y)) ||
         lines(y) - lines(x) ||
         (x.path < y.path ? -1 : x.path > y.path ? 1 : 0),
     )
