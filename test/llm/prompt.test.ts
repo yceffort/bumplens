@@ -1395,4 +1395,232 @@ describe('buildPrompt for what changed', () => {
     expect(shown).toBeLessThan(10)
     expect(built.usageComplete).toBe(false)
   })
+
+  describe('when the usage is cut to the budget', () => {
+    const base = evidence.usage.sites[0] as (typeof evidence.usage.sites)[0]
+    const call = (line: number, text: string) => ({line, text, options: []})
+    const shownSites = (sites: (typeof base)[]) => {
+      const e = makeEvidence({
+        usage: {...evidence.usage, total: sites.length, sites},
+      })
+      e.upstream.range = Array.from({length: 16}, (_, i) => ({
+        version: `1.0.${i + 1}`,
+        tag: `v1.0.${i + 1}`,
+        url: 'https://x',
+        body: 'n'.repeat(8_000),
+      }))
+      const built = buildPrompt(e, 'en')
+      expect(built.user.length).toBeLessThanOrEqual(PROMPT_BUDGET)
+      expect(built.usageComplete).toBe(false)
+      return (
+        JSON.parse(built.user) as {
+          usage: {
+            sites: {
+              specifier: string
+              imported: string[]
+              calls: {text: string}[]
+            }[]
+          }
+        }
+      ).usage.sites
+    }
+
+    it('keeps the one site that calls something no other site calls, wherever it is in the list', () => {
+      const sites = shownSites([
+        ...Array.from({length: 12}, (_, i) => ({
+          ...base,
+          file: `src/a${i}.ts`,
+          imported: ['z'],
+          calls: [call(4, 'z.string().min(1)')],
+        })),
+        {
+          ...base,
+          file: 'src/z.ts',
+          imported: ['z'],
+          calls: [call(7, 'z.string().uuid()')],
+        },
+      ])
+      expect(sites).toHaveLength(10)
+      expect(sites.flatMap((s) => s.calls.map((c) => c.text))).toContain(
+        'z.string().uuid()',
+      )
+    })
+
+    it('keeps the call of a site that differs from its other calls', () => {
+      const [site] = shownSites([
+        {
+          ...base,
+          calls: [
+            ...Array.from({length: 20}, (_, i) => call(i + 1, 'z.string()')),
+            call(21, 'z.string().uuid()'),
+          ],
+        },
+      ])
+      expect(site?.calls).toHaveLength(6)
+      expect(site?.calls.at(-1)?.text).toBe('z.string().uuid()')
+    })
+
+    it('keeps the one site that imports a name no other site imports', () => {
+      const sites = shownSites([
+        ...Array.from({length: 12}, (_, i) => ({
+          ...base,
+          file: `src/a${i}.ts`,
+          imported: ['run'],
+        })),
+        {...base, file: 'src/z.ts', imported: ['stop']},
+      ])
+      expect(sites).toHaveLength(10)
+      expect(sites.flatMap((s) => s.imported)).toContain('stop')
+    })
+
+    const site = (
+      file: string,
+      texts: string[],
+      specifier = base.specifier,
+    ) => ({
+      ...base,
+      file,
+      specifier,
+      imported: ['z'],
+      calls: texts.map((text, i) => call(i + 1, text)),
+    })
+    const repeated = (n: number, texts: string[]) =>
+      Array.from({length: n}, (_, i) => site(`src/a${i}.ts`, texts))
+    const texts = (sites: ReturnType<typeof shownSites>) =>
+      sites.flatMap((s) => s.calls.map((c) => c.text))
+
+    it('does not count on a call of another site that is cut later', () => {
+      const chain = ['min', 'max', 'email', 'url', 'trim', 'optional', 'uuid']
+      const sites = shownSites([
+        ...repeated(9, ['z.string().min(1)']),
+        site('src/y.ts', ['z.string().uuid()']),
+        site(
+          'src/z.ts',
+          chain.map((name) => `z.string().${name}()`),
+        ),
+      ])
+      expect(texts(sites)).toContain('z.string().uuid()')
+    })
+
+    it.each([
+      'User',
+      '(User | null)[]',
+      'ApiResponse<Page<User>>',
+      '() => void',
+    ])('counts a call with the type argument %s', (type) => {
+      const post = `api.post<${type}>('/users', data)`
+      const [only] = shownSites([
+        site('src/a.ts', [
+          ...Array.from({length: 6}, (_, i) => `api.get('/${i}')`),
+          post,
+        ]),
+      ])
+      expect(only?.calls.at(-1)?.text).toBe(post)
+    })
+
+    it('tells a method from a function of the same name in an argument', () => {
+      const sites = shownSites([
+        ...repeated(10, ['z.string().default(uuid())']),
+        site('src/y.ts', ['z.string().uuid()']),
+      ])
+      expect(texts(sites)).toContain('z.string().uuid()')
+    })
+
+    it('tells the same name of two entry points apart', () => {
+      const sites = shownSites([
+        ...Array.from({length: 10}, (_, i) =>
+          site(`src/a${i}.ts`, ['parse(x)'], 'p/legacy'),
+        ),
+        site('src/z.ts', ['parse(x)'], 'p'),
+      ])
+      expect(sites.map((s) => s.specifier)).toContain('p')
+    })
+
+    it('counts a function called with type arguments', () => {
+      const [only] = shownSites([
+        site('src/a.ts', [
+          ...Array.from({length: 6}, (_, i) => `run(${i})`),
+          'create<Page<User>>()',
+        ]),
+      ])
+      expect(only?.calls.at(-1)?.text).toBe('create<Page<User>>()')
+    })
+
+    it.each(['client.onError?.(error)', 'onError?.(error)'])(
+      'counts the optional call %s',
+      (optional) => {
+        const [only] = shownSites([
+          site('src/a.ts', [
+            ...Array.from({length: 6}, (_, i) => `client.get('/${i}')`),
+            optional,
+          ]),
+        ])
+        expect(only?.calls.at(-1)?.text).toBe(optional)
+      },
+    )
+
+    it.each([
+      (i: number) => `z.string().default('profile.uuid.v${i}')`,
+      (i: number) => `z.string().default("it's.uuid.v${i}")`,
+      (i: number) => `z.string().default('it\\'s.uuid.v${i}')`,
+      (i: number) => `z.string().default(\`a.uuid.v${i}`,
+    ])('does not count the text of a string (%#)', (text) => {
+      const [only] = shownSites([
+        site('src/a.ts', [
+          'z.string().uuid()',
+          ...Array.from({length: 6}, (_, i) => text(i)),
+        ]),
+      ])
+      expect(only?.calls[0]?.text).toBe('z.string().uuid()')
+    })
+
+    it('counts a member on the way to the method', () => {
+      const sites = shownSites([
+        ...repeated(9, ['z.number()']),
+        site('src/y.ts', ['z.coerce.number()']),
+        site('src/z.ts', ['z.string()']),
+      ])
+      expect(texts(sites)).toContain('z.coerce.number()')
+    })
+
+    it('keeps an entry point that is only imported for its side effects', () => {
+      const sites = shownSites([
+        ...repeated(9, ["dayjs().format('YYYY')"]),
+        {...site('src/y.ts', [], 'dayjs/locale/ko'), imported: []},
+        site('src/z.ts', ["dayjs().add(1, 'day')"]),
+      ])
+      expect(sites.map((s) => s.specifier)).toContain('dayjs/locale/ko')
+    })
+
+    it('tells the same method of two entry points apart', () => {
+      const sites = shownSites([
+        ...Array.from({length: 9}, (_, i) =>
+          site(`src/a${i}.ts`, ['z.string().uuid()'], 'zod/v3'),
+        ),
+        site('src/x.ts', ['z.string().min(1)'], 'zod'),
+        site('src/y.ts', ['z.string().uuid()'], 'zod'),
+        site('src/z.ts', ['z.string().email()'], 'zod'),
+      ])
+      expect(texts(sites.filter((s) => s.specifier === 'zod'))).toContain(
+        'z.string().uuid()',
+      )
+    })
+
+    it('drops the sites that repeat others first when 10 are still too many', () => {
+      const keys = Array.from(
+        {length: 12},
+        (_, i) => `${'k'.repeat(40)}${i + 10}`,
+      )
+      const object = `z.object({${keys.map((k) => `${k}: 1`).join(', ')}})`
+      const sites = shownSites([
+        ...repeated(12, Array(6).fill(object)).map((s) => ({
+          ...s,
+          calls: s.calls.map((c) => ({...c, options: keys})),
+        })),
+        site('src/z.ts', ['z.string().uuid()']),
+      ])
+      expect(sites.length).toBeLessThan(10)
+      expect(texts(sites)).toContain('z.string().uuid()')
+    })
+  })
 })
