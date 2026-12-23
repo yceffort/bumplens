@@ -1559,6 +1559,21 @@ describe('buildPrompt for what changed', () => {
       },
     )
 
+    it.each([
+      (i: number) => `z.string().default('profile.uuid.v${i}')`,
+      (i: number) => `z.string().default("it's.uuid.v${i}")`,
+      (i: number) => `z.string().default('it\\'s.uuid.v${i}')`,
+      (i: number) => `z.string().default(\`a.uuid.v${i}`,
+    ])('does not count the text of a string (%#)', (text) => {
+      const [only] = shownSites([
+        site('src/a.ts', [
+          'z.string().uuid()',
+          ...Array.from({length: 6}, (_, i) => text(i)),
+        ]),
+      ])
+      expect(only?.calls[0]?.text).toBe('z.string().uuid()')
+    })
+
     it('counts a member on the way to the method', () => {
       const sites = shownSites([
         ...repeated(9, ['z.number()']),

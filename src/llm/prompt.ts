@@ -340,7 +340,10 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
  * function when it calls one directly. The object it starts from is only a local name.
  */
 const calledNames = (text: string): string[] =>
-  text.match(/\.[\w$]+|^(?:new )?[\w$]+(?=(?:\?\.)?[<(])/g) ?? []
+  text
+    // A string may be cut before its closing quote.
+    .replace(/(['"`])(?:\\.|(?!\1)[^\\])*(?:\1|$)/g, '')
+    .match(/\.[\w$]+|^(?:new )?[\w$]+(?=(?:\?\.)?[<(])/g) ?? []
 
 /**
  * At most `n` items: those that add the most names no picked item has, one after the other, then the
