@@ -335,6 +335,40 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
   })
 }
 
+/**
+ * The functions and methods a call names: `.string` and `.uuid` for `z.string().uuid()`. The dot
+ * keeps a method apart from a function of the same name in an argument.
+ */
+const calledNames = (text: string) =>
+  [...text.matchAll(/(\.?[\w$]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\(/g)].map(
+    (m) => m[1] as string,
+  )
+
+/**
+ * At most `n` items: those that add the most names no picked item has, one after the other, then the
+ * first of the rest. What only one item shows is not lost for its place in the list, and a later cut
+ * from the end takes the items that repeat others first.
+ */
+function mostTelling<T>(
+  items: T[],
+  n: number,
+  namesOf: (item: T) => string[],
+): T[] {
+  if (items.length <= n) return items
+  const left = new Map(items.map((item, i) => [i, new Set(namesOf(item))]))
+  const picked: T[] = []
+  while (picked.length < n) {
+    const [best, names] = [...left].reduce((a, b) =>
+      b[1].size > a[1].size ? b : a,
+    )
+    picked.push(items[best] as T)
+    left.delete(best)
+    for (const other of left.values())
+      for (const name of names) other.delete(name)
+  }
+  return picked
+}
+
 export function buildPrompt(
   e: PackageEvidence,
   language: Language,
@@ -664,7 +698,9 @@ export function buildPrompt(
     const cut = site.calls.length - n
     if (cut <= 0) return
     site.callsOmitted = (site.callsOmitted ?? 0) + cut
-    site.calls = site.calls.slice(0, n)
+    site.calls = mostTelling(site.calls, n, (c) => calledNames(c.text)).sort(
+      (a, b) => a.line - b.line,
+    )
     evidence.usage.complete = false
   }
   const steps: (() => void)[] = [
@@ -718,8 +754,15 @@ export function buildPrompt(
     },
     () => {
       if (evidence.usage.sites.length > 10) evidence.usage.complete = false
-      evidence.usage.sites = evidence.usage.sites.slice(0, 10)
+      // The calls first: a site is picked for the calls it will show, not for those cut from it.
       for (const site of evidence.usage.sites) keepCalls(site, 6)
+      evidence.usage.sites = mostTelling(evidence.usage.sites, 10, (s) =>
+        [
+          ...s.imported,
+          ...s.members,
+          ...s.calls.flatMap((c) => calledNames(c.text)),
+        ].map((name) => `${s.specifier} ${name}`),
+      )
       evidence.issueCandidates = evidence.issueCandidates
         .slice(0, 5)
         .map((i) => ({...i, body: ''}))
