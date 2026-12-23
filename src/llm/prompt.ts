@@ -336,13 +336,11 @@ function fitExcerpts(pool: Pooled[], room: number): PromptExcerpt[] {
 }
 
 /**
- * The functions and methods a call names: `.string` and `.uuid` for `z.string().uuid()`. The dot
- * keeps a method apart from a function of the same name in an argument.
+ * What a call shows: every `.member` in it (`.coerce` and `.number` for `z.coerce.number()`), and the
+ * function when it calls one directly. The object it starts from is only a local name.
  */
-const calledNames = (text: string) =>
-  [...text.matchAll(/(\.?[\w$]+)(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?\(/g)].map(
-    (m) => m[1] as string,
-  )
+const calledNames = (text: string): string[] =>
+  text.match(/\.[\w$]+|^(?:new )?[\w$]+(?=(?:\?\.)?[<(])/g) ?? []
 
 /**
  * At most `n` items: those that add the most names no picked item has, one after the other, then the
@@ -758,6 +756,8 @@ export function buildPrompt(
       for (const site of evidence.usage.sites) keepCalls(site, 6)
       evidence.usage.sites = mostTelling(evidence.usage.sites, 10, (s) =>
         [
+          // The entry point itself: an import for its side effects has no name and no call.
+          '',
           ...s.imported,
           ...s.members,
           ...s.calls.flatMap((c) => calledNames(c.text)),

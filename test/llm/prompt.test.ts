@@ -1502,19 +1502,21 @@ describe('buildPrompt for what changed', () => {
       expect(texts(sites)).toContain('z.string().uuid()')
     })
 
-    it.each(['User', '(User | null)[]', 'Page<User[]>'])(
-      'counts a call with the type argument %s',
-      (type) => {
-        const post = `api.post<${type}>('/users', data)`
-        const [only] = shownSites([
-          site('src/a.ts', [
-            ...Array.from({length: 6}, (_, i) => `api.get('/${i}')`),
-            post,
-          ]),
-        ])
-        expect(only?.calls.at(-1)?.text).toBe(post)
-      },
-    )
+    it.each([
+      'User',
+      '(User | null)[]',
+      'ApiResponse<Page<User>>',
+      '() => void',
+    ])('counts a call with the type argument %s', (type) => {
+      const post = `api.post<${type}>('/users', data)`
+      const [only] = shownSites([
+        site('src/a.ts', [
+          ...Array.from({length: 6}, (_, i) => `api.get('/${i}')`),
+          post,
+        ]),
+      ])
+      expect(only?.calls.at(-1)?.text).toBe(post)
+    })
 
     it('tells a method from a function of the same name in an argument', () => {
       const sites = shownSites([
@@ -1532,6 +1534,47 @@ describe('buildPrompt for what changed', () => {
         site('src/z.ts', ['parse(x)'], 'p'),
       ])
       expect(sites.map((s) => s.specifier)).toContain('p')
+    })
+
+    it('counts a function called with type arguments', () => {
+      const [only] = shownSites([
+        site('src/a.ts', [
+          ...Array.from({length: 6}, (_, i) => `run(${i})`),
+          'create<Page<User>>()',
+        ]),
+      ])
+      expect(only?.calls.at(-1)?.text).toBe('create<Page<User>>()')
+    })
+
+    it.each(['client.onError?.(error)', 'onError?.(error)'])(
+      'counts the optional call %s',
+      (optional) => {
+        const [only] = shownSites([
+          site('src/a.ts', [
+            ...Array.from({length: 6}, (_, i) => `client.get('/${i}')`),
+            optional,
+          ]),
+        ])
+        expect(only?.calls.at(-1)?.text).toBe(optional)
+      },
+    )
+
+    it('counts a member on the way to the method', () => {
+      const sites = shownSites([
+        ...repeated(9, ['z.number()']),
+        site('src/y.ts', ['z.coerce.number()']),
+        site('src/z.ts', ['z.string()']),
+      ])
+      expect(texts(sites)).toContain('z.coerce.number()')
+    })
+
+    it('keeps an entry point that is only imported for its side effects', () => {
+      const sites = shownSites([
+        ...repeated(9, ["dayjs().format('YYYY')"]),
+        {...site('src/y.ts', [], 'dayjs/locale/ko'), imported: []},
+        site('src/z.ts', ["dayjs().add(1, 'day')"]),
+      ])
+      expect(sites.map((s) => s.specifier)).toContain('dayjs/locale/ko')
     })
 
     it('tells the same method of two entry points apart', () => {
